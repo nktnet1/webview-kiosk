@@ -13,24 +13,41 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs'
 
 | Role | Use it when |
 | --- | --- |
-| Device Owner | You are setting up a dedicated kiosk without a work profile. |
-| Eligible Profile Owner in a full user | You want kiosk policies in the personal user alongside a separate work profile. |
+| Device Owner | You want device-wide management for a kiosk. |
+| Profile Owner in a Full User | You want kiosk policies scoped to the personal user. |
 | Profile Owner in a managed work profile | You only need policies within the work profile, without full-user Lock Task control. |
-| Shared owner through Dhizuku | You want Dhizuku to share its device or profile owner permissions with several apps. |
-| MDM/EMM | Your organisation already manages the device and can allowlist the kiosk. |
+| Shared owner through Dhizuku | You want to share device or profile owner permissions with multiple apps. |
+| MDM/EMM | Your organisation can allowlist {APP_NAME} for lock task packages. |
+
+Standard Device Owner activation may require you to remove accounts,
+disable apps that recreate them and remove additional users or work profiles.
+On compatible Android 12+ devices, you can avoid these steps using the
+workaround in either the
+[Shizuku](/docs/activation/shizuku) or
+[ADB](/docs/activation/adb#setup-state-workaround) activation methods.
 
 ### 1.1. Optional Work Profile [#optional-work-profile]
 
-Choosing **Profile Owner (Full User)** lets you keep or create a separate
-work profile, which is disallowed in **Device Owner** mode.
+Both **Profile Owner (Full User)** and **Device Owner** can coexist with a
+separate work profile.
 
-For example, this can be done via ADB:
+To add a work profile using ADB, follow these steps. Back up any important
+data before changing ownership.
 
 <Steps>
 
 <Step>
 
-Find the ID of the full user you want to manage (typically `0`)
+If you already have Device Owner or full-user Profile Owner, deactivate it
+first. In {APP_NAME}, go to
+**Settings → Device → Device Policies → Deactivate Owner**.
+For other apps, use their own deactivation method.
+
+</Step>
+
+<Step>
+
+Find the ID of the full user you want to manage (typically `0`):
 
 ```sh
 adb shell pm list users
@@ -40,7 +57,7 @@ adb shell pm list users
 
 <Step>
 
-Create the work profile based on the selected full user's ID (in this case, `0`):
+Create the work profile using the selected full user's ID (in this case, `0`):
 
 ```sh
 adb shell pm create-user --profileOf 0 --managed Work
@@ -63,14 +80,26 @@ You should now see **Personal** and **Work** tabs in your app drawer.
 
 </Step>
 
+<Step>
+
+Activate Device Owner or Profile Owner in the full user again, not in the
+work profile. For Device Owner, use Shizuku or the ADB method above to keep
+your accounts and work profile.
+
+For Profile Owner, use the normal activation method.
+
+Android and OEM restrictions may still prevent activation.
+
+</Step>
+
 </Steps>
 
 ## 2. Choose an activation method [#choose-method]
 
 | Method | Requirements | Best for |
 | --- | --- | --- |
-| [Shizuku](/docs/activation/shizuku) | Android 12+ with Shizuku running | Activation from the app on an existing device. |
-| [ADB](/docs/activation/adb) | A computer with Android Platform Tools | Setting Device Owner or full-user Profile Owner directly. |
+| [Shizuku](/docs/activation/shizuku) | Android 6+ with Shizuku running | In-app activation (can keep accounts and work profiles on compatible Android 12+ devices). |
+| [ADB](/docs/activation/adb) | A computer with Android Platform Tools | Standard ADB or a script to keep accounts and work profiles on compatible Android 12+ devices. |
 | [QR Code](/docs/activation/qr-code) | Android 7+ on a new or reset device | A fresh dedicated kiosk with Device Owner. |
 | [Dhizuku](/docs/activation/dhizuku) | Android 6+ with Dhizuku activated | Sharing an existing owner's permissions. |
 | [MDM/EMM/DPC](/docs/activation/mdm-emm-dpc) | Access to your management platform | Allowlisting the kiosk without changing ownership. |
