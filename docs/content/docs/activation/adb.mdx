@@ -11,7 +11,8 @@ The standard Device Owner command may fail if your device has additional
 users (including work profiles) or incompatible accounts.
 
 On **Android 12+**, try [Shizuku](/docs/activation/shizuku) (recommended) or
-the [ADB workaround](#setup-state-workaround) before removing them.
+the [method below](#setup-state-workaround) to keep your accounts and work
+profiles.
 
 </Callout>
 
@@ -115,11 +116,13 @@ role, full-user scope, and available policies.
 
 ## 4. Troubleshooting [#troubleshooting]
 
-### 4.1. Setup-State Workaround (Android 12+) [#setup-state-workaround]
+### 4.1. Keep Accounts and Work Profiles (Android 12+) [#setup-state-workaround]
 
-On Android 12+, this workaround can activate Device Owner without removing
-existing users, work profiles or accounts. It uses a hidden Android API and
-may not work on every device.
+On Android 12+, you may be able to activate Device Owner without removing
+accounts, disabling apps that recreate them or removing additional users
+and work profiles.
+
+This method uses a hidden Android API and may not work on every device.
 
 Like Shizuku, it temporarily sets `user_setup_complete` to `0` and calls
 `forceUpdateUserSetupComplete` to refresh Android's internal setup state.
@@ -272,9 +275,11 @@ confirm your work profile is still present, if you have one.
 
 ### 4.2. Standard Provisioning Troubleshooting [#standard-troubleshooting]
 
-If the workaround fails or your device runs Android 11 or earlier, try the
-steps below for standard Device Owner activation. For Profile Owner, only
-address account and ownership restrictions in the selected user.
+If you cannot activate Device Owner with your existing accounts and users,
+or your device runs Android 11 or earlier, try the steps below.
+
+For Profile Owner, only address account and ownership restrictions in the
+selected user.
 
 <Callout title="Removing users and accounts" type="warning">
 

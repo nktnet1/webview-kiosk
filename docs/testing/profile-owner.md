@@ -100,10 +100,12 @@ from a managed work profile and a secondary full user, and confirm Device Owner
 activation is blocked there before changing setup state.
 
 On Android 12+ with full user ID 0, deactivate the existing owner, create
-and start a work profile, then reactivate Device Owner. Test the standard ADB
-command first, then Shizuku and the documented ADB workaround separately.
-Clear ownership between attempts. Check the owner role, work profile and
-Lock Task policies, and confirm a work-profile copy does not become Device
+and start a work profile, then reactivate Device Owner. Keep existing accounts
+and their apps enabled. Test the standard ADB command first, then Shizuku and
+the documented ADB method for retaining accounts and work profiles separately.
+Clear ownership between attempts. Confirm accounts are still present, apps
+remain enabled, the work profile is retained and Lock Task policies work.
+Check the owner role and confirm a work-profile copy does not become Device
 Owner. Record any OEM-specific failures.
 
 Test existing accounts, conflicting ownership, denied permission, disconnects,

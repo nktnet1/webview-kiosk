@@ -19,12 +19,16 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs'
 | Shared owner through Dhizuku | You want Dhizuku to share its device or profile owner permissions with several apps. |
 | MDM/EMM | Your organisation already manages the device and can allowlist the kiosk. |
 
+Standard Device Owner activation may require you to remove accounts,
+disable apps that recreate them and remove additional users or work profiles.
+On compatible Android 12+ devices, you can avoid these steps using
+[Shizuku](/docs/activation/shizuku) or
+[ADB](/docs/activation/adb#setup-state-workaround).
+
 ### 1.1. Optional Work Profile [#optional-work-profile]
 
 Both **Profile Owner (Full User)** and **Device Owner** can coexist with a
-separate work profile. For Device Owner, use the Android 12+ workaround via
-[Shizuku](/docs/activation/shizuku) or
-[ADB](/docs/activation/adb#setup-state-workaround).
+separate work profile.
 
 To add a work profile using ADB, follow these steps. Back up any important
 data before changing ownership.
@@ -78,7 +82,9 @@ You should now see **Personal** and **Work** tabs in your app drawer.
 <Step>
 
 Activate Device Owner or Profile Owner in the full user again, not in the
-work profile. For Device Owner, use Shizuku or the ADB workaround above.
+work profile. For Device Owner, use Shizuku or the ADB method above to keep
+your accounts and work profile.
+
 For Profile Owner, use the normal activation method.
 
 Android and OEM restrictions may still prevent activation.
@@ -91,8 +97,8 @@ Android and OEM restrictions may still prevent activation.
 
 | Method | Requirements | Best for |
 | --- | --- | --- |
-| [Shizuku](/docs/activation/shizuku) | Android 6+ with Shizuku running | Activation from the app (workaround on Android 12+). |
-| [ADB](/docs/activation/adb) | A computer with Android Platform Tools | Direct activation, with an optional Android 12+ workaround. |
+| [Shizuku](/docs/activation/shizuku) | Android 6+ with Shizuku running | In-app activation (can keep accounts and work profiles on Android 12+). |
+| [ADB](/docs/activation/adb) | A computer with Android Platform Tools | Standard ADB or a script to keep accounts and work profiles on Android 12+. |
 | [QR Code](/docs/activation/qr-code) | Android 7+ on a new or reset device | A fresh dedicated kiosk with Device Owner. |
 | [Dhizuku](/docs/activation/dhizuku) | Android 6+ with Dhizuku activated | Sharing an existing owner's permissions. |
 | [MDM/EMM/DPC](/docs/activation/mdm-emm-dpc) | Access to your management platform | Allowlisting the kiosk without changing ownership. |
