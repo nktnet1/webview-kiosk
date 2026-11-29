@@ -14,16 +14,17 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs'
 | Role | Use it when |
 | --- | --- |
 | Device Owner | You want device-wide management for a kiosk. |
-| Eligible Profile Owner in a full user | You want kiosk policies scoped to the personal user. |
+| Profile Owner in a Full User | You want kiosk policies scoped to the personal user. |
 | Profile Owner in a managed work profile | You only need policies within the work profile, without full-user Lock Task control. |
-| Shared owner through Dhizuku | You want Dhizuku to share its device or profile owner permissions with several apps. |
-| MDM/EMM | Your organisation already manages the device and can allowlist the kiosk. |
+| Shared owner through Dhizuku | You want to share device or profile owner permissions with multiple apps. |
+| MDM/EMM | Your organisation can allowlist {APP_NAME} for lock task packages. |
 
 Standard Device Owner activation may require you to remove accounts,
 disable apps that recreate them and remove additional users or work profiles.
-On compatible Android 12+ devices, you can avoid these steps using
+On compatible Android 12+ devices, you can avoid these steps using the
+workaround in either the
 [Shizuku](/docs/activation/shizuku) or
-[ADB](/docs/activation/adb#setup-state-workaround).
+[ADB](/docs/activation/adb#setup-state-workaround) activation methods.
 
 ### 1.1. Optional Work Profile [#optional-work-profile]
 

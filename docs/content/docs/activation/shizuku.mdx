@@ -5,41 +5,19 @@ description: Activate Device Owner or Profile Owner with Shizuku from the approp
 
 ## 1. Requirements [#requirements]
 
-<Callout title="Keep accounts and work profiles on Android 12+" type="info">
-
-On compatible Android 12+ devices, you can activate Device Owner without
-removing accounts, disabling apps that recreate them or removing additional
-users and work profiles.
-
-The app automatically tries the method from this
-[XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446)
-and attempts to restore the original setup state afterwards.
-
-</Callout>
-
 Your device should be running **Android 6+** with
 [Shizuku](https://shizuku.rikka.app/download/)
 active. For more details, refer to
 [Shizuku's User Manual](https://shizuku.rikka.app/guide/setup/).
 
-On Android 6-11, normal Android ownership restrictions apply. See the
-[ADB activation guide](/docs/activation/adb) if activation fails.
+On Android 6-11, normal Android ownership restrictions apply, such as 
+requiring additional users and accounts to be removed or disabled.
+See the [ADB activation guide](/docs/activation/adb) for more details if this
+activation method fails.
 
-For **Device Owner**, open the app in the designated full user (typically
-ID `0`), not inside a work profile or another secondary user. Automatic
-Device Owner activation is unavailable on headless-system-user devices
-before Android 14.
-
-On Android 12+, you can deactivate an existing Device Owner or full-user
-Profile Owner, [create a work profile](/docs/activation#optional-work-profile),
-then activate again.
-
-If you manually set `user_setup_complete` to `0` after completing device
-setup, restore it to `1` before activating with Shizuku.
-
-For **Profile Owner**, open the app in the user you want to manage.
-This can be a full user or a managed work profile. A work-profile owner
-manages only that profile and does not provide full-user Lock Task control.
+On Android 12+, you can activate Device Owner or Profile Owner without removing
+accounts. {APP_NAME} will automatically attempt the method from the following
+[XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446).
 
 ## 2. Activate ownership [#activate]
 

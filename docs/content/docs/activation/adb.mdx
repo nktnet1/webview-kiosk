@@ -118,160 +118,152 @@ role, full-user scope, and available policies.
 
 ### 4.1. Keep Accounts and Work Profiles (Android 12+) [#setup-state-workaround]
 
-On Android 12+, you may be able to activate Device Owner without removing
-accounts, disabling apps that recreate them or removing additional users
-and work profiles.
+On Android 12+, you may be able to activate Device Owner or Profile Owner
+without removing accounts and keep your work profiles.
 
 This method uses a hidden Android API and may not work on every device.
 
 Like Shizuku, it temporarily sets `user_setup_complete` to `0` and calls
 `forceUpdateUserSetupComplete` to refresh Android's internal setup state.
-Changing the setting alone is not enough. See the original
-[XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446).
+See the original
+[XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446)
+for further details.
 
 Before running the script:
 
-- Use an Android 12+ device with a fully set-up personal user (`0`).
-  This script does not support headless-system-user devices.
-- Deactivate any existing Device Owner or full-user Profile Owner.
-- If you want a work profile,
-  [create it now](/docs/activation#optional-work-profile).
-- Install {APP_NAME} in user `0` and connect one authorised ADB device.
-- Have `sh`, `adb`, `java` and `javac` on your `PATH`.
-- Install Android SDK Build Tools (`d8`) and a compatible JDK (9+).
-  The script can find `d8` in standard SDK locations.
+1. Use an Android 12+ device with a fully set-up personal user (`0`). This
+script does not support headless-system-user devices
 
-Save the script as `activate.sh` and run `sh activate.sh`.
-Change `component` to match your [installed app](#assign-owner) if needed.
+2. Deactivate any existing Device Owner or Profile Owner
 
-```sh
-#!/bin/sh
-set -eu
+3. If you want a work profile, [create it first](/docs/activation#optional-work-profile)
 
-component="uk.nktnet.webviewkiosk/.WebviewKioskAdminReceiver"
+4. Have `sh`, `adb`, `java` and `javac` on your `$PATH`
 
-tmp="${TMPDIR:-/tmp}/device-owner-$$"
-remote=
-restore=no
+5. Install Android SDK Build Tools (`d8`) and a compatible JDK (9+)
 
-echo "Locating Android SDK Build Tools..."
+6. Save the script below. Modify the `component` variable based on the package
+name of which you installed {APP_NAME}, then run it with your preferred shell
 
-d8=$(command -v d8 || true)
+    ```sh
+    #!/bin/sh
 
-if [ -z "$d8" ]; then
-    for sdk in \
-        "${ANDROID_HOME:-}" \
-        "${ANDROID_SDK_ROOT:-}" \
-        "$HOME/Library/Android/sdk" \
-        "$HOME/Android/Sdk"
-    do
-        [ -n "$sdk" ] || continue
+    set -eu
 
-        for dir in "$sdk"/build-tools/*; do
-            if [ -x "$dir/d8" ]; then
-                d8="$dir/d8"
-            fi
+    component="uk.nktnet.webviewkiosk/.WebviewKioskAdminReceiver"
+
+    tmp="${TMPDIR:-/tmp}/device-owner-$$"
+    remote=
+    restore=no
+
+    echo "Locating Android SDK Build Tools..."
+
+    d8=$(command -v d8 || true)
+
+    if [ -z "$d8" ]; then
+        for sdk in \
+            "${ANDROID_HOME:-}" \
+            "${ANDROID_SDK_ROOT:-}" \
+            "$HOME/Library/Android/sdk" \
+            "$HOME/Android/Sdk"
+        do
+            [ -n "$sdk" ] || continue
+
+            for dir in "$sdk"/build-tools/*; do
+                if [ -x "$dir/d8" ]; then
+                    d8="$dir/d8"
+                fi
+            done
+
+            [ -z "$d8" ] || break
         done
-
-        [ -z "$d8" ] || break
-    done
-fi
-
-if [ -z "$d8" ]; then
-    echo "Android SDK Build Tools not found" >&2
-    exit 1
-fi
-
-echo "Using $d8"
-
-refresh() {
-    adb shell "CLASSPATH=$remote/refresh.jar app_process /system/bin RefreshSetup"
-}
-
-cleanup() {
-    status=$?
-
-    if [ "$restore" = yes ]; then
-        echo "Restoring user setup state..."
-
-        if ! adb shell settings --user 0 put secure user_setup_complete 1 ||
-           ! refresh; then
-            echo "Failed to restore user setup state" >&2
-            status=1
-        fi
     fi
 
-    echo "Removing temporary files..."
-
-    if [ -n "$remote" ]; then
-        adb shell rm -rf "$remote" || status=1
+    if [ -z "$d8" ]; then
+        echo "Android SDK Build Tools not found" >&2
+        exit 1
     fi
 
-    rm -rf "$tmp" || status=1
-    exit "$status"
-}
+    echo "Using $d8"
 
-umask 077
-mkdir "$tmp"
-
-trap cleanup 0
-trap 'exit 1' HUP INT TERM
-
-echo "Creating Binder helper..."
-
-cat > "$tmp/RefreshSetup.java" <<'JAVA'
-public class RefreshSetup {
-    public static void main(String[] args) throws Exception {
-        Object binder = Class.forName("android.os.ServiceManager")
-            .getMethod("getService", String.class)
-            .invoke(null, "device_policy");
-
-        Object dpm = Class.forName("android.app.admin.IDevicePolicyManager$Stub")
-            .getMethod("asInterface", Class.forName("android.os.IBinder"))
-            .invoke(null, binder);
-
-        Class.forName("android.app.admin.IDevicePolicyManager")
-            .getMethod("forceUpdateUserSetupComplete", int.class)
-            .invoke(dpm, 0);
+    refresh() {
+        adb shell "CLASSPATH=$remote/refresh.jar app_process /system/bin RefreshSetup"
     }
-}
-JAVA
 
-echo "Compiling Binder helper..."
+    cleanup() {
+        status=$?
 
-javac --release 8 "$tmp/RefreshSetup.java"
-"$d8" --min-api 31 --output "$tmp/refresh.jar" "$tmp/RefreshSetup.class"
+        if [ "$restore" = yes ]; then
+            echo "Restoring user setup state..."
 
-echo "Uploading Binder helper..."
+            if ! adb shell settings --user 0 put secure user_setup_complete 1 ||
+               ! refresh; then
+                echo "Failed to restore user setup state" >&2
+                status=1
+            fi
+        fi
 
-adb shell mkdir -m 700 "/data/local/tmp/device-owner-$$"
-remote="/data/local/tmp/device-owner-$$"
+        echo "Removing temporary files..."
 
-adb push "$tmp/refresh.jar" "$remote/refresh.jar"
-adb shell chmod 400 "$remote/refresh.jar"
+        if [ -n "$remote" ]; then
+            adb shell rm -rf "$remote" || status=1
+        fi
 
-echo "Resetting user setup state..."
+        rm -rf "$tmp" || status=1
+        exit "$status"
+    }
 
-restore=yes
-adb shell settings --user 0 put secure user_setup_complete 0
-refresh
+    umask 077
+    mkdir "$tmp"
 
-echo "Activating device owner..."
+    trap cleanup 0
+    trap 'exit 1' HUP INT TERM
 
-adb shell dpm set-device-owner --user 0 "$component"
+    echo "Creating Binder helper..."
 
-echo "Device owner activated successfully"
-```
+    cat > "$tmp/RefreshSetup.java" <<'JAVA'
+    public class RefreshSetup {
+        public static void main(String[] args) throws Exception {
+            Object binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class)
+                .invoke(null, "device_policy");
 
-The script attempts to restore `user_setup_complete` to `1` and refresh
-Android's setup state on exit, even if activation fails. Keep the device
-connected until cleanup finishes.
+            Object dpm = Class.forName("android.app.admin.IDevicePolicyManager$Stub")
+                .getMethod("asInterface", Class.forName("android.os.IBinder"))
+                .invoke(null, binder);
 
-If restoration fails, reconnect, restore the setting to `1`, and restart
-the device.
+            Class.forName("android.app.admin.IDevicePolicyManager")
+                .getMethod("forceUpdateUserSetupComplete", int.class)
+                .invoke(dpm, 0);
+        }
+    }
+    JAVA
 
-[Check activation](#check-activation) and use `adb shell pm list users` to
-confirm your work profile is still present, if you have one.
+    echo "Compiling Binder helper..."
+
+    javac --release 8 "$tmp/RefreshSetup.java"
+    "$d8" --min-api 31 --output "$tmp/refresh.jar" "$tmp/RefreshSetup.class"
+
+    echo "Uploading Binder helper..."
+
+    adb shell mkdir -m 700 "/data/local/tmp/device-owner-$$"
+    remote="/data/local/tmp/device-owner-$$"
+
+    adb push "$tmp/refresh.jar" "$remote/refresh.jar"
+    adb shell chmod 400 "$remote/refresh.jar"
+
+    echo "Resetting user setup state..."
+
+    restore=yes
+    adb shell settings --user 0 put secure user_setup_complete 0
+    refresh
+
+    echo "Activating device owner..."
+
+    adb shell dpm set-device-owner --user 0 "$component"
+
+    echo "Device owner activated successfully"
+    ```
 
 ### 4.2. Standard Provisioning Troubleshooting [#standard-troubleshooting]
 
