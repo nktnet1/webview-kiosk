@@ -1,6 +1,6 @@
 ---
 title: Shizuku
-description: Activate Device Owner or Profile Owner with Shizuku from the appropriate Android user.
+description: Activate Device Owner or Profile Owner using Shizuku.
 ---
 
 ## 1. Requirements [#requirements]
@@ -10,14 +10,18 @@ Your device should be running **Android 6+** with
 active. For more details, refer to
 [Shizuku's User Manual](https://shizuku.rikka.app/guide/setup/).
 
-On Android 6-11, normal Android ownership restrictions apply, such as 
-requiring additional users and accounts to be removed or disabled.
-See the [ADB activation guide](/docs/activation/adb) for more details if this
-activation method fails.
+On Android 6-11, normal Android ownership restrictions apply. You may need
+to remove accounts, disable apps that recreate them or, for Device Owner,
+remove additional users. See the [ADB activation guide](/docs/activation/adb)
+if activation fails.
 
-On Android 12+, you can activate Device Owner or Profile Owner without removing
-accounts. {APP_NAME} will automatically attempt the method from the following
+On compatible Android 12+ devices, {APP_NAME} can bypass account and
+additional user restrictions so you can keep your accounts and work profiles.
+The app automatically tries the method from this
 [XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446).
+
+For Device Owner, open {APP_NAME} in the designated full user (usually `0`),
+not inside a work profile.
 
 ## 2. Activate ownership [#activate]
 
@@ -25,7 +29,8 @@ accounts. {APP_NAME} will automatically attempt the method from the following
 
 <Step>
 
-In {APP_NAME}, open **Settings → Device → Device Policies → Activate with Shizuku**.
+In {APP_NAME}, open
+**Settings → Device → Device Policies → Activate with Shizuku**.
 
 </Step>
 
@@ -37,20 +42,22 @@ Select either **Device Owner** or **Profile Owner**, then tap **Activate**.
 
 <Step>
 
-Allow {APP_NAME} access when Shizuku asks. Keep Shizuku running until the result appears.
+Allow {APP_NAME} access when Shizuku asks. Keep Shizuku running until the
+result appears.
 
 </Step>
 
 <Step>
 
-Check the Device Policies card for the owner role and available Lock Task policies.
+Check the Device Policies card for the owner role and available Lock Task
+policies.
 
 </Step>
 
 <Step>
 
-Open the Shizuku app and revoke the permission granted to {APP_NAME} - it is no
-longer needed after activating device owner or profile owner.
+Open the Shizuku app and revoke the permission granted to {APP_NAME}.
+It is no longer needed after activation.
 
 </Step>
 

@@ -10,9 +10,9 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs'
 The standard Device Owner command may fail if your device has additional
 users (including work profiles) or incompatible accounts.
 
-On **Android 12+**, try [Shizuku](/docs/activation/shizuku) (recommended) or
-the [method below](#setup-state-workaround) to keep your accounts and work
-profiles.
+On compatible **Android 12+** devices, try
+[Shizuku](/docs/activation/shizuku) (recommended) or the
+[method below](#setup-state-workaround) to keep your accounts and work profiles.
 
 </Callout>
 
@@ -118,8 +118,11 @@ role, full-user scope, and available policies.
 
 ### 4.1. Keep Accounts and Work Profiles (Android 12+) [#setup-state-workaround]
 
-On Android 12+, you may be able to activate Device Owner or Profile Owner
-without removing accounts and keep your work profiles.
+On compatible Android 12+ devices, this script can activate Device Owner
+without removing accounts or work profiles.
+
+For Profile Owner, try the [standard command](#assign-owner) first, or use
+[Shizuku](/docs/activation/shizuku) if account restrictions prevent activation.
 
 This method uses a hidden Android API and may not work on every device.
 
@@ -131,8 +134,7 @@ for further details.
 
 Before running the script:
 
-1. Use an Android 12+ device with a fully set-up personal user (`0`). This
-script does not support headless-system-user devices
+1. Use an Android 12+ device
 
 2. Deactivate any existing Device Owner or Profile Owner
 
@@ -142,8 +144,8 @@ script does not support headless-system-user devices
 
 5. Install Android SDK Build Tools (`d8`) and a compatible JDK (9+)
 
-6. Save the script below. Modify the `component` variable based on the package
-name of which you installed {APP_NAME}, then run it with your preferred shell
+6. Save the script below, set `component` to the admin component for your
+   installation (see [section 2](#assign-owner)), then run it with `sh`
 
     ```sh
     #!/bin/sh
@@ -304,7 +306,7 @@ Profile Owner instead.
     [accounts](https://source.android.com/docs/automotive/users_accounts/accounts)
     on your device, e.g. in your device settings or using an application like
     [AndroidAccounts](https://github.com/iamr0s/AndroidAccounts). To also detect
-    accounts in disabled applications, it's recommended that you run the command:
+    accounts in disabled applications, run the following command:
 
     ```sh
     adb shell dumpsys account list
