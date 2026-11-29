@@ -134,7 +134,8 @@ for further details.
 
 Before running the script:
 
-1. Use an Android 12+ device with a fully set-up personal user (typically ID `0`)
+1. Use an Android 12+ device with a fully set-up designated full user
+   (typically ID `0`)
 
 2. Deactivate any existing Device Owner or Profile Owner
 
@@ -144,8 +145,9 @@ Before running the script:
 
 5. Install Android SDK Build Tools (`d8`) and a compatible JDK (9+)
 
-6. Save the script below, set `component` to the admin component for your
-   installation (see [section 2](#assign-owner)), then run it with `sh`
+6. Save the script below and set `component` to your app's admin component
+   (see [section 2](#assign-owner)) and `user_id` to the designated full
+   user's ID, then run it with `sh`
 
     ```sh
     #!/bin/sh
@@ -153,10 +155,18 @@ Before running the script:
     set -eu
 
     component="uk.nktnet.webviewkiosk/.WebviewKioskAdminReceiver"
+    user_id=0
 
     tmp="${TMPDIR:-/tmp}/device-owner-$$"
     remote=
     restore=no
+
+    case "$user_id" in
+        ''|*[!0-9]*)
+            echo "Invalid user ID: $user_id" >&2
+            exit 1
+            ;;
+    esac
 
     echo "Locating Android SDK Build Tools..."
 
@@ -189,7 +199,8 @@ Before running the script:
     echo "Using $d8"
 
     refresh() {
-        adb shell "CLASSPATH=$remote/refresh.jar app_process /system/bin RefreshSetup"
+        adb shell "CLASSPATH=$remote/refresh.jar \
+            app_process /system/bin RefreshSetup $user_id"
     }
 
     cleanup() {
@@ -198,7 +209,8 @@ Before running the script:
         if [ "$restore" = yes ]; then
             echo "Restoring user setup state..."
 
-            if ! adb shell settings --user 0 put secure user_setup_complete 1 ||
+            if ! adb shell settings --user "$user_id" \
+                put secure user_setup_complete 1 ||
                ! refresh; then
                 echo "Failed to restore user setup state" >&2
                 status=1
@@ -226,6 +238,8 @@ Before running the script:
     cat > "$tmp/RefreshSetup.java" <<'JAVA'
     public class RefreshSetup {
         public static void main(String[] args) throws Exception {
+            int userId = Integer.parseInt(args[0]);
+
             Object binder = Class.forName("android.os.ServiceManager")
                 .getMethod("getService", String.class)
                 .invoke(null, "device_policy");
@@ -236,7 +250,7 @@ Before running the script:
 
             Class.forName("android.app.admin.IDevicePolicyManager")
                 .getMethod("forceUpdateUserSetupComplete", int.class)
-                .invoke(dpm, 0);
+                .invoke(dpm, userId);
         }
     }
     JAVA
@@ -257,12 +271,12 @@ Before running the script:
     echo "Resetting user setup state..."
 
     restore=yes
-    adb shell settings --user 0 put secure user_setup_complete 0
+    adb shell settings --user "$user_id" put secure user_setup_complete 0
     refresh
 
     echo "Activating device owner..."
 
-    adb shell dpm set-device-owner --user 0 "$component"
+    adb shell dpm set-device-owner --user "$user_id" "$component"
 
     echo "Device owner activated successfully"
     ```
