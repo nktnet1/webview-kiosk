@@ -21,6 +21,11 @@ Install Dhizuku in the same user as {APP_NAME}.
 
 Activate Dhizuku as Device Owner or an eligible full-user Profile Owner using
 its [official activation guide](https://github.com/iamr0s/Dhizuku/discussions/19).
+On compatible Android 12+ devices, the
+[ADB setup-state workaround](/docs/activation/adb#setup-state-workaround)
+can also be used with Dhizuku's own admin component to attempt Device Owner
+activation while retaining an existing work profile. Both apps must be in the
+designated full user for shared Device Owner access.
 
 </Step>
 
@@ -47,4 +52,5 @@ owner's role, and the expected user scope.
 </Steps>
 
 Refer to the [ADB troubleshooting guide](/docs/activation/adb#troubleshooting)
-for instructions on how to freeze and remove accounts.
+for the setup-state workaround and standard provisioning troubleshooting.
+Try the workaround before removing users or accounts on Android 12+.

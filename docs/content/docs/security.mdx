@@ -88,15 +88,27 @@ It is also possible for {APP_NAME} to add other applications to this allowlist
 (inside the app settings), thus allowing them to also be launched in Lock Task
 Mode (kiosk).
 
+Standard ADB Device Owner activation on an already set-up device normally
+rejects additional users, including work profiles. On Android 12+, the
+[Shizuku activation method](/docs/activation/shizuku) or the
+[ADB setup-state workaround](/docs/activation/adb#setup-state-workaround)
+can allow Device Owner activation in the designated full user while retaining
+an existing [work profile](/docs/activation#optional-work-profile). This is
+not guaranteed on all Android or OEM builds. It does not make an app running
+inside the work profile a Device Owner or grant that copy full-user Lock Task
+capabilities.
+
 ### 3.4. Profile Owner (Full User) [#profile-owner-mode]
 
 An eligible Profile Owner in a full user manages kiosk settings within that
 user. On supported Android versions, it can manage Lock Task policies subject
 to the policy-access and affiliation requirements below.
 
-The main advantage is that Profile Owner allows you to retain a
-[Work Profile](https://www.android.com/intl/en_au/enterprise/work-profile/),
-which is not supported in Device Owner mode.
+Full-user Profile Owner allows you to retain a separate
+[work profile](https://www.android.com/intl/en_au/enterprise/work-profile/)
+without relying on the Android 12+ Device Owner setup-state workaround.
+It is an alternative when you only need full-user kiosk policies or when
+Device Owner activation with a work profile is unavailable on your device.
 
 Additionally, OEM-specific features such as Samsung's Dual Messenger remain
 available in Profile Owner mode (full user) but are

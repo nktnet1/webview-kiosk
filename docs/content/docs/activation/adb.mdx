@@ -7,11 +7,15 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs'
 
 <Callout title="Requirements" type="warning">
 
-This activation method requires your device to not have multiple users or any accounts registered.
+Standard Device Owner activation on an already set-up device can be rejected
+if additional users (including work profiles) or incompatible accounts exist.
+Profile Owner activation has its own provisioning requirements and does not
+require removing an unrelated work profile just because it exists.
 
-For **Android 12+**, you can avoid removing users/accounts and freezing apps by
-following this [XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446).
-Alternatively, consider the automated [Shizuku Activation Method](/docs/activation/shizuku) (recommended).
+On **Android 12+**, the [setup-state workaround](#setup-state-workaround) may
+allow Device Owner activation while retaining existing users and accounts,
+including a work profile. Alternatively, use the automated
+[Shizuku activation method](/docs/activation/shizuku) (recommended).
 
 </Callout>
 
@@ -57,8 +61,11 @@ adb shell pm list users
 ## 2. Choose the role and installed app [#assign-owner]
 
 Run **one** of the two owner commands in the tab matching your installation.
-Choose [Profile Owner (Full User)](/docs/activation#optional-work-profile)
-if you also want to use a work profile. Choose Device Owner for a dedicated kiosk.
+Choose Profile Owner if you only need policies within the selected full user,
+or Device Owner for device-wide management. If you want to retain a
+[work profile](/docs/activation#optional-work-profile), Device Owner may also
+be possible on Android 12+ using the workaround below. Use the standard
+Profile Owner command when its provisioning requirements are met.
 
 <Tabs items={['GitHub / F-Droid / IzzyOnDroid', 'Google Play / Aurora Store', 'Debug APK']}>
 <Tab value="GitHub / F-Droid / IzzyOnDroid">
@@ -115,8 +122,195 @@ role, full-user scope, and available policies.
 
 ## 4. Troubleshooting [#troubleshooting]
 
-If you encounter activation issues regarding existing accounts, proceed with
-the following steps:
+### 4.1. Setup-State Workaround (Android 12+) [#setup-state-workaround]
+
+If the Device Owner command fails because there are already several users on
+the device or because incompatible accounts exist, try the setup-state
+workaround before removing any users or accounts. It can also be used to
+activate Device Owner alongside an existing work profile.
+
+The automated [Shizuku activation method](/docs/activation/shizuku) uses this
+approach. It temporarily resets `user_setup_complete` and calls the hidden
+`IDevicePolicyManager.forceUpdateUserSetupComplete(userId)` API to refresh
+Android's internal device policy state. Changing the secure setting alone is
+not sufficient. On compatible devices, this avoids the additional-user and
+account checks that depend on setup completion. See the original
+[XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446)
+and the [Android implementation](https://android.googlesource.com/platform/frameworks/base/+/438a87c010e64f910fbd4ba3ce80e05a47bfaaad/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java).
+
+<Callout title="Compatibility" type="warning">
+
+This is a workaround using a hidden Android API, not a standard Android
+Enterprise provisioning method. Android and OEM restrictions can still prevent
+activation. It does not override conflicting ownership or allow a work-profile
+app to become Device Owner. Back up important data before changing ownership.
+
+</Callout>
+
+To use the workaround from a computer without Shizuku, the example below assumes:
+
+- Android 12+ with a conventional full user at ID `0` whose setup is complete.
+  Do not use this script for headless-system-user devices.
+- Any existing conflicting Device Owner or Profile Owner has been deactivated.
+- {APP_NAME} is installed in user `0`. If desired, create the separate
+  [work profile](/docs/activation#optional-work-profile) before activation.
+- A single authorised ADB device is connected. You have a POSIX `sh`, `adb`,
+  `java` and `javac` on your computer's `PATH`, with a JDK compatible with your
+  installed Android SDK Build Tools. `javac` must support `--release 8`.
+- Android SDK Build Tools (`d8`) are installed. The script searches `PATH`,
+  `ANDROID_HOME`, `ANDROID_SDK_ROOT` and the usual macOS/Linux SDK locations.
+
+Save the following as `activate.sh` and run it using `sh activate.sh`.
+The default component is for the GitHub / F-Droid / IzzyOnDroid build. For a
+Google Play or debug installation, use the matching Device Owner component
+from [section 2](#assign-owner). The script uses Android's own Binder proxy,
+so you do not need to know the device-specific transaction ID.
+
+```sh
+#!/bin/sh
+set -eu
+
+component="uk.nktnet.webviewkiosk/.WebviewKioskAdminReceiver"
+
+tmp="${TMPDIR:-/tmp}/device-owner-$$"
+remote=
+restore=no
+
+echo "Locating Android SDK Build Tools..."
+
+d8=$(command -v d8 || true)
+
+if [ -z "$d8" ]; then
+    for sdk in \
+        "${ANDROID_HOME:-}" \
+        "${ANDROID_SDK_ROOT:-}" \
+        "$HOME/Library/Android/sdk" \
+        "$HOME/Android/Sdk"
+    do
+        [ -n "$sdk" ] || continue
+
+        for dir in "$sdk"/build-tools/*; do
+            if [ -x "$dir/d8" ]; then
+                d8="$dir/d8"
+            fi
+        done
+
+        [ -z "$d8" ] || break
+    done
+fi
+
+if [ -z "$d8" ]; then
+    echo "Android SDK Build Tools not found" >&2
+    exit 1
+fi
+
+echo "Using $d8"
+
+refresh() {
+    adb shell "CLASSPATH=$remote/refresh.jar app_process /system/bin RefreshSetup"
+}
+
+cleanup() {
+    status=$?
+
+    if [ "$restore" = yes ]; then
+        echo "Restoring user setup state..."
+
+        if ! adb shell settings --user 0 put secure user_setup_complete 1 ||
+           ! refresh; then
+            echo "Failed to restore user setup state" >&2
+            status=1
+        fi
+    fi
+
+    echo "Removing temporary files..."
+
+    if [ -n "$remote" ]; then
+        adb shell rm -rf "$remote" || status=1
+    fi
+
+    rm -rf "$tmp" || status=1
+    exit "$status"
+}
+
+umask 077
+mkdir "$tmp"
+
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+echo "Creating Binder helper..."
+
+cat > "$tmp/RefreshSetup.java" <<'JAVA'
+public class RefreshSetup {
+    public static void main(String[] args) throws Exception {
+        Object binder = Class.forName("android.os.ServiceManager")
+            .getMethod("getService", String.class)
+            .invoke(null, "device_policy");
+
+        Object dpm = Class.forName("android.app.admin.IDevicePolicyManager$Stub")
+            .getMethod("asInterface", Class.forName("android.os.IBinder"))
+            .invoke(null, binder);
+
+        Class.forName("android.app.admin.IDevicePolicyManager")
+            .getMethod("forceUpdateUserSetupComplete", int.class)
+            .invoke(dpm, 0);
+    }
+}
+JAVA
+
+echo "Compiling Binder helper..."
+
+javac --release 8 "$tmp/RefreshSetup.java"
+"$d8" --min-api 31 --output "$tmp/refresh.jar" "$tmp/RefreshSetup.class"
+
+echo "Uploading Binder helper..."
+
+adb shell mkdir -m 700 "/data/local/tmp/device-owner-$$"
+remote="/data/local/tmp/device-owner-$$"
+
+adb push "$tmp/refresh.jar" "$remote/refresh.jar"
+adb shell chmod 400 "$remote/refresh.jar"
+
+echo "Resetting user setup state..."
+
+restore=yes
+adb shell settings --user 0 put secure user_setup_complete 0
+refresh
+
+echo "Activating device owner..."
+
+adb shell dpm set-device-owner --user 0 "$component"
+
+echo "Device owner activated successfully"
+```
+
+The script attempts to restore `user_setup_complete` to `1` and refresh the
+policy state on exit, including after a failed activation. This assumes setup was
+already completed before you began. Keep the device connected until cleanup
+finishes. If restoration fails, reconnect the device and restore the setup
+setting, then restart the device before using its policies.
+
+Follow [Check activation](#check-activation) and confirm the work profile is
+still present using `adb shell pm list users`. Ownership in the personal user
+does not grant a separate copy of {APP_NAME} in the work profile Device Owner
+status.
+
+### 4.2. Standard Provisioning Troubleshooting [#standard-troubleshooting]
+
+If the workaround is unavailable (including on Android 11 and earlier) or
+fails, follow the standard provisioning requirements for your chosen role.
+The steps below are for Device Owner enrollment on a conventional single-user
+device. For full-user Profile Owner, only address accounts and ownership
+restrictions relevant to the selected user.
+
+<Callout title="Removing users and accounts" type="warning">
+
+Removing a work profile or another user deletes its local apps and data. Back
+up anything you need first. If you want to retain a work profile and the Device
+Owner workaround does not work, consider full-user Profile Owner instead.
+
+</Callout>
 
 <Steps>
   <Step>
@@ -128,7 +322,7 @@ the following steps:
     adb shell dumpsys user | grep 'UserInfo{.*}'
     ```
 
-    The goal is to only have a single full user:
+    The goal is to have only user `0`, with no additional users or profiles:
 
     ```
     UserInfo{0:null:4c13} serialNo=0 isPrimary=true
@@ -174,7 +368,7 @@ the following steps:
   </Step>
 
   <Step>
-    Attempt to set {APP_NAME} as the device owner or profile owner again.
+    Attempt to set {APP_NAME} as the Device Owner again.
   </Step>
 </Steps>
 

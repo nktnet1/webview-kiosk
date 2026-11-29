@@ -64,8 +64,9 @@ For each eligible owner mode:
 10. Scan Device Owner QR codes during supported fresh-device provisioning.
     Confirm the QR tool retains its Device Owner form without a management-mode
     selector. Test Google Play, GitHub/F-Droid, and Dhizuku receiver names
-    separately for ADB. Confirm account/owner restrictions remain enforced and
-    use the selected full-user ID rather than assuming 0.
+    separately for ADB. Confirm standard account/owner restrictions and use the
+    selected full-user ID rather than assuming 0. Test the documented Android 12+ ADB
+    setup-state workaround separately on a conventional user-0 device.
 11. Check the Management heading and readable values in About. Verify the Device
     Policies card separates owner role, Native/Dhizuku source, and user scope.
     Unavailable Lock Task fields must explain the version or permission reason
@@ -79,9 +80,9 @@ Primary references and setup instructions are linked in
 ## Shizuku activation
 
 `OwnerActivationTest` covers explicit user targeting, both ownership commands,
-nonzero designated full-user IDs, secondary/work-profile rejection, unknown
-designated full-user responses, pre-Android-14 full-system-user detection, and
-setup restoration on success, command failure, and exceptions. Client tests
+nonzero designated full-user IDs, rejection of secondary/work-profile targets,
+unknown designated full-user responses, pre-Android-14 full-system-user
+detection, and setup restoration on success, command failure, and exceptions. Client tests
 cover permission and service lifecycle failures. UI tests cover role selection
 and result display. `ShizukuActivationTest` exercises activation on Android 12
 with a fake transport, plus Android 6 and 11 compatibility cases.
@@ -96,10 +97,18 @@ and root. Record the original and final setup state, the result dialog, and
 `dumpsys device_policy`. Include Android 6–11, Android 12+, and Android 14+ with a
 nonzero designated full user where available. Test Profile Owner activation
 from a managed work profile and a secondary full user, and confirm Device Owner
-activation is blocked there before changing setup state. Test existing accounts,
-conflicting ownership, denied permission, disconnects, and navigation during
-activation. Confirm setup restoration after failed commands on Android 12+, and
-no setup-state changes on Android 6–11. Before Android 6, verify that the
+activation is blocked there before changing setup state. Separately, on Android
+12+, create and start a work profile before Device Owner activation in the
+conventional full user (ID 0). Attempt standard ADB activation and record any
+additional-user rejection. Try Shizuku and the documented ADB setup-state
+workaround separately, clearing any conflicting owner between attempts. Record
+whether activation succeeds, confirm the work profile remains present, and
+verify the full-user Device Owner role and available Lock Task policies. Verify
+that a separate work-profile copy does not acquire Device Owner status. Record
+OEM-specific failures rather than assuming universal compatibility. Test
+existing accounts, conflicting ownership, denied permission, disconnects, and
+navigation during activation. Confirm setup restoration after failed commands
+on Android 12+, and no setup-state changes on Android 6–11. Before Android 6, verify that the
 provider is disabled and the activation action is absent.
 
 `DhizukuVersionCompatibilityTest` covers Android 6 and 9 transport gates,
