@@ -13,8 +13,8 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs'
 
 | Role | Use it when |
 | --- | --- |
-| Device Owner | You want device-wide management for a kiosk. On Android 12+, an existing work profile can be retained using the setup-state workaround on compatible devices. |
-| Eligible Profile Owner in a full user | You want kiosk policies scoped to the personal user, with or without a separate work profile. |
+| Device Owner | You want device-wide management for a kiosk. |
+| Eligible Profile Owner in a full user | You want kiosk policies scoped to the personal user. |
 | Profile Owner in a managed work profile | You only need policies within the work profile, without full-user Lock Task control. |
 | Shared owner through Dhizuku | You want Dhizuku to share its device or profile owner permissions with several apps. |
 | MDM/EMM | Your organisation already manages the device and can allowlist the kiosk. |
@@ -22,27 +22,27 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs'
 ### 1.1. Optional Work Profile [#optional-work-profile]
 
 Both **Profile Owner (Full User)** and **Device Owner** can coexist with a
-separate work profile. Standard ADB Device Owner activation on an
-already set-up device normally rejects additional users, including work profiles. On Android
-12+, the [Shizuku activation method](/docs/activation/shizuku) or the
-[ADB setup-state workaround](/docs/activation/adb#setup-state-workaround)
-can allow Device Owner activation without removing the existing work profile.
-This depends on Android and OEM provisioning restrictions.
+separate work profile. For Device Owner, use the Android 12+ workaround via
+[Shizuku](/docs/activation/shizuku) or
+[ADB](/docs/activation/adb#setup-state-workaround).
 
-If you want Device Owner and a work profile, create the work profile **before**
-activating Device Owner. Creating one afterwards may be blocked by Android or
-owner policies. If you already have an owner, deactivate any conflicting
-ownership first. The Device Owner must be activated in the designated full
-user, not inside the work profile.
-
-For example, on a device supporting managed profiles, create the work profile
-via ADB:
+To add a work profile using ADB, follow these steps. Back up any important
+data before changing ownership.
 
 <Steps>
 
 <Step>
 
-Find the ID of the full user you want to manage (typically `0`)
+If you already have Device Owner or full-user Profile Owner, deactivate it
+first. In {APP_NAME}, go to
+**Settings → Device → Device Policies → Deactivate Owner**.
+For other apps, use their own deactivation method.
+
+</Step>
+
+<Step>
+
+Find the ID of the full user you want to manage (typically `0`):
 
 ```sh
 adb shell pm list users
@@ -75,14 +75,24 @@ You should now see **Personal** and **Work** tabs in your app drawer.
 
 </Step>
 
+<Step>
+
+Activate Device Owner or Profile Owner in the full user again, not in the
+work profile. For Device Owner, use Shizuku or the ADB workaround above.
+For Profile Owner, use the normal activation method.
+
+Android and OEM restrictions may still prevent activation.
+
+</Step>
+
 </Steps>
 
 ## 2. Choose an activation method [#choose-method]
 
 | Method | Requirements | Best for |
 | --- | --- | --- |
-| [Shizuku](/docs/activation/shizuku) | Android 6+ with Shizuku running, setup-state workaround on Android 12+ | Activation from the app on an existing device, including with a work profile on compatible Android 12+ devices. |
-| [ADB](/docs/activation/adb) | A computer with Android Platform Tools | Setting Device Owner or full-user Profile Owner directly, with an optional Android 12+ workaround. |
+| [Shizuku](/docs/activation/shizuku) | Android 6+ with Shizuku running | Activation from the app (workaround on Android 12+). |
+| [ADB](/docs/activation/adb) | A computer with Android Platform Tools | Direct activation, with an optional Android 12+ workaround. |
 | [QR Code](/docs/activation/qr-code) | Android 7+ on a new or reset device | A fresh dedicated kiosk with Device Owner. |
 | [Dhizuku](/docs/activation/dhizuku) | Android 6+ with Dhizuku activated | Sharing an existing owner's permissions. |
 | [MDM/EMM/DPC](/docs/activation/mdm-emm-dpc) | Access to your management platform | Allowlisting the kiosk without changing ownership. |

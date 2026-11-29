@@ -7,16 +7,11 @@ description: Activate Device Owner or Profile Owner with Shizuku from the approp
 
 <Callout title="Setup-state workaround on Android 12+" type="info">
 
-On Android 12+, activation attempts the setup-state workaround outlined in this
+On Android 12+, the app automatically tries the workaround from this
 [XDA guide](https://xdaforums.com/t/how-i-got-device-owner-without-factory-reset.4745834/#post-90768446).
-It can allow activation without removing existing users or incompatible
-accounts, including Device Owner activation in the designated full user while
-retaining a separate work profile. The app temporarily clears the completed
-setup flag and refreshes Android's internal policy state, then attempts to
-restore the original setup state. Android and OEM ownership restrictions
-can still prevent activation. See the
-[ADB setup-state workaround](/docs/activation/adb#setup-state-workaround)
-for the equivalent manual method.
+It can activate Device Owner without removing work profiles, other users
+or accounts, depending on your device. The app attempts to restore the
+original setup state afterwards.
 
 </Callout>
 
@@ -25,28 +20,24 @@ Your device should be running **Android 6+** with
 active. For more details, refer to
 [Shizuku's User Manual](https://shizuku.rikka.app/guide/setup/).
 
-On Android 6-11, activation uses the normal Android ownership commands without
-changing setup state. Existing accounts, additional users (for Device Owner)
-or conflicting ownership can prevent activation. Follow the
-[ADB activation guide](/docs/activation/adb) if Android rejects it.
+On Android 6-11, normal Android ownership restrictions apply. See the
+[ADB activation guide](/docs/activation/adb) if activation fails.
 
-For **Device Owner**, open the app in the device's designated full user
-(typically ID `0`). Automatic Device Owner activation cannot target a
-secondary user or a managed work profile, but a separate work profile can
-already exist on compatible Android 12+ devices. If you need a work profile,
-[create it before activation](/docs/activation#optional-work-profile). If you
-previously reset `user_setup_complete` manually on an already set-up device,
-restore it to `1` before using Shizuku so the app performs the setup-state
-workaround. On headless-system-user devices prior to Android 14, automatic
-Device Owner activation is unavailable because {APP_NAME} cannot safely
-identify the designated full user.
+For **Device Owner**, open the app in the designated full user (typically
+ID `0`), not inside a work profile or another secondary user. Automatic
+Device Owner activation is unavailable on headless-system-user devices
+before Android 14.
 
-For **Profile Owner**, open the app in the user you want to manage. This can be
-a full user or a managed work profile. Activation targets that user's ID and
-does not require identifying the designated full user. Android can still reject
-activation if its provisioning or existing ownership rules are not met. A
-work-profile Profile Owner manages the profile, not the entire device, and
-does not provide the full-user Lock Task capabilities.
+On Android 12+, you can deactivate an existing Device Owner or full-user
+Profile Owner, [create a work profile](/docs/activation#optional-work-profile),
+then activate again.
+
+If you manually set `user_setup_complete` to `0` after completing device
+setup, restore it to `1` before activating with Shizuku.
+
+For **Profile Owner**, open the app in the user you want to manage.
+This can be a full user or a managed work profile. A work-profile owner
+manages only that profile and does not provide full-user Lock Task control.
 
 ## 2. Activate ownership [#activate]
 
