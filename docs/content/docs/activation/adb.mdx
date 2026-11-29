@@ -143,7 +143,8 @@ Before running the script:
 
 4. Have `sh`, `adb`, `java` and `javac` on your `$PATH`
 
-5. Install Android SDK Build Tools (`d8`) and a compatible JDK (9+)
+5. Install Android SDK Build Tools (`d8`) and a compatible JDK (9+).
+   Set `ANDROID_HOME` to your SDK directory if it is in a custom location.
 
 6. Save the script below and set `component` to your app's admin component
    (see [section 2](#assign-owner)) and `user_id` to the designated full
@@ -170,29 +171,54 @@ Before running the script:
 
     echo "Locating Android SDK Build Tools..."
 
-    d8=$(command -v d8 || true)
+    is_android_d8() {
+        [ -f "$1" ] && [ -x "$1" ] || return 1
+        d8_version=$("$1" --version 2>/dev/null) || return 1
+
+        case "$d8_version" in
+            "D8 "*) return 0 ;;
+            *) return 1 ;;
+        esac
+    }
+
+    d8=
+    for sdk in \
+        "${ANDROID_HOME:-}" \
+        "${ANDROID_SDK_ROOT:-}" \
+        "$HOME/Library/Android/sdk" \
+        "$HOME/Android/Sdk" \
+        "${HOMEBREW_PREFIX:+$HOMEBREW_PREFIX/share/android-commandlinetools}" \
+        /opt/homebrew/share/android-commandlinetools \
+        /usr/local/share/android-commandlinetools
+    do
+        [ -n "$sdk" ] || continue
+
+        for candidate in "$sdk"/build-tools/*/d8; do
+            if is_android_d8 "$candidate"; then
+                d8="$candidate"
+            fi
+        done
+
+        [ -z "$d8" ] || break
+    done
 
     if [ -z "$d8" ]; then
-        for sdk in \
-            "${ANDROID_HOME:-}" \
-            "${ANDROID_SDK_ROOT:-}" \
-            "$HOME/Library/Android/sdk" \
-            "$HOME/Android/Sdk"
-        do
-            [ -n "$sdk" ] || continue
+        remaining_path="$PATH:"
+        while [ -n "$remaining_path" ]; do
+            dir=${remaining_path%%:*}
+            remaining_path=${remaining_path#*:}
+            candidate="${dir:-.}/d8"
 
-            for dir in "$sdk"/build-tools/*; do
-                if [ -x "$dir/d8" ]; then
-                    d8="$dir/d8"
-                fi
-            done
-
-            [ -z "$d8" ] || break
+            if is_android_d8 "$candidate"; then
+                d8="$candidate"
+                break
+            fi
         done
     fi
 
     if [ -z "$d8" ]; then
-        echo "Android SDK Build Tools not found" >&2
+        echo "No working Android SDK d8 found" >&2
+        echo "Install Build Tools, check your JDK and set ANDROID_HOME" >&2
         exit 1
     fi
 
@@ -257,7 +283,7 @@ Before running the script:
 
     echo "Compiling Binder helper..."
 
-    javac --release 8 "$tmp/RefreshSetup.java"
+    javac -Xlint:-options --release 8 "$tmp/RefreshSetup.java"
     "$d8" --min-api 31 --output "$tmp/refresh.jar" "$tmp/RefreshSetup.class"
 
     echo "Uploading Binder helper..."
