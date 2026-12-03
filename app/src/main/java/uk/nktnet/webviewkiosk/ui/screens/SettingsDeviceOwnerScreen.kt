@@ -47,6 +47,7 @@ import uk.nktnet.webviewkiosk.ui.components.setting.SettingLabel
 import uk.nktnet.webviewkiosk.ui.components.setting.ShizukuActivationSection
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.DeviceAdminReceiverListDialog
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.LockTaskPackagesDialog
+import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.owner.NetworkWatchdogSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.owner.dhizuku.DhizukuRequestPermissionOnLaunchSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.owner.locktaskfeature.LockTaskFeatureBlockActivityStartInTaskSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.owner.locktaskfeature.LockTaskFeatureGlobalActionsSetting
@@ -222,6 +223,10 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            NetworkWatchdogSetting()
 
             Spacer(modifier = Modifier.height(32.dp))
 

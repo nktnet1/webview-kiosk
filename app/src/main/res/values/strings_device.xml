@@ -61,6 +61,7 @@ For example, CTRL+1.
 This is useful for devices with no navigation buttons on screen and instead has a physical keyboard connected."</string>
     <string name="setting_info_device_rotation" formatted="false">"Choose a fixed device rotation or select \'Auto\' to allow the system to rotate the screen automatically."</string>
     <string name="setting_info_dhizuku_request_permission_on_launch">"When enabled, if Dhizuku is installed and has not granted %1$s access to Device Owner or Profile Owner privileges, prompt the user for permission."</string>
+    <string name="setting_info_network_watchdog" formatted="false">"Recover an unattended device from a lost network. Requires Device Owner. When the device has had no validated internet connection for 5 minutes, turn Wi-Fi on if it is off, re-enable saved Wi-Fi networks that Android has disabled (for example after a false \'incorrect password\'), and reconnect. At 10 minutes, restart Wi-Fi; at 15, reconnect again. At 20 minutes, restart the device, only if this app is the home app, never within 20 minutes of boot and at most twice in 24 hours. Until the connection returns, it keeps alternating reconnecting and restarting Wi-Fi every 5 minutes."</string>
     <string name="setting_info_keep_screen_on" formatted="false">"Enable this option to keep your device awake (no screen timeout)."</string>
     <string name="setting_info_lock_task_feature_block_activity_start_in_task" formatted="false">"Enable blocking of non-allowlisted activities from being started into a locked task.
 
