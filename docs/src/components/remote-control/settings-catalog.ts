@@ -73,6 +73,7 @@ const KEYS = {
     "device.owner.lock_task_feature.keyguard",
     "device.owner.lock_task_feature.block_activity_start_in_task",
     "device.owner.dhizuku.request_permission_on_launch",
+    "device.owner.network_watchdog",
     "js_scripts.apply_app_theme",
     "js_scripts.enable_battery_api",
     "js_scripts.enable_brightness_api",

@@ -766,6 +766,11 @@ internal val settingsPages: List<SettingsPage> = buildList {
                             .REQUEST_PERMISSION_ON_LAUNCH,
                         R.string.setting_info_dhizuku_request_permission_on_launch,
                     ),
+                    SettingDefinition(
+                        R.string.device_owner_network_watchdog_title,
+                        UserSettingsKeys.Device.Owner.NETWORK_WATCHDOG,
+                        R.string.setting_info_network_watchdog,
+                    ),
                 ),
         ) {
             SettingsDeviceOwnerScreen(it)
