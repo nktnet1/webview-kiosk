@@ -335,7 +335,9 @@ else:
         self.assertIn(":app:resolveAndroidTestAssets", call["args"])
         self.assertIn("--init-script", call["args"])
         self.assertNotIn(":app:testDebugUnitTest", call["args"])
-        self.assertIn("Full test SDK coverage", (self.output / "CONTENTS.txt").read_text())
+        contents = (self.output / "CONTENTS.txt").read_text()
+        self.assertIn("Full test SDK coverage", contents)
+        self.assertIn("KSP (when applied): processor and analysis engine classpaths", contents)
         self.assertFalse(list((self.project / "build").iterdir()))
 
     def test_selective_robolectric_export_keeps_only_requested_runtime_jars(self):
@@ -711,6 +713,18 @@ class DispatchTest(unittest.TestCase):
         self.assertNotIn("if (kotlinVersion !=", script)
         # Android lint dependencies are resolved as files, not graph metadata.
         self.assertIn("incoming.artifacts.artifactFiles.files", script)
+
+    def test_init_script_resolves_ksp_task_classpaths_without_running_codegen(self):
+        script = (ROOT / "scripts/android/resolve-android-test-assets.init.gradle").read_text()
+        self.assertIn("findPlugin('com.google.devtools.ksp')", script)
+        self.assertIn("com.google.devtools.ksp.gradle.KspAATask", script)
+        self.assertIn("project.tasks.withType(kspTaskType)", script)
+        self.assertIn("kspTask.kspConfig.processorClasspath.files", script)
+        self.assertIn("kspTask.kspClasspath.files", script)
+        self.assertIn("if (kspTasks.isEmpty())", script)
+        self.assertNotIn("dependsOn(kspTask", script)
+        self.assertNotIn("symbol-processing-aa-embeddable:", script)
+        self.assertNotIn("androidx.room:room-compiler:", script)
 
     def test_aapt2_version_is_selected_by_agp_without_a_project_pin(self):
         properties = (ROOT / "gradle.properties").read_text(encoding="utf-8")
