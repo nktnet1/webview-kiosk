@@ -5,6 +5,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.option.ResetActionOption
@@ -18,7 +19,14 @@ suspend fun clearSelectedResetData(
     for (action in actions) {
         when (action) {
             ResetActionOption.HISTORY -> {
-                systemSettings.clearHistory()
+                try {
+                    systemSettings.clearHistory().await()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Storage failure has already been reported. Continue the native
+                    // cleanup.
+                }
                 webView.clearHistory()
             }
             ResetActionOption.COOKIES -> {

@@ -724,6 +724,7 @@ fun WebviewScreen(navController: NavController) {
                                         showAppsDialog = { isOpenAppsDialog = true },
                                         webView = webView,
                                         customLoadUrl = ::customLoadUrl,
+                                        isCurrentWebView = ::isCurrentWebView,
                                     )
                                 }
                             }
@@ -916,6 +917,7 @@ fun WebviewScreen(navController: NavController) {
         showAppsDialog = { isOpenAppsDialog = true },
         webView = webView,
         customLoadUrl = ::customLoadUrl,
+        isCurrentWebView = ::isCurrentWebView,
     )
 
     BackPressHandler(::customLoadUrl, ::isCurrentWebView)
@@ -947,9 +949,17 @@ fun WebviewScreen(navController: NavController) {
                 // composed.
                 when (command) {
                     is InboundGoBackCommand ->
-                        WebViewNavigation.goBack(::customLoadUrl, systemSettings)
+                        WebViewNavigation.goBack(
+                            ::customLoadUrl,
+                            systemSettings,
+                            ::isCurrentWebView,
+                        )
                     is InboundGoForwardCommand ->
-                        WebViewNavigation.goForward(::customLoadUrl, systemSettings)
+                        WebViewNavigation.goForward(
+                            ::customLoadUrl,
+                            systemSettings,
+                            ::isCurrentWebView,
+                        )
                     is InboundGoHomeCommand ->
                         WebViewNavigation.goHome(
                             ::customLoadUrl,
@@ -990,11 +1000,13 @@ fun WebviewScreen(navController: NavController) {
     HistoryDialog(
         isOpenHistoryDialog,
         { isOpenHistoryDialog = false },
-        { _, index ->
+        { item, index ->
             WebViewNavigation.navigateToIndex(
                 ::customLoadUrl,
                 systemSettings,
                 index,
+                expectedId = item.id,
+                isActive = ::isCurrentWebView,
             )
         },
     )

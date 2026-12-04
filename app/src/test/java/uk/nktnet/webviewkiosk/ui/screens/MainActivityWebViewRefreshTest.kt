@@ -66,6 +66,8 @@ import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.historyIndex
+import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.ImmersiveModeOption
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage

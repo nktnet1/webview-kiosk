@@ -287,13 +287,20 @@ open class MainActivity : AppCompatActivity() {
 
         setContent {
             navController = rememberNavController()
-            val webViewReady by WebViewStartup.ready.collectAsState()
+            val providerReady by WebViewStartup.ready.collectAsState()
+            val historyReady by systemSettings.history.ready.collectAsState()
+            val webViewReady = providerReady && historyReady
             val blocker = remember { ContentBlockingService.get(applicationContext) }
             val ruleLoadStage by blocker.loadStage.collectAsState()
             val rulesReady by blocker.initialLoadComplete.collectAsState()
             val startupMessage =
                 if (webViewReady) {
                     null
+                } else if (!historyReady) {
+                    stringResource(
+                        R.string.ui_loading_value,
+                        stringResource(R.string.ui_history),
+                    )
                 } else if (rulesReady) {
                     stringResource(R.string.ui_starting_webview)
                 } else {

@@ -1,0 +1,171 @@
+package uk.nktnet.webviewkiosk.config
+
+import android.content.Context
+import android.os.Build
+import androidx.room.Room
+import java.util.concurrent.Executor
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import uk.nktnet.webviewkiosk.data.history.HistoryDatabase
+import uk.nktnet.webviewkiosk.data.history.HistoryRepository
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.P])
+class HistoryRepositoryTest {
+    private class QueuedExecutor : Executor {
+        private val tasks = ArrayDeque<Runnable>()
+
+        override fun execute(command: Runnable) {
+            tasks.addLast(command)
+        }
+
+        fun drain() {
+            while (tasks.isNotEmpty()) {
+                tasks.removeFirst().run()
+            }
+        }
+    }
+
+    private lateinit var database: HistoryDatabase
+    private lateinit var history: HistoryRepository
+    private val worker = QueuedExecutor()
+    private val main = QueuedExecutor()
+    private val loads = mutableListOf<String>()
+    private val urls =
+        listOf(
+            "https://example.com/first",
+            "https://example.com/second",
+            "https://example.com/third",
+        )
+
+    @Before
+    fun setUp() {
+        val context = RuntimeEnvironment.getApplication()
+        context
+            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        database =
+            Room.inMemoryDatabaseBuilder(context, HistoryDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+        history =
+            HistoryRepository(
+                context,
+                { database },
+                worker,
+                main,
+                { throw AssertionError("Unexpected storage failure", it) },
+            )
+        assertFalse(history.ready.value)
+        worker.drain()
+        assertTrue(history.ready.value)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private fun seed() {
+        urls.forEach {
+            history.appendOrReplace(it, replace = false, matchesCurrent = false)
+        }
+    }
+
+    private fun back(active: () -> Boolean = { true }) {
+        history.navigate(index = { it.index - 1 }, isActive = active) { url ->
+            assertEquals(url, history.state.value.currentUrl)
+            loads.add(url)
+        }
+    }
+
+    private fun drain() {
+        // Traversal queries post a result to the UI, which queues the cursor write.
+        repeat(5) {
+            worker.drain()
+            main.drain()
+        }
+    }
+
+    @Test
+    fun pendingWritesAreVisibleToLaterTraversalAndRapidTraversalsRemainOrdered() {
+        seed()
+        assertEquals(urls.last(), history.state.value.currentUrl)
+        assertEquals(null, database.historyDao().metadata()?.currentPosition)
+        back()
+        back()
+        assertTrue(loads.isEmpty())
+        drain()
+        assertEquals(listOf(urls[1], urls[0]), loads)
+        assertEquals(0, history.state.value.index)
+        assertEquals(0, database.historyDao().metadata()?.currentIndex)
+        assertEquals(3, database.historyDao().metadata()?.count)
+    }
+
+    @Test
+    fun aNewExplicitLoadInvalidatesPendingTraversal() {
+        seed()
+        back()
+        worker.drain()
+        history.onLoadStarted()
+        history.appendOrReplace("https://example.com/new", false, false)
+        drain()
+        assertTrue(loads.isEmpty())
+        assertEquals("https://example.com/new", history.state.value.currentUrl)
+        assertEquals(4, database.historyDao().metadata()?.count)
+    }
+
+    @Test
+    fun inactiveWebViewCannotApplyAnAsynchronousSelection() {
+        seed()
+        var active = true
+        back { active }
+        worker.drain()
+        active = false
+        drain()
+        assertTrue(loads.isEmpty())
+        assertEquals(urls.last(), history.state.value.currentUrl)
+    }
+
+    @Test
+    fun clearWaitsForDurabilityAndDoesNotResurrectForwardHistory() {
+        seed()
+        back()
+        drain()
+        val clear = history.clearKeepingCurrent()
+        assertFalse(clear.isCompleted)
+        assertEquals(1, history.state.value.count)
+        worker.drain()
+        runBlocking { clear.await() }
+        assertEquals(
+            listOf(urls[1]),
+            database.historyDao().page(0, 10).map { it.url },
+        )
+        assertEquals(0, database.historyDao().metadata()?.currentIndex)
+        assertEquals(1, database.historyDao().metadata()?.count)
+    }
+
+    @Test
+    fun deletingBeforeCursorKeepsTheSelectedStableEntry() {
+        seed()
+        val selected = history.state.value.current
+        val deletion = history.removeAt(0)
+        drain()
+        assertTrue(runBlocking { deletion.await() })
+        assertEquals(selected, history.state.value.current)
+        assertEquals(1, history.state.value.index)
+        assertEquals(2, database.historyDao().metadata()?.count)
+        assertEquals(urls.drop(1), database.historyDao().page(0, 10).map { it.url })
+    }
+}

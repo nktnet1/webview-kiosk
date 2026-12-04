@@ -526,8 +526,8 @@ fun createCustomWebview(
                 return
             }
             scriptlets?.refresh()
-            val currentEntry =
-                systemSettings.historyStack.getOrNull(systemSettings.historyIndex)
+            systemSettings.history.onLoadStarted()
+            val currentEntry = systemSettings.history.state.value.current
             navigation.beginLoad(
                 url,
                 currentEntry?.id,
@@ -1468,6 +1468,9 @@ fun createCustomWebview(
                                     return true
                                 }
                                 if (isMainFrame) {
+                                    if (isRedirect != true) {
+                                        systemSettings.history.onLoadStarted()
+                                    }
                                     navigation.mainFrameNavigation(
                                         requestUrl,
                                         isRedirect,

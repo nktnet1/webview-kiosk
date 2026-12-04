@@ -11,9 +11,9 @@ import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
+import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 import uk.nktnet.webviewkiosk.utils.booleanPref
 import uk.nktnet.webviewkiosk.utils.floatPref
-import uk.nktnet.webviewkiosk.utils.intPref
 import uk.nktnet.webviewkiosk.utils.stringPrefOptional
 
 @Serializable
@@ -37,30 +37,10 @@ class SystemSettings(val context: Context) {
     var menuOffsetX by floatPref(prefs = prefs, key = MENU_OFFSET_X, default = -1f)
     var menuOffsetY by floatPref(prefs = prefs, key = MENU_OFFSET_Y, default = -1f)
 
-    var historyStack: List<HistoryEntry>
-        get() {
-            val raw = prefs.getString(HISTORY_STACK, null) ?: return emptyList()
-            return try {
-                json.decodeFromString(raw)
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
-        set(value) {
-            val serialized = json.encodeToString(value)
-            prefs.edit { putString(HISTORY_STACK, serialized) }
-        }
-
-    var historyIndex by
-        intPref(
-            prefs = prefs,
-            key = HISTORY_INDEX,
-            default = -1,
-            min = -1,
-        )
+    internal val history by lazy { HistoryRepository.get(context) }
 
     val currentUrl
-        get() = historyStack.getOrNull(historyIndex)?.url ?: ""
+        get() = history.state.value.currentUrl
 
     var isKioskControlPanelSticky by
         booleanPref(
@@ -159,8 +139,6 @@ class SystemSettings(val context: Context) {
         private const val PREFS_NAME = "system_settings"
         private const val MENU_OFFSET_X = "menu_offset_x"
         private const val MENU_OFFSET_Y = "menu_offset_y"
-        private const val HISTORY_STACK = "history_stack"
-        private const val HISTORY_INDEX = "history_index"
         private const val IS_KIOSK_CONTROL_PANEL_STICKY =
             "is_kiosk_control_panel_sticky"
         private const val SHOW_LEGACY_LOCAL_FILE_LINKS =
@@ -172,10 +150,7 @@ class SystemSettings(val context: Context) {
         private const val UNIFIEDPUSH_ENDPOINT = "unifiedpush_endpoint"
     }
 
-    fun clearHistory() {
-        historyStack = emptyList()
-        historyIndex = -1
-    }
+    fun clearHistory() = history.clearAll()
 
     fun getSitePermissions(origin: String): Set<String> {
         return sitePermissionsMap[origin] ?: emptySet()

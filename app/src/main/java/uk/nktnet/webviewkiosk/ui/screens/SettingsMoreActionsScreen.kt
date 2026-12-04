@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.Screen
@@ -84,6 +87,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
     }
 
     val systemSettings = SystemSettings(context)
+    val historyScope = rememberCoroutineScope()
     var showAppLauncherDialog by remember { mutableStateOf(false) }
     var showCreateShortcutDialog by remember { mutableStateOf(false) }
 
@@ -313,13 +317,22 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     modifier = Modifier.weight(1f),
                 ) {
                     webView.clearHistory()
-                    WebViewNavigation.clearHistory(systemSettings)
-                    ToastManager.show(
-                        context,
-                        context.getString(
-                            R.string.settings_more_action_toast_history_cleared
-                        ),
-                    )
+                    historyScope.launch {
+                        try {
+                            WebViewNavigation.clearHistory(systemSettings).await()
+                            ToastManager.show(
+                                context,
+                                context.getString(
+                                    R.string
+                                        .settings_more_action_toast_history_cleared
+                                ),
+                            )
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            // Storage failure has already been reported.
+                        }
+                    }
                 }
             }
 

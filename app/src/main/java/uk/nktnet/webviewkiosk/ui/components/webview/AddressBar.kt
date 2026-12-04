@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -184,6 +185,7 @@ fun AddressBar(
     showAppsDialog: () -> Unit,
     webView: WebView,
     customLoadUrl: (newUrl: String) -> Unit,
+    isCurrentWebView: () -> Boolean,
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -216,6 +218,7 @@ fun AddressBar(
 
     val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
+    val historyState by systemSettings.history.state.collectAsState()
 
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -253,12 +256,12 @@ fun AddressBar(
     val menuItems: Map<WebviewControlActionOption, @Composable () -> Unit> =
         remember(
             isLocked,
-            systemSettings.historyIndex,
-            systemSettings.historyStack.size,
+            historyState.canGoBack,
+            historyState.canGoForward,
+            isCurrentWebView,
         ) {
-            val lastIndex = systemSettings.historyStack.lastIndex
-            val canGoForward = systemSettings.historyIndex in 0 until lastIndex
-            val canGoBack = systemSettings.historyIndex in 1..lastIndex
+            val canGoForward = historyState.canGoForward
+            val canGoBack = historyState.canGoBack
 
             mapOf(
                 WebviewControlActionOption.NAVIGATION to
@@ -280,6 +283,7 @@ fun AddressBar(
                                     WebViewNavigation.goBack(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     menuExpanded = false
                                 },
@@ -306,6 +310,7 @@ fun AddressBar(
                                     WebViewNavigation.goForward(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     menuExpanded = false
                                 },
@@ -334,6 +339,7 @@ fun AddressBar(
                                 WebViewNavigation.goBack(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 menuExpanded = false
                             },
@@ -349,6 +355,7 @@ fun AddressBar(
                                 WebViewNavigation.goForward(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 menuExpanded = false
                             },

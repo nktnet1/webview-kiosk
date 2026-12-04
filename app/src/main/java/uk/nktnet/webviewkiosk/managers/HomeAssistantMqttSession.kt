@@ -11,6 +11,7 @@ import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PayloadFormatIndicator
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -229,16 +230,21 @@ internal class HomeAssistantMqttSession(
         }
     }
 
-    private fun refreshState() {
+    private suspend fun refreshState() {
         if (!isActive()) {
             return
         }
-        runCatching { getStatus(context) }
-            .onSuccess { snapshot ->
+        try {
+            val snapshot = getStatus(context)
+            if (isActive()) {
                 status = snapshot
                 publishState(snapshot)
             }
-            .onFailure { log("HA state failed", it.toString()) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log("HA state failed", error.toString())
+        }
     }
 
     fun onEvent(event: OutboundEventMessage) {
@@ -255,11 +261,17 @@ internal class HomeAssistantMqttSession(
             }
             val current =
                 status
-                    ?: runCatching { getStatus(context) }
-                        .getOrElse {
-                            log("HA state failed", it.toString())
-                            return@launch
-                        }
+                    ?: try {
+                        getStatus(context)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        log("HA state failed", error.toString())
+                        return@launch
+                    }
+            if (!isActive()) {
+                return@launch
+            }
             val next =
                 when (event) {
                     is OutboundUrlChangedEvent ->

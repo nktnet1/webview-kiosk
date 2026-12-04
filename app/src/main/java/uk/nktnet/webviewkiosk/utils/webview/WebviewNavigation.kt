@@ -1,7 +1,6 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
 import android.webkit.URLUtil.isValidUrl
-import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 
@@ -9,23 +8,37 @@ object WebViewNavigation {
     fun goBack(
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
+        isActive: () -> Boolean = { true },
     ) {
-        val index = systemSettings.historyIndex
-        if (index in 1..systemSettings.historyStack.lastIndex) {
-            navigateToIndex(customLoadUrl, systemSettings, index - 1)
-        }
+        systemSettings.history.navigate(
+            index = {
+                if (it.canGoBack) {
+                    it.index - 1
+                } else {
+                    -1
+                }
+            },
+            isActive = isActive,
+            load = customLoadUrl,
+        )
     }
 
     fun goForward(
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
+        isActive: () -> Boolean = { true },
     ) {
-        val index = systemSettings.historyIndex
-        if (index !in systemSettings.historyStack.indices) {
-            return
-        }
-        val newIndex = index + 1
-        navigateToIndex(customLoadUrl, systemSettings, newIndex)
+        systemSettings.history.navigate(
+            index = {
+                if (it.canGoForward) {
+                    it.index + 1
+                } else {
+                    -1
+                }
+            },
+            isActive = isActive,
+            load = customLoadUrl,
+        )
     }
 
     fun goHome(
@@ -33,6 +46,7 @@ object WebViewNavigation {
         systemSettings: SystemSettings,
         userSettings: UserSettings,
     ) {
+        systemSettings.history.onLoadStarted()
         if (userSettings.clearHistoryOnHome) {
             systemSettings.clearHistory()
         }
@@ -48,6 +62,7 @@ object WebViewNavigation {
         userSettings: UserSettings,
     ) {
         if (userSettings.allowRefresh) {
+            systemSettings.history.onLoadStarted()
             customLoadUrl(systemSettings.currentUrl)
         }
     }
@@ -56,21 +71,15 @@ object WebViewNavigation {
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
         index: Int,
+        expectedId: String? = null,
+        isActive: () -> Boolean = { true },
     ) {
-        val entry = systemSettings.historyStack.getOrNull(index) ?: return
-        val previousIndex = systemSettings.historyIndex
-        systemSettings.historyIndex = index
-        try {
-            customLoadUrl(entry.url)
-        } catch (error: Throwable) {
-            if (
-                systemSettings.historyIndex == index &&
-                    systemSettings.historyStack.getOrNull(index)?.id == entry.id
-            ) {
-                systemSettings.historyIndex = previousIndex
-            }
-            throw error
-        }
+        systemSettings.history.navigate(
+            index = { index },
+            expectedId = expectedId,
+            isActive = isActive,
+            load = customLoadUrl,
+        )
     }
 
     fun appendWebviewHistory(
@@ -81,74 +90,31 @@ object WebViewNavigation {
         traversalEntryId: String? = null,
     ) {
         val newUrl = normalizedNavigationUrl(url)
-        val stack = systemSettings.historyStack.toMutableList()
-        val currentIndex = systemSettings.historyIndex.coerceIn(-1, stack.lastIndex)
-        val currentEntry = stack.getOrNull(currentIndex)
-        val currentUrl = currentEntry?.url?.let(::normalizedNavigationUrl)
-
-        val replace =
-            (shouldReplaceRedirect &&
-                ((traversalEntryId != null &&
-                    traversalEntryId == currentEntry?.id) ||
-                    (!originalUrl.isNullOrEmpty() &&
-                        isValidUrl(originalUrl) &&
-                        !sameNavigationUrl(originalUrl, newUrl) &&
-                        !sameNavigationUrl(
-                            systemSettings.urlBeforeNavigation,
-                            currentUrl,
-                        ))))
-        if (replace && currentEntry != null) {
-            stack[currentIndex] = currentEntry.copy(url = newUrl)
-            systemSettings.historyStack = stack
-            systemSettings.historyIndex = currentIndex
-            return
-        }
-
-        if (currentUrl != newUrl) {
-            val updatedStack =
-                if (currentIndex < stack.lastIndex) {
-                    stack.subList(0, currentIndex + 1).toMutableList()
-                } else {
-                    stack
-                }
-
-            updatedStack.add(HistoryEntry(url = newUrl))
-            systemSettings.historyStack = updatedStack
-            systemSettings.historyIndex = updatedStack.lastIndex
-        } else {
-            systemSettings.historyIndex = currentIndex
+        val history = systemSettings.history
+        synchronized(history) {
+            val currentEntry = history.state.value.current
+            val currentUrl = currentEntry?.url?.let(::normalizedNavigationUrl)
+            val replace =
+                shouldReplaceRedirect &&
+                    ((traversalEntryId != null &&
+                        traversalEntryId == currentEntry?.id) ||
+                        (!originalUrl.isNullOrEmpty() &&
+                            isValidUrl(originalUrl) &&
+                            !sameNavigationUrl(originalUrl, newUrl) &&
+                            !sameNavigationUrl(
+                                systemSettings.urlBeforeNavigation,
+                                currentUrl,
+                            )))
+            history.appendOrReplace(newUrl, replace, currentUrl == newUrl)
         }
     }
 
-    fun clearHistory(systemSettings: SystemSettings) {
-        val stack = systemSettings.historyStack
-        if (stack.isEmpty()) {
-            systemSettings.historyIndex = -1
-            return
-        }
-        val currentIndex =
-            systemSettings.historyIndex.coerceIn(
-                0,
-                stack.lastIndex,
-            )
-        val currentEntry = stack.getOrNull(currentIndex)
-        if (currentEntry != null) {
-            systemSettings.historyStack = listOf(currentEntry)
-            systemSettings.historyIndex = 0
-        } else {
-            systemSettings.clearHistory()
-        }
-    }
+    fun clearHistory(systemSettings: SystemSettings) =
+        systemSettings.history.clearKeepingCurrent()
 
-    fun removeHistoryAtIndex(systemSettings: SystemSettings, index: Int) {
-        val currentIndex = systemSettings.historyIndex
-        val stack = systemSettings.historyStack.toMutableList()
-        if (index in stack.indices && index != currentIndex) {
-            stack.removeAt(index)
-            if (index < currentIndex) {
-                systemSettings.historyIndex -= 1
-            }
-            systemSettings.historyStack = stack
-        }
-    }
+    fun removeHistoryAtIndex(
+        systemSettings: SystemSettings,
+        index: Int,
+        expectedId: String? = null,
+    ) = systemSettings.history.removeAt(index, expectedId)
 }

@@ -39,7 +39,11 @@ fun BackPressHandler(
                     userSettings.allowBackwardsNavigation &&
                     enableBack
             ) {
-                WebViewNavigation.goBack(currentLoadUrl, systemSettings)
+                WebViewNavigation.goBack(
+                    currentLoadUrl,
+                    systemSettings,
+                    currentCanHandleEvents,
+                )
             }
         }
     }

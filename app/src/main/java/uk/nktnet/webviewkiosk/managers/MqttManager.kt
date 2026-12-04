@@ -22,7 +22,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.jvm.optionals.getOrNull
 import kotlin.text.Charsets.UTF_8
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -419,15 +421,31 @@ object MqttManager {
                     "connect success",
                     "Client ID: ${connectedContext.clientConfig.clientIdentifier.getOrNull()}",
                 )
-                publishEventMessage(
-                    c,
-                    OutboundConnectedEvent(
-                        messageId = UUID.randomUUID().toString(),
-                        username = config.username,
-                        appInstanceId = config.appInstanceId,
-                        data = getStatus(context),
-                    ),
-                )
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    val status =
+                        try {
+                            getStatus(context)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            addDebugLog(
+                                "Connected event status failed",
+                                error.toString(),
+                            )
+                            return@launch
+                        }
+                    if (subscriptionEpoch.get() == epoch && getReadyClient() === c) {
+                        publishEventMessage(
+                            c,
+                            OutboundConnectedEvent(
+                                messageId = UUID.randomUUID().toString(),
+                                username = config.username,
+                                appInstanceId = config.appInstanceId,
+                                data = status,
+                            ),
+                        )
+                    }
+                }
             }
             .addDisconnectedListener { disconnectedContext ->
                 homeAssistantSession

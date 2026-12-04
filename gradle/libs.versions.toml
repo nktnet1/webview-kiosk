@@ -11,6 +11,7 @@ hivemqMqttClient = "1.4.2"
 junit = "4.13.2"
 kotlin = "2.4.21"
 ktfmt = "0.64"
+ksp = "2.3.14"
 kotlinSerializationPlugin = "2.4.21"
 kotlinxSerializationJson = "1.13.0"
 okhttp = "5.5.1"
@@ -39,6 +40,8 @@ lifecycleRuntimeKtx = "2.9.4"
 #noinspection GradleDependency
 navigationCompose = "2.9.8"
 #noinspection GradleDependency
+room = "2.7.2"
+#noinspection GradleDependency
 webkit = "1.14.0"
 
 [libraries]
@@ -57,6 +60,8 @@ androidx-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 connector = { module = "org.unifiedpush.android:connector", version.ref = "connector" }
 dhizuku-api = { module = "io.github.iamr0s:Dhizuku-API", version.ref = "dhizukuApi" }
@@ -84,4 +89,5 @@ kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlinSerializationPlugin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }

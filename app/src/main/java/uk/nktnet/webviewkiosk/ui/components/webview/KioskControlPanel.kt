@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -108,11 +109,13 @@ fun KioskControlPanel(
     showAppsDialog: () -> Unit,
     webView: WebView,
     customLoadUrl: (newUrl: String) -> Unit,
+    isCurrentWebView: () -> Boolean,
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
+    val historyState by systemSettings.history.state.collectAsState()
     val isLocked by LockStateSingleton.isLocked
 
     val windowInfo = LocalWindowInfo.current
@@ -275,12 +278,12 @@ fun KioskControlPanel(
         remember(
             isSticky,
             isLocked,
-            systemSettings.historyIndex,
-            systemSettings.historyStack.size,
+            historyState.canGoBack,
+            historyState.canGoForward,
+            isCurrentWebView,
         ) {
-            val lastIndex = systemSettings.historyStack.lastIndex
-            val canGoForward = systemSettings.historyIndex in 0 until lastIndex
-            val canGoBack = systemSettings.historyIndex in 1..lastIndex
+            val canGoForward = historyState.canGoForward
+            val canGoBack = historyState.canGoBack
 
             mapOf(
                 WebviewControlActionOption.NAVIGATION to
@@ -294,6 +297,7 @@ fun KioskControlPanel(
                                     WebViewNavigation.goBack(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     showDialog = isSticky
                                 },
@@ -321,6 +325,7 @@ fun KioskControlPanel(
                                     WebViewNavigation.goForward(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     showDialog = isSticky
                                 },
@@ -353,6 +358,7 @@ fun KioskControlPanel(
                                 WebViewNavigation.goBack(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 showDialog = isSticky
                             },
@@ -368,6 +374,7 @@ fun KioskControlPanel(
                                 WebViewNavigation.goForward(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 showDialog = isSticky
                             },

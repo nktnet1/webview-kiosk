@@ -75,7 +75,8 @@ object RemoteInboundHandler {
                 )
             }
             is InboundClearHistoryCommand -> {
-                WebViewNavigation.clearHistory(systemSettings)
+                systemSettings.history.awaitReady()
+                WebViewNavigation.clearHistory(systemSettings).await()
             }
             is InboundClearCacheCommand -> {
                 WebViewStartup.awaitReady(context.applicationContext)
@@ -214,7 +215,7 @@ object RemoteInboundHandler {
         }
     }
 
-    fun handleInboundMqttRequest(
+    suspend fun handleInboundMqttRequest(
         context: Context,
         request: InboundRequestMessage,
     ) {
@@ -246,7 +247,7 @@ object RemoteInboundHandler {
         }
     }
 
-    private fun processInboundMqttRequest(
+    private suspend fun processInboundMqttRequest(
         context: Context,
         request: InboundRequestMessage,
     ) {

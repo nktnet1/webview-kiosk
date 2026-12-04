@@ -25,8 +25,9 @@ data class WebviewKioskStatus(
     val mediaVolumePercentage: Int,
 )
 
-fun getStatus(context: Context): WebviewKioskStatus {
+suspend fun getStatus(context: Context): WebviewKioskStatus {
     val systemSettings = SystemSettings(context)
+    systemSettings.history.awaitReady()
     val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
 
     val bm =

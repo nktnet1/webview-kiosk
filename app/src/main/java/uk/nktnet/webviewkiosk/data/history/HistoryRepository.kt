@@ -1,0 +1,473 @@
+package uk.nktnet.webviewkiosk.data.history
+
+import android.content.Context
+import android.os.Handler
+import android.util.Log
+import androidx.annotation.VisibleForTesting
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.managers.ToastManager
+
+internal data class HistorySnapshot(
+    val current: HistoryRow? = null,
+    val index: Int = -1,
+    val count: Int = 0,
+    val revision: Long = 0,
+    val ready: Boolean = false,
+    val available: Boolean = true,
+    val firstWhenUnselected: HistoryRow? = null,
+) {
+    val currentUrl
+        get() = current?.url.orEmpty()
+
+    val canGoBack
+        get() = available && index in 1 until count
+
+    val canGoForward
+        get() = available && index in 0 until (count - 1)
+}
+
+/**
+ * One process-wide navigation model. WebView callbacks must be able to read the
+ * selected entry immediately, including reentrant callbacks during loadUrl. Publish
+ * small logical state changes synchronously and serialize persistence on one worker.
+ * Queries share that worker, so they cannot overtake pending writes. Each durable
+ * change includes both the rows and cursor in one transaction.
+ */
+internal class HistoryRepository(
+    private val context: Context,
+    databaseFactory: () -> HistoryDatabase,
+    private val worker: Executor,
+    private val main: Executor,
+    private val reportError: (Exception) -> Unit,
+) {
+    private val mutableState = MutableStateFlow(HistorySnapshot())
+    val state = mutableState.asStateFlow()
+    private val mutableReady = MutableStateFlow(false)
+    val ready = mutableReady.asStateFlow()
+    private val initialised = CompletableDeferred<Unit>()
+    private lateinit var storage: HistoryStorage
+    private var failure: Exception? = null
+
+    private data class Selection(
+        val index: (HistorySnapshot) -> Int,
+        val expectedId: String?,
+        val isActive: () -> Boolean,
+        val load: (String) -> Unit,
+    )
+
+    private val selections = ArrayDeque<Selection>()
+    private var selecting = false
+    private var selectionGeneration = 0L
+    private var loadingSelection = false
+
+    init {
+        worker.execute {
+            try {
+                storage = HistoryStorage(databaseFactory())
+                val snapshot =
+                    storage.initialise(
+                        context.getSharedPreferences(
+                            "system_settings",
+                            Context.MODE_PRIVATE,
+                        )
+                    )
+                synchronized(this) { mutableState.value = snapshot }
+            } catch (error: Exception) {
+                fail(error)
+            } finally {
+                mutableReady.value = true
+                initialised.complete(Unit)
+            }
+        }
+    }
+
+    suspend fun awaitReady() = initialised.await()
+
+    @Synchronized
+    private fun fail(error: Exception) {
+        if (failure != null) {
+            return
+        }
+        failure = error
+        val previous = state.value
+        mutableState.value =
+            previous.copy(
+                index =
+                    if (previous.current != null) {
+                        0
+                    } else {
+                        -1
+                    },
+                count =
+                    if (previous.current != null) {
+                        1
+                    } else {
+                        0
+                    },
+                ready = true,
+                available = false,
+                firstWhenUnselected = null,
+                revision = previous.revision + 1,
+            )
+        // Decoder exceptions may include visited URLs. Do not put them in logcat.
+        Log.e(
+            "HistoryRepository",
+            "History storage is unavailable (${error.javaClass.simpleName})",
+        )
+        reportError(error)
+    }
+
+    // Called with the repository monitor held. Do not let a query overtake the
+    // transaction corresponding to the published snapshot.
+    private fun write(
+        next: HistorySnapshot,
+        mutation: HistoryDao.() -> Unit,
+    ): Deferred<Unit> {
+        val result = CompletableDeferred<Unit>()
+        val published = next.copy(revision = state.value.revision + 1)
+        mutableState.value = published
+        val unavailable = failure
+        if (unavailable != null) {
+            result.completeExceptionally(unavailable)
+            return result
+        }
+        worker.execute {
+            try {
+                synchronized(this) { failure }?.let { throw it }
+                storage.write(published, mutation)
+                result.complete(Unit)
+            } catch (error: Exception) {
+                fail(error)
+                result.completeExceptionally(error)
+            }
+        }
+        return result
+    }
+
+    @Synchronized
+    fun appendOrReplace(url: String, replace: Boolean, matchesCurrent: Boolean) {
+        val snapshot = state.value
+        check(snapshot.ready)
+        val current = snapshot.current
+        if (replace && current != null) {
+            if (current.url != url) {
+                write(snapshot.copy(current = current.copy(url = url))) {
+                    replaceUrl(current.position, url)
+                }
+            }
+            return
+        }
+        if (matchesCurrent) {
+            return
+        }
+        invalidateSelections()
+        val entry = HistoryEntry(url = url)
+        val row =
+            HistoryRow(
+                (current?.position ?: -1L) + 1L,
+                entry.id,
+                entry.url,
+                entry.visitedAt,
+            )
+        val index =
+            if (snapshot.available) {
+                snapshot.index + 1
+            } else {
+                0
+            }
+        write(
+            snapshot.copy(
+                current = row,
+                index = index,
+                count = index + 1,
+                firstWhenUnselected = null,
+            )
+        ) {
+            if (current == null) {
+                deleteAll()
+            } else {
+                truncateAfter(current.position)
+            }
+            insert(row)
+        }
+    }
+
+    @Synchronized
+    fun clearAll(): Deferred<Unit> {
+        val snapshot = state.value
+        check(snapshot.ready)
+        invalidateSelections()
+        return write(
+            snapshot.copy(
+                current = null,
+                index = -1,
+                count = 0,
+                firstWhenUnselected = null,
+            )
+        ) {
+            deleteAll()
+        }
+    }
+
+    @Synchronized
+    fun clearKeepingCurrent(): Deferred<Unit> {
+        val snapshot = state.value
+        check(snapshot.ready)
+        invalidateSelections()
+        val current =
+            snapshot.current ?: snapshot.firstWhenUnselected ?: return clearAll()
+        return write(
+            snapshot.copy(
+                current = current,
+                index = 0,
+                count = 1,
+                firstWhenUnselected = null,
+            )
+        ) {
+            keepOnly(current.position)
+        }
+    }
+
+    // A pending database lookup must not override a newer explicit WebView load.
+    @Synchronized
+    fun onLoadStarted() {
+        if (!loadingSelection) {
+            invalidateSelections()
+        }
+    }
+
+    private fun invalidateSelections() {
+        selectionGeneration++
+        selections.clear()
+    }
+
+    @Synchronized
+    fun navigate(
+        index: (HistorySnapshot) -> Int,
+        expectedId: String? = null,
+        isActive: () -> Boolean,
+        load: (String) -> Unit,
+    ) {
+        selections.addLast(Selection(index, expectedId, isActive, load))
+        pumpSelections()
+    }
+
+    private fun pumpSelections() {
+        if (selecting) {
+            return
+        }
+        while (selections.isNotEmpty()) {
+            val selection = selections.removeFirst()
+            val snapshot = state.value
+            if (!snapshot.ready || !snapshot.available || !selection.isActive()) {
+                continue
+            }
+            val index = selection.index(snapshot)
+            if (index !in 0 until snapshot.count) {
+                continue
+            }
+            selecting = true
+            val generation = selectionGeneration
+            worker.execute {
+                val row =
+                    try {
+                        storage.find(snapshot, index)
+                    } catch (error: Exception) {
+                        fail(error)
+                        null
+                    }
+                main.execute {
+                    synchronized(this) {
+                        selecting = false
+                        try {
+                            if (
+                                row != null &&
+                                    generation == selectionGeneration &&
+                                    state.value.revision == snapshot.revision &&
+                                    selection.isActive() &&
+                                    (selection.expectedId == null ||
+                                        row.id == selection.expectedId)
+                            ) {
+                                write(
+                                    snapshot.copy(
+                                        current = row,
+                                        index = index,
+                                        firstWhenUnselected = null,
+                                    )
+                                ) {}
+                                val selected = state.value
+                                val wasLoadingSelection = loadingSelection
+                                loadingSelection = true
+                                try {
+                                    selection.load(row.url)
+                                } catch (error: Throwable) {
+                                    if (state.value.revision == selected.revision) {
+                                        write(snapshot) {}
+                                    }
+                                    throw error
+                                } finally {
+                                    loadingSelection = wasLoadingSelection
+                                }
+                            }
+                        } finally {
+                            pumpSelections()
+                        }
+                    }
+                }
+            }
+            return
+        }
+    }
+
+    @Synchronized
+    fun removeAt(index: Int, expectedId: String? = null): Deferred<Boolean> {
+        val result = CompletableDeferred<Boolean>()
+        val snapshot = state.value
+        if (
+            !snapshot.ready ||
+                !snapshot.available ||
+                index !in 0 until snapshot.count ||
+                index == snapshot.index
+        ) {
+            result.complete(false)
+            return result
+        }
+        worker.execute {
+            val row: HistoryRow?
+            val first: HistoryRow?
+            try {
+                row = storage.find(snapshot, index)
+                first =
+                    if (snapshot.index == -1 && index == 0) {
+                        if (snapshot.count > 1) {
+                            storage.find(snapshot, 1)
+                        } else {
+                            null
+                        }
+                    } else {
+                        snapshot.firstWhenUnselected
+                    }
+            } catch (error: Exception) {
+                fail(error)
+                result.completeExceptionally(error)
+                return@execute
+            }
+            main.execute {
+                synchronized(this) {
+                    if (
+                        row != null &&
+                            state.value.revision == snapshot.revision &&
+                            (expectedId == null || expectedId == row.id)
+                    ) {
+                        val persisted =
+                            write(
+                                snapshot.copy(
+                                    index =
+                                        snapshot.index -
+                                            if (index < snapshot.index) {
+                                                1
+                                            } else {
+                                                0
+                                            },
+                                    count = snapshot.count - 1,
+                                    firstWhenUnselected = first,
+                                )
+                            ) {
+                                delete(row.position)
+                            }
+                        persisted.invokeOnCompletion { error ->
+                            if (error == null) {
+                                result.complete(true)
+                            } else {
+                                result.completeExceptionally(error)
+                            }
+                        }
+                    } else {
+                        result.complete(false)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    @Synchronized
+    fun page(offset: Int, limit: Int, revision: Long): Deferred<List<HistoryRow>> {
+        require(offset >= 0 && limit > 0)
+        val result = CompletableDeferred<List<HistoryRow>>()
+        val snapshot = state.value
+        if (
+            !snapshot.ready || !snapshot.available || snapshot.revision != revision
+        ) {
+            result.complete(emptyList())
+            return result
+        }
+        worker.execute {
+            try {
+                if (result.isActive && state.value.revision == revision) {
+                    result.complete(storage.page(offset, limit))
+                } else {
+                    result.complete(emptyList())
+                }
+            } catch (error: Exception) {
+                fail(error)
+                result.complete(emptyList())
+            }
+        }
+        return result
+    }
+
+    @VisibleForTesting
+    @Synchronized
+    internal fun replaceForTest(entries: List<HistoryEntry>, index: Int) {
+        // Test fixtures install a synchronous worker and an in-memory database.
+        val previous = state.value
+        mutableState.value =
+            storage.replace(entries, index).copy(revision = previous.revision + 1)
+    }
+
+    companion object {
+        private var instance: HistoryRepository? = null
+        private var owner: Context? = null
+        @VisibleForTesting
+        internal var testFactory: ((Context) -> HistoryRepository)? = null
+
+        @Synchronized
+        fun get(context: Context): HistoryRepository {
+            val app = context.applicationContext
+            if (owner !== app || instance == null) {
+                owner = app
+                instance =
+                    testFactory?.invoke(app)
+                        ?: HistoryRepository(
+                            context = app,
+                            databaseFactory = { HistoryDatabase.open(app) },
+                            worker =
+                                Executors.newSingleThreadExecutor { task ->
+                                    Thread(task, "history-storage")
+                                },
+                            main =
+                                Executor { task ->
+                                    Handler(app.mainLooper).post(task)
+                                },
+                            reportError = {
+                                ToastManager.show(
+                                    app,
+                                    app.getString(
+                                        R.string.ui_history_storage_unavailable
+                                    ),
+                                )
+                            },
+                        )
+            }
+            return checkNotNull(instance)
+        }
+    }
+}

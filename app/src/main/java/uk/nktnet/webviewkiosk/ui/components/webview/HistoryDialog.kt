@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -24,9 +23,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,12 +44,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.SystemSettings
-import uk.nktnet.webviewkiosk.config.remote.inbound.InboundClearHistoryCommand
-import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
+import uk.nktnet.webviewkiosk.data.history.HistoryRow
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeDialog as Dialog
 import uk.nktnet.webviewkiosk.utils.boundedBreakableTextPreview
 import uk.nktnet.webviewkiosk.utils.handleUserKeyEvent
@@ -100,9 +103,49 @@ fun HistoryDialog(
 
     val context = LocalContext.current
     val systemSettings = remember { SystemSettings(context) }
-    var history by remember { mutableStateOf(systemSettings.historyStack) }
+    val repository = systemSettings.history
+    val historyState by repository.state.collectAsState()
     var isUpdating by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val listState =
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = historyState.index.coerceAtLeast(0)
+        )
+    val pageSize = 50
+    val pageStart by remember {
+        derivedStateOf {
+            ((listState.firstVisibleItemIndex / pageSize) - 1).coerceAtLeast(0) *
+                pageSize
+        }
+    }
+    data class Page(val start: Int, val revision: Long, val rows: List<HistoryRow>)
+    var page by remember { mutableStateOf(Page(0, -1, emptyList())) }
+
+    // Keep one three-page window around the viewport, not the full navigation stack.
+    LaunchedEffect(historyState.revision, pageStart) {
+        val revision = historyState.revision
+        val request = repository.page(pageStart, pageSize * 3, revision)
+        try {
+            page = Page(pageStart, revision, request.await())
+        } finally {
+            request.cancel()
+        }
+    }
+
+    fun updateHistory(action: suspend () -> Unit) {
+        isUpdating = true
+        scope.launch {
+            try {
+                action()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // The repository has already reported the storage failure.
+            } finally {
+                isUpdating = false
+            }
+        }
+    }
 
     fun displayUrl(url: String): String {
         val prefix = "file://"
@@ -115,27 +158,6 @@ fun HistoryDialog(
             url.take(start) + "..." + url.substring(end)
         } else {
             url
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (history.isNotEmpty()) {
-            val currentIndex =
-                systemSettings.historyIndex.coerceIn(0, history.lastIndex)
-            listState.scrollToItem(currentIndex)
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        RemoteMessageManager.commandsFlow.collect { commandMessage ->
-            when (commandMessage.message) {
-                is InboundClearHistoryCommand -> {
-                    // Command dispatch has already completed the native history
-                    // clear.
-                    history = systemSettings.historyStack
-                }
-                else -> Unit
-            }
         }
     }
 
@@ -155,14 +177,30 @@ fun HistoryDialog(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 Spacer(Modifier.height(16.dp))
+                if (!historyState.available) {
+                    Text(stringResource(R.string.ui_history_storage_unavailable))
+                }
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     state = listState,
                 ) {
-                    items(history, key = { it.id }) { item ->
-                        val index = history.indexOf(item)
-                        val isCurrent = index == systemSettings.historyIndex
+                    items(historyState.count) { index ->
+                        val row =
+                            page.rows.getOrNull(index - page.start)?.takeIf {
+                                page.revision == historyState.revision
+                            }
+                                ?: historyState.current?.takeIf {
+                                    !historyState.available &&
+                                        index == historyState.index
+                                }
+                        if (row == null) {
+                            // Preserve the scroll range while this window loads.
+                            Spacer(Modifier.fillMaxWidth().height(72.dp))
+                            return@items
+                        }
+                        val item = row.entry()
+                        val isCurrent = index == historyState.index
                         Card(
                             modifier =
                                 Modifier.fillMaxWidth().padding(vertical = 4.dp)
@@ -172,8 +210,8 @@ fun HistoryDialog(
                                     Modifier.fillMaxWidth()
                                         .clickable(
                                             enabled =
-                                                !disableCurrent ||
-                                                    (!isUpdating && !isCurrent),
+                                                !isUpdating &&
+                                                    (!disableCurrent || !isCurrent),
                                             onClick = {
                                                 isUpdating = true
                                                 onItemClick(item, index)
@@ -236,13 +274,14 @@ fun HistoryDialog(
                                 IconButton(
                                     enabled = !isUpdating && !isCurrent,
                                     onClick = {
-                                        isUpdating = true
-                                        WebViewNavigation.removeHistoryAtIndex(
-                                            systemSettings,
-                                            index,
-                                        )
-                                        history = systemSettings.historyStack
-                                        isUpdating = false
+                                        updateHistory {
+                                            WebViewNavigation.removeHistoryAtIndex(
+                                                    systemSettings,
+                                                    index,
+                                                    expectedId = item.id,
+                                                )
+                                                .await()
+                                        }
                                     },
                                 ) {
                                     Icon(
@@ -274,17 +313,18 @@ fun HistoryDialog(
                     TextButton(
                         enabled =
                             !isUpdating &&
-                                history.any {
-                                    it !=
-                                        history.getOrNull(
-                                            systemSettings.historyIndex
-                                        )
-                                },
+                                historyState.available &&
+                                historyState.count >
+                                    (if (historyState.index >= 0) {
+                                        1
+                                    } else {
+                                        0
+                                    }),
                         onClick = {
-                            isUpdating = true
-                            WebViewNavigation.clearHistory(systemSettings)
-                            history = systemSettings.historyStack
-                            isUpdating = false
+                            updateHistory {
+                                WebViewNavigation.clearHistory(systemSettings)
+                                    .await()
+                            }
                         },
                     ) {
                         Text(stringResource(R.string.ui_clear_all))
