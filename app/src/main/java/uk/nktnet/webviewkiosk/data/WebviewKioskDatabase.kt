@@ -9,6 +9,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryDao
 import uk.nktnet.webviewkiosk.data.history.HistoryMetadata
 import uk.nktnet.webviewkiosk.data.history.HistoryRow
+import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryComponent
+import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryDao
+import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryRegistration
 import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasDao
 import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRow
 import uk.nktnet.webviewkiosk.data.permissions.SitePermissionDao
@@ -22,8 +25,10 @@ import uk.nktnet.webviewkiosk.data.permissions.SitePermissionRow
             SitePermissionRow::class,
             LegacyImport::class,
             MutualTlsAliasRow::class,
+            MqttDiscoveryRegistration::class,
+            MqttDiscoveryComponent::class,
         ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 internal abstract class WebviewKioskDatabase : RoomDatabase() {
@@ -32,6 +37,8 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
     abstract fun sitePermissionDao(): SitePermissionDao
 
     abstract fun mutualTlsAliasDao(): MutualTlsAliasDao
+
+    abstract fun mqttDiscoveryDao(): MqttDiscoveryDao
 
     abstract fun legacyImportDao(): LegacyImportDao
 
@@ -57,6 +64,18 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
                 }
             }
 
+        internal val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `mqtt_discovery_registrations` (`brokerKey` TEXT NOT NULL, `topic` TEXT NOT NULL, `catalogKnown` INTEGER NOT NULL, PRIMARY KEY(`brokerKey`, `topic`))"
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `mqtt_discovery_components` (`brokerKey` TEXT NOT NULL, `topic` TEXT NOT NULL, `componentId` TEXT NOT NULL, `platform` TEXT NOT NULL, PRIMARY KEY(`brokerKey`, `topic`, `componentId`), FOREIGN KEY(`brokerKey`, `topic`) REFERENCES `mqtt_discovery_registrations`(`brokerKey`, `topic`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                    )
+                }
+            }
+
         private var instance: WebviewKioskDatabase? = null
         private var owner: Context? = null
 
@@ -70,7 +89,7 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
                             WebviewKioskDatabase::class.java,
                             "webview_kiosk.db",
                         )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                         .build()
                 owner = app
             }

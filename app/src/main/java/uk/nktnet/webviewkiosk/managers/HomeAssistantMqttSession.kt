@@ -5,21 +5,23 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import androidx.core.content.edit
 import com.hivemq.client.mqtt.datatypes.MqttQos
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PayloadFormatIndicator
+import kotlin.coroutines.resume
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonArray
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -46,12 +48,15 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundStatusResponse
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUnlockEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundVolumeChangedEvent
+import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryRepository
+import uk.nktnet.webviewkiosk.data.mqtt.mqttDiscoveryBrokerKey
 import uk.nktnet.webviewkiosk.utils.BaseJson
 import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
 import uk.nktnet.webviewkiosk.utils.getStatus
 
 /**
- * One broker session; no Activity references or callbacks survive its retirement.
+ * One broker session without Activity references or active callbacks after
+ * retirement.
  */
 internal class HomeAssistantMqttSession(
     context: Context,
@@ -73,27 +78,18 @@ internal class HomeAssistantMqttSession(
         } else {
             null
         }
-    private val prefs =
-        context.getSharedPreferences("mqtt_home_assistant", Context.MODE_PRIVATE)
-    // Remember each broker separately so changing brokers does not lose cleanup
-    // information for a retained config on the previous broker.
-    private val brokerKey =
-        JsonArray(
-                listOf(
-                        config.serverHost,
-                        config.serverPort.toString(),
-                        config.useTls.toString(),
-                        config.useWebSocket.toString(),
-                        config.webSocketServerPath,
-                        config.appInstanceId,
-                    )
-                    .map(::JsonPrimitive)
-            )
-            .toString()
-    // Scoped to broker, instance, and discovery topic so prefixes do not share
-    // catalogs.
-    private val publishedComponentsKey =
-        "components:$brokerKey:${discovery?.configTopic}"
+    private val registry = MqttDiscoveryRepository.get(this.context)
+    // Keep the legacy broker identity so changing brokers does not lose cleanup
+    // information for retained configurations on previous brokers.
+    private val brokerKey = mqttDiscoveryBrokerKey(config)
+    @Volatile private var stopped = false
+
+    private fun active() = !stopped && isActive()
+
+    // Announcements for one session must not overlap their remove/publish/ack
+    // chains. Coalesce birth messages received during an announcement.
+    private val announcements = Channel<Unit>(Channel.CONFLATED)
+    private var discoveryJob: Job? = null
     private val settingsCatalog by lazy { HomeAssistantSetting.load(context) }
     private val userSettings = UserSettings(context)
     private val userPrefs =
@@ -105,7 +101,7 @@ internal class HomeAssistantMqttSession(
     private val settingsListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             // Importing a settings message may change many preferences together.
-            if (settingsUpdate?.isActive != true && isActive()) {
+            if (settingsUpdate?.isActive != true && active()) {
                 settingsUpdate =
                     scope.launch(Dispatchers.Main) {
                         delay(100.milliseconds)
@@ -118,27 +114,40 @@ internal class HomeAssistantMqttSession(
     private var birthAnnouncement: Job? = null
 
     fun start() {
-        val previous =
-            synchronized(registryLock) {
-                prefs.getStringSet(brokerKey, emptySet()).orEmpty().toSet()
-            }
-        previous
-            .filter { it != discovery?.configTopic }
-            .forEach { topic ->
-                publish(topic, "") { success ->
-                    if (success && isActive()) {
-                        updateRegistry(topic, remove = true)
+        if (!active()) {
+            return
+        }
+        discoveryJob = scope.launch {
+            discoveryOperation {
+                val previous = registry.topics(brokerKey, ::active).orEmpty()
+                previous
+                    .filter { it != discovery?.configTopic }
+                    .forEach { topic ->
+                        // Independent obsolete topics must not delay the current
+                        // discovery announcement while waiting for their PUBACKs.
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            discoveryOperation {
+                                if (publishAwait(topic, "")) {
+                                    registry.remove(brokerKey, topic, ::active)
+                                }
+                            }
+                        }
                     }
+            }
+            if (discovery != null) {
+                for (ignored in announcements) {
+                    discoveryOperation { announce() }
                 }
             }
+        }
         if (discovery == null) {
             return
         }
         userPrefs.registerOnSharedPreferenceChangeListener(settingsListener)
-        announce()
+        announcements.trySend(Unit)
         polling =
             scope.launch(Dispatchers.Main) {
-                while (isActive()) {
+                while (active()) {
                     delay(30_000.milliseconds)
                     refreshState()
                     refreshSettings()
@@ -147,17 +156,32 @@ internal class HomeAssistantMqttSession(
     }
 
     fun onHomeAssistantBirth() {
+        if (discovery == null || !active()) {
+            return
+        }
         birthAnnouncement?.cancel()
         birthAnnouncement = scope.launch {
             // Spread announcements when many kiosks share a broker.
             delay(Random.nextLong(1_000).milliseconds)
-            announce()
+            announcements.trySend(Unit)
         }
     }
 
-    fun announce() {
+    private suspend fun discoveryOperation(operation: suspend () -> Unit) {
+        try {
+            operation()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // Never publish untracked discovery when persistence fails. Other
+            // MQTT operations can continue, and a later announcement can retry.
+            log("HA discovery failed", error.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun announce() {
         val ha = discovery ?: return
-        if (!isActive()) {
+        if (!active()) {
             return
         }
         val payload =
@@ -169,74 +193,67 @@ internal class HomeAssistantMqttSession(
                 settingsCatalog,
             )
         // Keep the actual component platforms, not setting values or passwords.
-        val currentComponents = buildJsonObject {
-            payload.getValue("components").jsonObject.forEach { (id, component) ->
-                put(id, component.jsonObject.getValue("platform"))
+        val currentComponents =
+            payload.getValue("components").jsonObject.mapValues {
+                it.value.jsonObject.getValue("platform").jsonPrimitive.content
             }
-        }
-        val previousComponents =
-            prefs.getString(publishedComponentsKey, null)?.let { encoded ->
-                runCatching {
-                    BaseJson.parseToJsonElement(encoded).jsonObject.mapValues {
-                        it.value.jsonPrimitive.content
-                    }
-                }
-                    .getOrNull()
-            }
-        val previouslyRegistered =
-            synchronized(registryLock) {
-                ha.configTopic in prefs.getStringSet(brokerKey, emptySet()).orEmpty()
-            }
+        // Persist before sending: a disconnect before PUBACK can still leave a
+        // retained configuration that must be removed after changing settings.
+        val plan =
+            registry.prepare(brokerKey, ha.configTopic, currentComponents, ::active)
+                ?: return
         val obsoleteComponents =
-            previousComponents.orEmpty().filter { (id, platform) ->
-                currentComponents[id]?.jsonPrimitive?.content != platform
+            plan.previousComponents.orEmpty().filter { (id, platform) ->
+                currentComponents[id] != platform
             }
-        // Older versions did not record their component catalogs. Clear their
-        // entire retained discovery once so even unknown future-branch settings
-        // disappear on downgrade; use targeted removals on later announcements.
+        // Older versions did not record their component catalogues. An interrupted
+        // changed announcement also leaves an unknown catalogue. Clear those
+        // retained configurations once, otherwise use targeted removals.
         val removal =
-            if (previouslyRegistered && previousComponents == null) {
+            if (plan.previouslyRegistered && plan.previousComponents == null) {
                 ""
             } else {
                 ha.componentRemovalPayload(obsoleteComponents).toString()
             }
-        // Record before sending: a disconnect before PUBACK can still leave a
-        // retained configuration that must be removed after changing settings.
-        updateRegistry(ha.configTopic)
-        publish(ha.configTopic, removal) { success ->
-            if (success) {
-                // HA requires platform-only removals followed by an updated
-                // discovery configuration omitting the removed components.
-                publish(ha.configTopic, payload.toString()) { announced ->
-                    if (announced) {
-                        synchronized(registryLock) {
-                            prefs.edit(commit = true) {
-                                putString(
-                                    publishedComponentsKey,
-                                    currentComponents.toString(),
-                                )
-                            }
-                        }
-                        scope.launch(Dispatchers.Main) {
-                            if (isActive()) {
-                                refreshState()
-                                refreshSettings()
-                                publish(ha.availabilityTopic, "online")
-                            }
-                        }
-                    }
-                }
+        // HA requires platform-only removals followed by an updated configuration
+        // omitting the removed components. Wait for each PUBACK in order.
+        if (
+            !publishAwait(ha.configTopic, removal) ||
+                !publishAwait(ha.configTopic, payload.toString())
+        ) {
+            return
+        }
+        if (
+            !registry.acknowledge(
+                brokerKey,
+                ha.configTopic,
+                currentComponents,
+                ::active,
+            )
+        ) {
+            return
+        }
+        withContext(Dispatchers.Main) {
+            if (active()) {
+                refreshState()
+                refreshSettings()
+                publish(ha.availabilityTopic, "online")
             }
         }
     }
 
+    private suspend fun publishAwait(topic: String, payload: String): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            publish(topic, payload) { success -> continuation.resume(success) }
+        }
+
     private suspend fun refreshState() {
-        if (!isActive()) {
+        if (!active()) {
             return
         }
         try {
             val snapshot = getStatus(context)
-            if (isActive()) {
+            if (active()) {
                 status = snapshot
                 publishState(snapshot)
             }
@@ -248,7 +265,7 @@ internal class HomeAssistantMqttSession(
     }
 
     fun onEvent(event: OutboundEventMessage) {
-        if (discovery == null || !isActive()) {
+        if (discovery == null || !active()) {
             return
         }
         scope.launch(Dispatchers.Main) {
@@ -256,7 +273,7 @@ internal class HomeAssistantMqttSession(
                 refreshSettings()
                 return@launch
             }
-            if (!isActive()) {
+            if (!active()) {
                 return@launch
             }
             val current =
@@ -269,7 +286,7 @@ internal class HomeAssistantMqttSession(
                         log("HA state failed", error.toString())
                         return@launch
                     }
-            if (!isActive()) {
+            if (!active()) {
                 return@launch
             }
             val next =
@@ -307,7 +324,7 @@ internal class HomeAssistantMqttSession(
 
     private fun refreshSettings() {
         val ha = discovery ?: return
-        if (!isActive()) {
+        if (!active()) {
             return
         }
         runCatching {
@@ -345,7 +362,7 @@ internal class HomeAssistantMqttSession(
         ) {
             return false
         }
-        if (!isActive()) {
+        if (!active()) {
             return true
         }
         val encoded =
@@ -377,7 +394,7 @@ internal class HomeAssistantMqttSession(
         )
         if (response is OutboundStatusResponse) {
             scope.launch(Dispatchers.Main) {
-                if (isActive()) {
+                if (active()) {
                     status = response.data
                     publishState(response.data)
                 }
@@ -393,6 +410,10 @@ internal class HomeAssistantMqttSession(
         JsonObject(settings.filterKeys { it !in HomeAssistantSetting.passwordKeys })
 
     fun stop() {
+        stopped = true
+        announcements.close()
+        discoveryJob?.cancel()
+        discoveryJob = null
         userPrefs.unregisterOnSharedPreferenceChangeListener(settingsListener)
         settingsUpdate?.cancel()
         settingsUpdate = null
@@ -400,22 +421,6 @@ internal class HomeAssistantMqttSession(
         polling = null
         birthAnnouncement?.cancel()
         birthAnnouncement = null
-    }
-
-    private fun updateRegistry(topic: String, remove: Boolean = false) {
-        synchronized(registryLock) {
-            if (!isActive()) {
-                return
-            }
-            val topics =
-                prefs.getStringSet(brokerKey, emptySet()).orEmpty().toMutableSet()
-            if (remove) {
-                topics.remove(topic)
-            } else {
-                topics.add(topic)
-            }
-            prefs.edit(commit = true) { putStringSet(brokerKey, topics) }
-        }
     }
 
     fun disconnect(onComplete: () -> Unit) {
@@ -438,7 +443,8 @@ internal class HomeAssistantMqttSession(
         shutdown: Boolean = false,
         complete: (Boolean) -> Unit = {},
     ) {
-        if (!shutdown && !isActive()) {
+        if (!shutdown && !active()) {
+            complete(false)
             return
         }
         try {
@@ -452,7 +458,7 @@ internal class HomeAssistantMqttSession(
                 .send()
                 .whenComplete { result, failure ->
                     val error = failure ?: result?.error?.orElse(null)
-                    if (isActive() || shutdown) {
+                    if (active() || shutdown) {
                         log(
                             if (error == null) {
                                 "HA publish success"
@@ -473,9 +479,5 @@ internal class HomeAssistantMqttSession(
             log("HA publish failed", "topic: $topic\nerror: $e")
             complete(false)
         }
-    }
-
-    companion object {
-        private val registryLock = Any()
     }
 }

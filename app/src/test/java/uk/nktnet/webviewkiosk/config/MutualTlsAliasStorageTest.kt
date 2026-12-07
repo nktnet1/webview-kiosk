@@ -58,6 +58,7 @@ class MutualTlsAliasStorageTest {
                 .addMigrations(
                     WebviewKioskDatabase.MIGRATION_1_2,
                     WebviewKioskDatabase.MIGRATION_2_3,
+                    WebviewKioskDatabase.MIGRATION_3_4,
                 )
                 .allowMainThreadQueries()
                 .build()

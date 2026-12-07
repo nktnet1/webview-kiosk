@@ -79,6 +79,7 @@ internal class LoopbackMqttBroker : AutoCloseable {
         val payload: String,
         val properties: ByteArray,
         val retain: Boolean = false,
+        val packetId: Int? = null,
     )
 
     class Will(
@@ -139,6 +140,7 @@ internal class LoopbackMqttBroker : AutoCloseable {
         val publications = LinkedBlockingQueue<Publication>()
         val disconnected = CountDownLatch(1)
         @Volatile var acknowledgePublishes: Boolean = true
+        @Volatile var shouldAcknowledge: (Publication) -> Boolean = { true }
         var disconnectReason: Int? = null
             private set
 
@@ -147,6 +149,19 @@ internal class LoopbackMqttBroker : AutoCloseable {
 
         lateinit var worker: Thread
             private set
+
+        fun acknowledgePublication(publication: Publication, reasonCode: Int = 0) {
+            val id = requireNotNull(publication.packetId)
+            send(
+                0x40,
+                packetIdBytes(id) +
+                    if (reasonCode == 0) {
+                        byteArrayOf()
+                    } else {
+                        byteArrayOf(reasonCode.toByte(), 0)
+                    },
+            )
+        }
 
         internal fun start() {
             worker =
@@ -213,7 +228,7 @@ internal class LoopbackMqttBroker : AutoCloseable {
                                     val properties =
                                         ByteArray(readVariableInt(packetBody))
                                             .also(packetBody::readFully)
-                                    publications.add(
+                                    val publication =
                                         Publication(
                                             topic,
                                             packetBody
@@ -221,10 +236,15 @@ internal class LoopbackMqttBroker : AutoCloseable {
                                                 .toString(Charsets.UTF_8),
                                             properties,
                                             packet.header and 1 != 0,
+                                            packetId,
                                         )
-                                    )
-                                    if (packetId != null && acknowledgePublishes) {
-                                        send(0x40, packetIdBytes(packetId))
+                                    publications.add(publication)
+                                    if (
+                                        packetId != null &&
+                                            acknowledgePublishes &&
+                                            shouldAcknowledge(publication)
+                                    ) {
+                                        acknowledgePublication(publication)
                                     }
                                 }
                                 8 -> {
