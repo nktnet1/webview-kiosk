@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import uk.nktnet.webviewkiosk.data.history.HistoryDatabase
+import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryStorage
 
 @RunWith(RobolectricTestRunner::class)
@@ -24,7 +24,7 @@ import uk.nktnet.webviewkiosk.data.history.HistoryStorage
 class SystemSettingsHistoryTest {
     private lateinit var context: Context
     private lateinit var prefs: SharedPreferences
-    private lateinit var database: HistoryDatabase
+    private lateinit var database: WebviewKioskDatabase
     private lateinit var storage: HistoryStorage
     private val entries =
         listOf(
@@ -51,7 +51,7 @@ class SystemSettingsHistoryTest {
         database =
             Room.databaseBuilder(
                     context,
-                    HistoryDatabase::class.java,
+                    WebviewKioskDatabase::class.java,
                     "history-migration-test.db",
                 )
                 .allowMainThreadQueries()

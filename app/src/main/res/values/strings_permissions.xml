@@ -22,4 +22,6 @@
     <string name="ui_request_precise_location" formatted="false">"Request precise location"</string>
     <string name="ui_unhandled_permissions" formatted="false">"Unhandled permissions:"</string>
     <string name="ui_value_is_requesting_access_to_your_location">"%1$s is requesting access to your location"</string>
+    <string name="ui_loading_site_permissions">Loading site permissions…</string>
+    <string name="ui_site_permission_storage_unavailable">Site permission storage is unavailable. Remembered permissions cannot be used or changed.</string>
 </resources>

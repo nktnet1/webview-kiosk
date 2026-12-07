@@ -15,7 +15,10 @@ class WebViewDialogController(context: Context) {
     private val activity = findActivity(context)
     private val lifecycle = (activity as? LifecycleOwner)?.lifecycle
     private val dialogs = mutableMapOf<Any, PendingDialog>()
+    private val lookups = mutableMapOf<Any, PendingLookup>()
     private var disposed = false
+
+    private class PendingLookup(val onDismiss: (Boolean) -> Unit)
 
     private class PendingDialog(val dialog: Dialog, val onDismiss: (Boolean) -> Unit)
 
@@ -70,9 +73,36 @@ class WebViewDialogController(context: Context) {
         return null
     }
 
+    /** Track a permission request before its background lookup has finished. */
+    internal fun <T> resolve(
+        key: Any,
+        onDismiss: (Boolean) -> Unit,
+        start: ((T) -> Unit) -> Unit,
+        onResult: (T) -> Unit,
+    ) {
+        dismiss(key)
+        if (!isActive()) {
+            complete { onDismiss(true) }
+            return
+        }
+        val pending = PendingLookup(onDismiss)
+        lookups[key] = pending
+        start { result ->
+            if (lookups[key] === pending) {
+                lookups.remove(key)
+                if (isActive()) {
+                    onResult(result)
+                } else {
+                    complete { onDismiss(true) }
+                }
+            }
+        }
+    }
+
     fun dismiss(key: Any, resolveRequest: Boolean = true) {
         // WebView cancellation hides the UI without calling the native request
         // again.
+        lookups.remove(key)?.let { complete { it.onDismiss(resolveRequest) } }
         val pending = dialogs.remove(key) ?: return
         try {
             pending.dialog.dismiss()
@@ -89,7 +119,7 @@ class WebViewDialogController(context: Context) {
         }
         disposed = true
         lifecycle?.removeObserver(observer)
-        dialogs.keys.toList().forEach { dismiss(it) }
+        (lookups.keys + dialogs.keys).forEach { dismiss(it) }
     }
 
     private fun complete(callback: () -> Unit) {

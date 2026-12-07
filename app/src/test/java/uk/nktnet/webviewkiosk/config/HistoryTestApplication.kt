@@ -4,7 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import java.util.concurrent.Executor
 import kotlinx.coroutines.runBlocking
-import uk.nktnet.webviewkiosk.data.history.HistoryDatabase
+import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 
 class HistoryTestApplication : Application() {
@@ -17,7 +17,7 @@ class HistoryTestApplication : Application() {
                 databaseFactory = {
                     Room.inMemoryDatabaseBuilder(
                             context,
-                            HistoryDatabase::class.java,
+                            WebviewKioskDatabase::class.java,
                         )
                         .allowMainThreadQueries()
                         .setQueryExecutor(direct)

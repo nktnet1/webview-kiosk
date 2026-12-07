@@ -8,9 +8,11 @@ import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeToSequence
 import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 
-internal class HistoryStorage(private val database: HistoryDatabase) {
+internal class HistoryStorage(private val database: WebviewKioskDatabase) {
     private val dao = database.historyDao()
+    private val legacyJson = Json { ignoreUnknownKeys = true }
 
     @OptIn(ExperimentalSerializationApi::class)
     fun initialise(prefs: SharedPreferences): HistorySnapshot {
@@ -31,10 +33,8 @@ internal class HistoryStorage(private val database: HistoryDatabase) {
                             // in batches instead of creating a second, fully decoded
                             // list.
                             LegacyHistoryInputStream(raw).use { stream ->
-                                val entries = Json {
-                                    ignoreUnknownKeys = true
-                                }
-                                    .decodeToSequence<HistoryEntry>(
+                                val entries =
+                                    legacyJson.decodeToSequence<HistoryEntry>(
                                         stream,
                                         DecodeSequenceMode.ARRAY_WRAPPED,
                                     )

@@ -114,4 +114,64 @@ class WebViewDialogControllerTest {
         assertFalse(dialog.isShowing)
         assertEquals(listOf(true), callbacks)
     }
+
+    @Test
+    fun cancelledLookupCannotGrantPermissionOrShowDialog() {
+        lateinit var finish: (Set<String>) -> Unit
+        val dismissals = mutableListOf<Boolean>()
+        val results = mutableListOf<Set<String>>()
+        controller.resolve<Set<String>>(
+            "permission",
+            dismissals::add,
+            { finish = it },
+            results::add,
+        )
+        controller.dismiss("permission", resolveRequest = false)
+        finish(setOf("camera"))
+        assertEquals(listOf(false), dismissals)
+        assertTrue(results.isEmpty())
+    }
+
+    @Test
+    fun replacedGeolocationLookupCannotCompleteNewRequest() {
+        lateinit var first: (Boolean) -> Unit
+        lateinit var second: (Boolean) -> Unit
+        val dismissals = mutableListOf<String>()
+        val results = mutableListOf<String>()
+        val key = WebViewDialogController.GEOLOCATION_PROMPT
+        controller.resolve<Boolean>(
+            key,
+            { dismissals.add("first:$it") },
+            { first = it },
+            { results.add("first:$it") },
+        )
+        controller.resolve<Boolean>(
+            key,
+            { dismissals.add("second:$it") },
+            { second = it },
+            { results.add("second:$it") },
+        )
+        first(true)
+        second(true)
+        assertEquals(listOf("first:true"), dismissals)
+        assertEquals(listOf("second:true"), results)
+    }
+
+    @Test
+    fun disposingControllerDeniesPendingLookupExactlyOnce() {
+        lateinit var finish: (Boolean) -> Unit
+        val dismissals = mutableListOf<Boolean>()
+        val results = mutableListOf<Boolean>()
+        controller.resolve<Boolean>(
+            "permission",
+            dismissals::add,
+            { finish = it },
+            results::add,
+        )
+        controller.dispose()
+        finish(true)
+        controller.dispose()
+        assertEquals(listOf(true), dismissals)
+        assertTrue(results.isEmpty())
+    }
 }

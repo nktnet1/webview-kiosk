@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.managers.ToastManager
 
 internal data class HistorySnapshot(
@@ -42,7 +43,7 @@ internal data class HistorySnapshot(
  */
 internal class HistoryRepository(
     private val context: Context,
-    databaseFactory: () -> HistoryDatabase,
+    databaseFactory: () -> WebviewKioskDatabase,
     private val worker: Executor,
     private val main: Executor,
     private val reportError: (Exception) -> Unit,
@@ -448,7 +449,7 @@ internal class HistoryRepository(
                     testFactory?.invoke(app)
                         ?: HistoryRepository(
                             context = app,
-                            databaseFactory = { HistoryDatabase.open(app) },
+                            databaseFactory = { WebviewKioskDatabase.get(app) },
                             worker =
                                 Executors.newSingleThreadExecutor { task ->
                                     Thread(task, "history-storage")

@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import uk.nktnet.webviewkiosk.data.history.HistoryDatabase
+import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 
 @RunWith(RobolectricTestRunner::class)
@@ -35,7 +35,7 @@ class HistoryRepositoryTest {
         }
     }
 
-    private lateinit var database: HistoryDatabase
+    private lateinit var database: WebviewKioskDatabase
     private lateinit var history: HistoryRepository
     private val worker = QueuedExecutor()
     private val main = QueuedExecutor()
@@ -56,7 +56,7 @@ class HistoryRepositoryTest {
             .clear()
             .commit()
         database =
-            Room.inMemoryDatabaseBuilder(context, HistoryDatabase::class.java)
+            Room.inMemoryDatabaseBuilder(context, WebviewKioskDatabase::class.java)
                 .allowMainThreadQueries()
                 .build()
         history =

@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
+import uk.nktnet.webviewkiosk.data.permissions.SitePermissionRepository
 import uk.nktnet.webviewkiosk.utils.booleanPref
 import uk.nktnet.webviewkiosk.utils.floatPref
 import uk.nktnet.webviewkiosk.utils.stringPrefOptional
@@ -66,24 +67,7 @@ class SystemSettings(val context: Context) {
             return id
         }
 
-    var sitePermissionsMap: Map<String, Set<String>>
-        get() {
-            val raw = prefs.getString(SITE_PERMISSIONS, null) ?: return emptyMap()
-            return try {
-                json.decodeFromString(raw)
-            } catch (e: Exception) {
-                Log.e(
-                    javaClass.simpleName,
-                    "Failed to decode site permissions map",
-                    e,
-                )
-                emptyMap()
-            }
-        }
-        set(value) {
-            val serialized = json.encodeToString(value)
-            prefs.edit { putString(SITE_PERMISSIONS, serialized) }
-        }
+    internal val sitePermissions by lazy { SitePermissionRepository.get(context) }
 
     var mutualTlsAliasesMap: Map<String, String>
         get() {
@@ -144,35 +128,12 @@ class SystemSettings(val context: Context) {
         private const val SHOW_LEGACY_LOCAL_FILE_LINKS =
             "show_legacy_local_file_links"
         private const val APP_INSTANCE_ID = "app_instance_id"
-        private const val SITE_PERMISSIONS = "site_permissions"
         private const val MUTUAL_TLS_ALIASES = "mutual_tls_aliases"
         private const val INTENT_URL = "intent_url"
         private const val UNIFIEDPUSH_ENDPOINT = "unifiedpush_endpoint"
     }
 
     fun clearHistory() = history.clearAll()
-
-    fun getSitePermissions(origin: String): Set<String> {
-        return sitePermissionsMap[origin] ?: emptySet()
-    }
-
-    fun setSitePermissions(origin: String, resources: Set<String>) {
-        val current = sitePermissionsMap.toMutableMap()
-        if (resources.isEmpty()) {
-            current.remove(origin)
-        } else {
-            current[origin] = resources
-        }
-        sitePermissionsMap = current
-    }
-
-    fun saveSitePermissions(origin: String, resource: String) {
-        val current = sitePermissionsMap.toMutableMap()
-        val set = current[origin]?.toMutableSet() ?: mutableSetOf()
-        set.add(resource)
-        current[origin] = set
-        sitePermissionsMap = current
-    }
 
     fun getMutualTlsAlias(siteKey: String): String? {
         return mutualTlsAliasesMap[siteKey]

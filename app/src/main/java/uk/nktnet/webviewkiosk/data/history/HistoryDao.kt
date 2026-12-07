@@ -1,15 +1,11 @@
 package uk.nktnet.webviewkiosk.data.history
 
-import android.content.Context
 import androidx.room.Dao
-import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import androidx.room.Room
-import androidx.room.RoomDatabase
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 
 @Entity(tableName = "history_entries")
@@ -74,23 +70,4 @@ internal interface HistoryDao {
     fun keepOnly(position: Long)
 
     @Query("DELETE FROM history_entries") fun deleteAll()
-}
-
-@Database(
-    entities = [HistoryRow::class, HistoryMetadata::class],
-    version = 1,
-    exportSchema = false,
-)
-internal abstract class HistoryDatabase : RoomDatabase() {
-    abstract fun historyDao(): HistoryDao
-
-    companion object {
-        fun open(context: Context): HistoryDatabase =
-            Room.databaseBuilder(
-                    context,
-                    HistoryDatabase::class.java,
-                    "webview_kiosk.db",
-                )
-                .build()
-    }
 }
