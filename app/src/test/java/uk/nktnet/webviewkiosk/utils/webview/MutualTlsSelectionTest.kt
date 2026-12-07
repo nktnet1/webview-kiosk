@@ -6,7 +6,6 @@ import android.security.KeyChain
 import androidx.room.Room
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
-import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -55,8 +54,7 @@ class MutualTlsSelectionTest {
             Room.inMemoryDatabaseBuilder(context, WebviewKioskDatabase::class.java)
                 .allowMainThreadQueries()
                 .build()
-        repository =
-            MutualTlsAliasRepository(context, { database }, Executor { it.run() }) {}
+        repository = MutualTlsAliasRepository(context, { database }, { it.run() }) {}
     }
 
     @After
@@ -72,7 +70,7 @@ class MutualTlsSelectionTest {
                 MutualTlsAliasRepository(
                     context,
                     { error("Configured alias must not query Room") },
-                    Executor { it.run() },
+                    { it.run() },
                 ) {
                     error("Unexpected storage failure")
                 }
@@ -200,7 +198,7 @@ class MutualTlsSelectionTest {
                 MutualTlsAliasRepository(
                     context,
                     { database },
-                    Executor { tasks.addLast(it) },
+                    { tasks.addLast(it) },
                 ) {}
             val selection =
                 async(start = CoroutineStart.UNDISPATCHED) {

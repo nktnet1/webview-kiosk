@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.data.history
 
+import android.annotation.SuppressLint
 import android.content.SharedPreferences
 import android.util.Log
 import java.io.InputStream
@@ -14,6 +15,8 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
     private val dao = database.historyDao()
     private val legacyJson = Json { ignoreUnknownKeys = true }
 
+    // KTX edit discards the commit result needed to detect failed legacy cleanup.
+    @SuppressLint("UseKtx")
     @OptIn(ExperimentalSerializationApi::class)
     fun initialise(prefs: SharedPreferences): HistorySnapshot {
         val snapshot =

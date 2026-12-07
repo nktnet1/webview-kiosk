@@ -120,7 +120,7 @@ class WebViewDialogControllerTest {
         lateinit var finish: (Set<String>) -> Unit
         val dismissals = mutableListOf<Boolean>()
         val results = mutableListOf<Set<String>>()
-        controller.resolve<Set<String>>(
+        controller.resolve(
             "permission",
             dismissals::add,
             { finish = it },
@@ -139,13 +139,13 @@ class WebViewDialogControllerTest {
         val dismissals = mutableListOf<String>()
         val results = mutableListOf<String>()
         val key = WebViewDialogController.GEOLOCATION_PROMPT
-        controller.resolve<Boolean>(
+        controller.resolve(
             key,
             { dismissals.add("first:$it") },
             { first = it },
             { results.add("first:$it") },
         )
-        controller.resolve<Boolean>(
+        controller.resolve(
             key,
             { dismissals.add("second:$it") },
             { second = it },
@@ -162,7 +162,7 @@ class WebViewDialogControllerTest {
         lateinit var finish: (Boolean) -> Unit
         val dismissals = mutableListOf<Boolean>()
         val results = mutableListOf<Boolean>()
-        controller.resolve<Boolean>(
+        controller.resolve(
             "permission",
             dismissals::add,
             { finish = it },

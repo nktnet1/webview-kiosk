@@ -119,7 +119,7 @@ fun handleGeolocationRequest(
                 .setPositiveButton(context.getString(R.string.ui_allow)) { _, _ ->
                     val granted = respond(true)
                     if (granted && checkBox.isChecked) {
-                        systemSettings.sitePermissions.grant(
+                        systemSettings.sitePermissions.enqueueGrant(
                             origin,
                             setOf(Constants.GEOLOCATION_RESOURCE),
                         )
@@ -148,7 +148,7 @@ fun handleGeolocationRequest(
             handleKeyEvent(context, event)
         }
     }
-    dialogs.resolve<Set<String>>(
+    dialogs.resolve(
         key = WebViewDialogController.GEOLOCATION_PROMPT,
         onDismiss = { resolveRequest ->
             if (resolveRequest) {

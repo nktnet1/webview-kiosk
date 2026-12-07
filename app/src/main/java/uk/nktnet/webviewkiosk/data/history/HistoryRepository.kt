@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.data.history
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.util.Log
@@ -130,26 +131,35 @@ internal class HistoryRepository(
     private fun write(
         next: HistorySnapshot,
         mutation: HistoryDao.() -> Unit,
-    ): Deferred<Unit> {
-        val result = CompletableDeferred<Unit>()
+    ): Deferred<Unit> =
+        CompletableDeferred<Unit>().also { result ->
+            enqueueWrite(next, result, mutation)
+        }
+
+    // Navigation publishes its logical state immediately and does not need a
+    // completion handle. Storage failures are reported centrally by fail().
+    private fun enqueueWrite(
+        next: HistorySnapshot,
+        result: CompletableDeferred<Unit>? = null,
+        mutation: HistoryDao.() -> Unit,
+    ) {
         val published = next.copy(revision = state.value.revision + 1)
         mutableState.value = published
         val unavailable = failure
         if (unavailable != null) {
-            result.completeExceptionally(unavailable)
-            return result
+            result?.completeExceptionally(unavailable)
+            return
         }
         worker.execute {
             try {
                 synchronized(this) { failure }?.let { throw it }
                 storage.write(published, mutation)
-                result.complete(Unit)
+                result?.complete(Unit)
             } catch (error: Exception) {
                 fail(error)
-                result.completeExceptionally(error)
+                result?.completeExceptionally(error)
             }
         }
-        return result
     }
 
     @Synchronized
@@ -159,7 +169,7 @@ internal class HistoryRepository(
         val current = snapshot.current
         if (replace && current != null) {
             if (current.url != url) {
-                write(snapshot.copy(current = current.copy(url = url))) {
+                enqueueWrite(snapshot.copy(current = current.copy(url = url))) {
                     replaceUrl(current.position, url)
                 }
             }
@@ -183,7 +193,7 @@ internal class HistoryRepository(
             } else {
                 0
             }
-        write(
+        enqueueWrite(
             snapshot.copy(
                 current = row,
                 index = index,
@@ -201,17 +211,25 @@ internal class HistoryRepository(
     }
 
     @Synchronized
-    fun clearAll(): Deferred<Unit> {
+    fun clearAll(): Deferred<Unit> =
+        CompletableDeferred<Unit>().also {
+            clearAll(it)
+        }
+
+    @Synchronized fun enqueueClearAll() = clearAll(null)
+
+    private fun clearAll(result: CompletableDeferred<Unit>?) {
         val snapshot = state.value
         check(snapshot.ready)
         invalidateSelections()
-        return write(
+        enqueueWrite(
             snapshot.copy(
                 current = null,
                 index = -1,
                 count = 0,
                 firstWhenUnselected = null,
-            )
+            ),
+            result,
         ) {
             deleteAll()
         }
@@ -296,7 +314,7 @@ internal class HistoryRepository(
                                     (selection.expectedId == null ||
                                         row.id == selection.expectedId)
                             ) {
-                                write(
+                                enqueueWrite(
                                     snapshot.copy(
                                         current = row,
                                         index = index,
@@ -310,7 +328,7 @@ internal class HistoryRepository(
                                     selection.load(row.url)
                                 } catch (error: Throwable) {
                                     if (state.value.revision == selected.revision) {
-                                        write(snapshot) {}
+                                        enqueueWrite(snapshot) {}
                                     }
                                     throw error
                                 } finally {
@@ -435,8 +453,10 @@ internal class HistoryRepository(
     }
 
     companion object {
+        // The singleton is process-scoped and retains only the application context.
+        @SuppressLint("StaticFieldLeak")
         private var instance: HistoryRepository? = null
-        private var owner: Context? = null
+        @SuppressLint("StaticFieldLeak") private var owner: Context? = null
         @VisibleForTesting
         internal var testFactory: ((Context) -> HistoryRepository)? = null
 
@@ -454,10 +474,7 @@ internal class HistoryRepository(
                                 Executors.newSingleThreadExecutor { task ->
                                     Thread(task, "history-storage")
                                 },
-                            main =
-                                Executor { task ->
-                                    Handler(app.mainLooper).post(task)
-                                },
+                            main = { task -> Handler(app.mainLooper).post(task) },
                             reportError = {
                                 ToastManager.show(
                                     app,

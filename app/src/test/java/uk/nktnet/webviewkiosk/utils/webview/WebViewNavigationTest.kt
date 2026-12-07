@@ -1,7 +1,9 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
 import android.os.Build
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,7 +32,7 @@ class WebViewNavigationTest {
     @Before
     fun setUp() {
         settings = SystemSettings(RuntimeEnvironment.getApplication())
-        settings.clearHistory()
+        runBlocking { settings.clearHistory().await() }
         settings.urlBeforeNavigation = ""
         userSettings = UserSettings(RuntimeEnvironment.getApplication())
         userSettings.homeUrl = first
@@ -311,7 +313,11 @@ class WebViewNavigationTest {
     fun removingAnEntryBeforeTheTraversalTargetKeepsTheTargetIdentity() {
         seed(index = 1)
         val target = settings.historyStack[1]
-        WebViewNavigation.removeHistoryAtIndex(settings, 0)
+        assertTrue(
+            runBlocking {
+                WebViewNavigation.removeHistoryAtIndex(settings, 0).await()
+            }
+        )
         settings.urlBeforeNavigation = second
         append(next, second, traversalEntryId = target.id)
 
@@ -324,7 +330,11 @@ class WebViewNavigationTest {
         seed(index = 1)
         val entries = settings.historyStack
         for (index in listOf(1, -1, 3, Int.MAX_VALUE)) {
-            WebViewNavigation.removeHistoryAtIndex(settings, index)
+            assertFalse(
+                runBlocking {
+                    WebViewNavigation.removeHistoryAtIndex(settings, index).await()
+                }
+            )
         }
 
         assertEquals(entries, settings.historyStack)
@@ -334,7 +344,11 @@ class WebViewNavigationTest {
     @Test
     fun removingAForwardEntryDoesNotMoveTheCursor() {
         seed(index = 1)
-        WebViewNavigation.removeHistoryAtIndex(settings, 2)
+        assertTrue(
+            runBlocking {
+                WebViewNavigation.removeHistoryAtIndex(settings, 2).await()
+            }
+        )
         assertHistory(1, first, second)
     }
 
@@ -342,7 +356,7 @@ class WebViewNavigationTest {
     fun clearingHistoryKeepsOnlyTheCurrentEntryAndItsMetadata() {
         seed(index = 1)
         val current = settings.historyStack[1]
-        WebViewNavigation.clearHistory(settings)
+        runBlocking { WebViewNavigation.clearHistory(settings).await() }
         WebViewNavigation.goBack(loaded::add, settings)
         WebViewNavigation.goForward(loaded::add, settings)
 
@@ -355,7 +369,7 @@ class WebViewNavigationTest {
     fun clearingDuringATraversalCannotBringBackTheDiscardedEntries() {
         seed(index = 1)
         val target = settings.historyStack[1]
-        WebViewNavigation.clearHistory(settings)
+        runBlocking { WebViewNavigation.clearHistory(settings).await() }
         append(next, second, traversalEntryId = target.id)
 
         assertHistory(0, next)
@@ -367,7 +381,7 @@ class WebViewNavigationTest {
         seed()
         val staleEntryId = settings.historyStack[1].id
         WebViewNavigation.goBack(loaded::add, settings)
-        settings.clearHistory()
+        runBlocking { settings.clearHistory().await() }
         append(next, second, traversalEntryId = staleEntryId)
 
         assertHistory(0, next)
@@ -376,7 +390,7 @@ class WebViewNavigationTest {
     @Test
     fun clearingAnEmptyHistoryRepairsTheCursor() {
         settings.historyIndex = 100
-        WebViewNavigation.clearHistory(settings)
+        runBlocking { WebViewNavigation.clearHistory(settings).await() }
         assertHistory(-1)
     }
 
@@ -401,7 +415,7 @@ class WebViewNavigationTest {
             assertEquals(next, settings.currentUrl)
             assertEquals(settings.historyStack.lastIndex, settings.historyIndex)
         }
-        settings.clearHistory()
+        runBlocking { settings.clearHistory().await() }
         settings.historyIndex = Int.MAX_VALUE
         append(next)
         assertHistory(0, next)

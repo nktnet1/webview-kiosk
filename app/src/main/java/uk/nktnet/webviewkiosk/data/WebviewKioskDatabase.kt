@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
@@ -76,8 +77,10 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
                 }
             }
 
+        // Room is built with the application context, never an activity or service.
+        @SuppressLint("StaticFieldLeak")
         private var instance: WebviewKioskDatabase? = null
-        private var owner: Context? = null
+        @SuppressLint("StaticFieldLeak") private var owner: Context? = null
 
         @Synchronized
         fun get(context: Context): WebviewKioskDatabase {

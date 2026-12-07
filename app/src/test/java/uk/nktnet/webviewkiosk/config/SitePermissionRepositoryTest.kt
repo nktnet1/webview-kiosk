@@ -75,6 +75,27 @@ class SitePermissionRepositoryTest {
     }
 
     @Test
+    fun enqueuedMutationsPreserveOrderingAndReportFailures() {
+        repository.enqueueGrant(origin, setOf("camera", "microphone"))
+        repository.enqueueRevoke(origin, setOf("camera"))
+        val results = mutableListOf<Set<String>>()
+        repository.lookup(origin, results::add)
+        assertTrue(results.isEmpty())
+        worker.drain()
+        main.drain()
+        assertEquals(listOf(setOf("microphone")), results)
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_revocation BEFORE DELETE ON site_permissions " +
+                "BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+        )
+        repository.enqueueRevoke(origin, setOf("microphone"))
+        worker.drain()
+        main.drain()
+        assertFalse(repository.isAvailable)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
     fun queuedGrantsAreAtomicAndVisibleToLaterLookups() = runBlocking {
         val first = repository.grant(origin, setOf("camera", "microphone"))
         val second = repository.grant(origin, setOf("location"))
@@ -93,8 +114,9 @@ class SitePermissionRepositoryTest {
 
     @Test
     fun pendingLookupCannotReturnAGrantOvertakenByRevocation() = runBlocking {
-        repository.grant(origin, setOf("camera", "microphone"))
+        val grant = repository.grant(origin, setOf("camera", "microphone"))
         worker.drain()
+        assertTrue(grant.await())
         val results = mutableListOf<Set<String>>()
         repository.lookup(origin, results::add)
         worker.drain()
@@ -109,10 +131,13 @@ class SitePermissionRepositoryTest {
 
     @Test
     fun staleEditCannotRestoreAnAlreadyRevokedResource() = runBlocking {
-        repository.grant(origin, setOf("camera", "microphone", "location"))
-        repository.revoke(origin, setOf("microphone"))
+        val grant =
+            repository.grant(origin, setOf("camera", "microphone", "location"))
+        val revocation = repository.revoke(origin, setOf("microphone"))
         val edit = repository.revoke(origin, setOf("camera"))
         worker.drain()
+        assertTrue(grant.await())
+        assertTrue(revocation.await())
         assertTrue(edit.await())
         assertEquals(
             listOf("location"),
@@ -131,8 +156,9 @@ class SitePermissionRepositoryTest {
             worker.drain()
             yield()
             assertEquals(listOf(SitePermissionListState.Ready(emptyMap())), observed)
-            repository.grant(origin, setOf("camera"))
+            val grant = repository.grant(origin, setOf("camera"))
             worker.drain()
+            assertTrue(grant.await())
             yield()
             worker.drain()
             yield()
@@ -140,8 +166,9 @@ class SitePermissionRepositoryTest {
                 SitePermissionListState.Ready(mapOf(origin to setOf("camera"))),
                 observed.last(),
             )
-            repository.revokeAll(origin)
+            val revoke = repository.revokeAll(origin)
             worker.drain()
+            assertTrue(revoke.await())
             yield()
             worker.drain()
             yield()
@@ -154,8 +181,9 @@ class SitePermissionRepositoryTest {
     @Test
     fun failedStorageNeverReturnsRememberedGrantsAndDoesNotClaimSuccessfulWrites() =
         runBlocking {
-            repository.grant(origin, setOf("camera"))
+            val initialGrant = repository.grant(origin, setOf("camera"))
             worker.drain()
+            assertTrue(initialGrant.await())
             val results = mutableListOf<Set<String>>()
             repository.lookup(origin, results::add)
             worker.drain()

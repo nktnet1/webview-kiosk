@@ -99,6 +99,24 @@ class HistoryRepositoryTest {
     }
 
     @Test
+    fun enqueuedClearUpdatesStateImmediatelyAndPrecedesTheNextAppend() {
+        seed()
+        drain()
+        history.enqueueClearAll()
+        assertEquals(0, history.state.value.count)
+        assertEquals(-1, history.state.value.index)
+        assertEquals(3, database.historyDao().metadata()?.count)
+        history.appendOrReplace(
+            urls.first(),
+            replace = false,
+            matchesCurrent = false,
+        )
+        drain()
+        assertEquals(1, database.historyDao().metadata()?.count)
+        assertEquals(urls.first(), history.state.value.currentUrl)
+    }
+
+    @Test
     fun pendingWritesAreVisibleToLaterTraversalAndRapidTraversalsRemainOrdered() {
         seed()
         assertEquals(urls.last(), history.state.value.currentUrl)
@@ -119,7 +137,11 @@ class HistoryRepositoryTest {
         back()
         worker.drain()
         history.onLoadStarted()
-        history.appendOrReplace("https://example.com/new", false, false)
+        history.appendOrReplace(
+            "https://example.com/new",
+            replace = false,
+            matchesCurrent = false,
+        )
         drain()
         assertTrue(loads.isEmpty())
         assertEquals("https://example.com/new", history.state.value.currentUrl)

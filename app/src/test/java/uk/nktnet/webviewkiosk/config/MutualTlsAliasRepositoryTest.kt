@@ -68,6 +68,23 @@ class MutualTlsAliasRepositoryTest {
     }
 
     @Test
+    fun enqueuedRetainInvalidatesSelectionsAndPrecedesLookups() = runBlocking {
+        val initial = repository.remember(site, "first", repository.revision)
+        worker.drain()
+        assertTrue(initial.await())
+        val revision = repository.revision
+        repository.enqueueRetain(emptySet())
+        assertFalse(repository.isCurrent(revision))
+        assertEquals("first", database.mutualTlsAliasDao().alias(site))
+        val stale = repository.remember(site, "stale", revision)
+        val lookup = repository.lookup(site, repository.revision)
+        worker.drain()
+        assertFalse(stale.await())
+        assertNull(lookup.await())
+        assertEquals(0, errors)
+    }
+
+    @Test
     fun writesAreOrderedBeforeLookupsWithoutBlockingCaller() = runBlocking {
         val revision = repository.revision
         val write = repository.remember(site, "first", revision)
@@ -85,12 +102,13 @@ class MutualTlsAliasRepositoryTest {
     fun clearingInvalidatesPendingSelectionsAndDoesNotResurrectAliases() =
         runBlocking {
             val revision = repository.revision
-            repository.remember(site, "first", revision)
+            val pending = repository.remember(site, "first", revision)
             val staleLookup = repository.lookup(site, revision)
             val clear = repository.clear()
             val lateWrite = repository.remember(site, "stale", revision)
             assertFalse(repository.isCurrent(revision))
             worker.drain()
+            assertFalse(pending.await())
             assertNull(staleLookup.await())
             assertTrue(clear.await())
             assertFalse(lateWrite.await())
@@ -104,9 +122,11 @@ class MutualTlsAliasRepositoryTest {
     @Test
     fun ruleChangesPruneOldSitesAndInvalidateOldSelections() = runBlocking {
         val revision = repository.revision
-        repository.remember(site, "first", revision)
-        repository.remember("other:443", "other", revision)
+        val first = repository.remember(site, "first", revision)
+        val other = repository.remember("other:443", "other", revision)
         worker.drain()
+        assertTrue(first.await())
+        assertTrue(other.await())
         val retained = repository.retain(setOf("other:443"))
         val stale = repository.remember(site, "stale", revision)
         worker.drain()
@@ -119,8 +139,9 @@ class MutualTlsAliasRepositoryTest {
     @Test
     fun storageFailureDisablesRememberedAliasesAndReportsFailure() = runBlocking {
         val revision = repository.revision
-        repository.remember(site, "first", revision)
+        val initial = repository.remember(site, "first", revision)
         worker.drain()
+        assertTrue(initial.await())
         database.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER reject_clear BEFORE DELETE ON mutual_tls_aliases BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
         )
@@ -154,16 +175,20 @@ class MutualTlsAliasRepositoryTest {
                     errors++
                 }
             val revision = repo.revision
-            repo.remember(site, "first", revision)
+            val write = repo.remember(site, "first", revision)
             val first =
                 pdfWorker.submit<String?> { repo.lookupBlocking(site, revision) }
             assertEquals("first", first.get(10, TimeUnit.SECONDS))
-            repo.clear()
+            val clear = repo.clear()
             val second =
                 pdfWorker.submit<String?> {
                     repo.lookupBlocking(site, repo.revision)
                 }
             assertNull(second.get(10, TimeUnit.SECONDS))
+            runBlocking {
+                assertTrue(write.await())
+                assertTrue(clear.await())
+            }
             assertEquals(0, errors)
         } finally {
             storageWorker.shutdownNow()

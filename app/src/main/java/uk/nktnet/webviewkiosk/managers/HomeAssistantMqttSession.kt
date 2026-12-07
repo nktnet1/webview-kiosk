@@ -117,7 +117,7 @@ internal class HomeAssistantMqttSession(
         if (!active()) {
             return
         }
-        discoveryJob = scope.launch {
+        discoveryJob = scope.launch discoveryScope@{
             discoveryOperation {
                 val previous = registry.topics(brokerKey, ::active).orEmpty()
                 previous
@@ -125,7 +125,9 @@ internal class HomeAssistantMqttSession(
                     .forEach { topic ->
                         // Independent obsolete topics must not delay the current
                         // discovery announcement while waiting for their PUBACKs.
-                        launch(start = CoroutineStart.UNDISPATCHED) {
+                        this@discoveryScope.launch(
+                            start = CoroutineStart.UNDISPATCHED
+                        ) {
                             discoveryOperation {
                                 if (publishAwait(topic, "")) {
                                     registry.remove(brokerKey, topic, ::active)

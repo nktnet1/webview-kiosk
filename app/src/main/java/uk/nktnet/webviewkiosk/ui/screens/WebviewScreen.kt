@@ -752,7 +752,7 @@ fun WebviewScreen(navController: NavController) {
                             systemSettings.isFreshLaunch = false
                             if (userSettings.resetOnLaunch) {
                                 initialUrl = userSettings.homeUrl
-                                systemSettings.clearHistory()
+                                systemSettings.history.enqueueClearAll()
                             }
                         }
 

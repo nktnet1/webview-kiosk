@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.data.permissions
 
+import android.annotation.SuppressLint
 import android.content.SharedPreferences
 import android.util.Log
 import kotlinx.serialization.json.Json
@@ -10,6 +11,8 @@ internal class SitePermissionStorage(private val database: WebviewKioskDatabase)
     private val dao = database.sitePermissionDao()
     private val imports = database.legacyImportDao()
 
+    // KTX edit discards the commit result needed to detect failed legacy cleanup.
+    @SuppressLint("UseKtx")
     fun initialise(prefs: SharedPreferences) {
         database.runInTransaction {
             if (!imports.imported(LEGACY_KEY)) {

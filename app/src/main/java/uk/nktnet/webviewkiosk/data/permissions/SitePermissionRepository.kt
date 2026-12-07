@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.data.permissions
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.util.Log
@@ -107,20 +108,36 @@ internal class SitePermissionRepository(
     // it.
     fun observe(): Flow<SitePermissionListState> = changes.map { readAll().await() }
 
-    @Synchronized
     private fun mutate(
         operation: SitePermissionStorage.() -> Unit
-    ): Deferred<Boolean> {
+    ): Deferred<Boolean> =
+        CompletableDeferred<Boolean>().also {
+            enqueueMutation(it, operation)
+        }
+
+    @Synchronized
+    private fun enqueueMutation(
+        result: CompletableDeferred<Boolean>? = null,
+        operation: SitePermissionStorage.() -> Unit,
+    ) {
         mutationVersion++
-        val result = CompletableDeferred<Boolean>()
         worker.execute {
             val success = execute(operation) != null
             if (success) {
                 changes.value++
             }
-            result.complete(success)
+            result?.complete(success)
         }
-        return result
+    }
+
+    // Permission callbacks must not wait for disk access. execute() reports errors
+    // and disables remembered grants on failure.
+    fun enqueueGrant(origin: String, resources: Set<String>) = enqueueMutation {
+        grant(origin, resources)
+    }
+
+    fun enqueueRevoke(origin: String, resources: Set<String>) = enqueueMutation {
+        revoke(origin, resources)
     }
 
     fun grant(origin: String, resources: Set<String>) = mutate {
@@ -134,8 +151,10 @@ internal class SitePermissionRepository(
     fun revokeAll(origin: String) = mutate { revokeAll(origin) }
 
     companion object {
+        // The singleton is process-scoped and retains only the application context.
+        @SuppressLint("StaticFieldLeak")
         private var instance: SitePermissionRepository? = null
-        private var owner: Context? = null
+        @SuppressLint("StaticFieldLeak") private var owner: Context? = null
 
         @Synchronized
         fun get(context: Context): SitePermissionRepository {
@@ -148,7 +167,7 @@ internal class SitePermissionRepository(
                         Executors.newSingleThreadExecutor { task ->
                             Thread(task, "site-permission-storage")
                         },
-                        Executor { task -> Handler(app.mainLooper).post(task) },
+                        { task -> Handler(app.mainLooper).post(task) },
                         {
                             ToastManager.show(
                                 app,

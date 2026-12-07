@@ -459,7 +459,6 @@ class FileUtilsTest {
     @Implements(Os::class)
     class ShadowOsWithFailedRename {
         companion object {
-            @Suppress("UNUSED_PARAMETER")
             @JvmStatic
             @Implementation
             fun rename(oldPath: String, newPath: String) {

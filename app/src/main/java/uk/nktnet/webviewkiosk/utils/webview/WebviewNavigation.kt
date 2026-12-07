@@ -48,7 +48,7 @@ object WebViewNavigation {
     ) {
         systemSettings.history.onLoadStarted()
         if (userSettings.clearHistoryOnHome) {
-            systemSettings.clearHistory()
+            systemSettings.history.enqueueClearAll()
         }
 
         if (systemSettings.currentUrl != userSettings.homeUrl) {

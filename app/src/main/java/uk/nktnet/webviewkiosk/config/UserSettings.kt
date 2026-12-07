@@ -1271,7 +1271,7 @@ class UserSettings(val context: Context) {
     fun refreshMutualTlsState() {
         val activeSiteKeys =
             parseMutualTlsRules(mutualTls)?.map { it.siteKey }?.toSet() ?: emptySet()
-        SystemSettings(context).mutualTlsAliases.retain(activeSiteKeys)
+        SystemSettings(context).mutualTlsAliases.enqueueRetain(activeSiteKeys)
         runCatching { WebView.clearClientCertPreferences(null) }
     }
 

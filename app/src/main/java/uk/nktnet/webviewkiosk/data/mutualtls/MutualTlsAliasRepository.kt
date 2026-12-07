@@ -46,14 +46,23 @@ internal class MutualTlsAliasRepository(
     private fun <T> execute(
         fallback: T,
         operation: MutualTlsAliasStorage.() -> T,
-    ): Deferred<T> {
-        val result = CompletableDeferred<T>()
+    ): Deferred<T> =
+        CompletableDeferred<T>().also {
+            enqueue(fallback, it, operation)
+        }
+
+    private fun <T> enqueue(
+        fallback: T,
+        result: CompletableDeferred<T>? = null,
+        operation: MutualTlsAliasStorage.() -> T,
+    ) {
         worker.execute {
             if (failed) {
-                result.complete(fallback)
+                result?.complete(fallback)
             } else {
                 try {
-                    result.complete(storage.operation())
+                    val value = storage.operation()
+                    result?.complete(value)
                 } catch (error: Exception) {
                     failed = true
                     // Decoder errors may include certificate aliases and hostnames.
@@ -61,12 +70,11 @@ internal class MutualTlsAliasRepository(
                         "MutualTlsAliasRepo",
                         "Certificate alias storage failed (${error.javaClass.simpleName})",
                     )
-                    result.complete(fallback)
+                    result?.complete(fallback)
                     reportError()
                 }
             }
         }
-        return result
     }
 
     @Synchronized
@@ -127,10 +135,19 @@ internal class MutualTlsAliasRepository(
     }
 
     @Synchronized
-    fun retain(activeSites: Set<String>): Deferred<Boolean> {
+    fun retain(activeSites: Set<String>): Deferred<Boolean> =
+        CompletableDeferred<Boolean>().also { retain(activeSites, it) }
+
+    @Synchronized
+    fun enqueueRetain(activeSites: Set<String>) = retain(activeSites, null)
+
+    private fun retain(
+        activeSites: Set<String>,
+        result: CompletableDeferred<Boolean>?,
+    ) {
         revision++
         val sites = activeSites.toSet()
-        return execute(false) {
+        enqueue(false, result) {
             retain(sites)
             true
         }

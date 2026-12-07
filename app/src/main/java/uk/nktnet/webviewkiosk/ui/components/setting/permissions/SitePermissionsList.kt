@@ -223,7 +223,10 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                 TextButton(
                     onClick = {
                         activeSite?.let {
-                            repository.revoke(it, originalResources - tempResources)
+                            repository.enqueueRevoke(
+                                it,
+                                originalResources - tempResources,
+                            )
                         }
                         showEditDialog = false
                     }

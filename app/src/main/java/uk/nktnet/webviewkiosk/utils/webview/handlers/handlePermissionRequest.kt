@@ -205,7 +205,7 @@ fun handlePermissionRequest(
                             allowedPermissions.map { it.resource }.toTypedArray()
                         )
                     if (granted && checkBox.isChecked) {
-                        systemSettings.sitePermissions.grant(
+                        systemSettings.sitePermissions.enqueueGrant(
                             host,
                             allowedPermissions.map { it.resource }.toSet(),
                         )
@@ -230,7 +230,7 @@ fun handlePermissionRequest(
             handleKeyEvent(context, event)
         }
     }
-    dialogs.resolve<Set<String>>(
+    dialogs.resolve(
         key = request,
         onDismiss = { resolveRequest ->
             if (resolveRequest) {
