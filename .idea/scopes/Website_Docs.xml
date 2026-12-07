@@ -1,0 +1,3 @@
+<component name="DependencyValidationManager">
+  <scope name="Website Docs" pattern="file:docs//*&amp;&amp;!file[*adblock*]:docs//*&amp;&amp;!file[*app*]:docs//*" />
+</component>
