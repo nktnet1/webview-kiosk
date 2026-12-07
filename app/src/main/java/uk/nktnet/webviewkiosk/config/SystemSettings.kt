@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
+import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
 import uk.nktnet.webviewkiosk.data.permissions.SitePermissionRepository
 import uk.nktnet.webviewkiosk.utils.booleanPref
 import uk.nktnet.webviewkiosk.utils.floatPref
@@ -30,10 +31,6 @@ class SystemSettings(val context: Context) {
             PREFS_NAME,
             Context.MODE_PRIVATE,
         )
-    private val json = Json {
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    }
 
     var menuOffsetX by floatPref(prefs = prefs, key = MENU_OFFSET_X, default = -1f)
     var menuOffsetY by floatPref(prefs = prefs, key = MENU_OFFSET_Y, default = -1f)
@@ -69,20 +66,7 @@ class SystemSettings(val context: Context) {
 
     internal val sitePermissions by lazy { SitePermissionRepository.get(context) }
 
-    var mutualTlsAliasesMap: Map<String, String>
-        get() {
-            val raw = prefs.getString(MUTUAL_TLS_ALIASES, null) ?: return emptyMap()
-            return try {
-                json.decodeFromString(raw)
-            } catch (e: Exception) {
-                Log.e(javaClass.simpleName, "Failed to decode Mutual TLS aliases", e)
-                emptyMap()
-            }
-        }
-        set(value) {
-            val serialized = json.encodeToString(value)
-            prefs.edit { putString(MUTUAL_TLS_ALIASES, serialized) }
-        }
+    internal val mutualTlsAliases by lazy { MutualTlsAliasRepository.get(context) }
 
     var intentUrl by stringPrefOptional(prefs = prefs, key = INTENT_URL)
 
@@ -128,36 +112,9 @@ class SystemSettings(val context: Context) {
         private const val SHOW_LEGACY_LOCAL_FILE_LINKS =
             "show_legacy_local_file_links"
         private const val APP_INSTANCE_ID = "app_instance_id"
-        private const val MUTUAL_TLS_ALIASES = "mutual_tls_aliases"
         private const val INTENT_URL = "intent_url"
         private const val UNIFIEDPUSH_ENDPOINT = "unifiedpush_endpoint"
     }
 
     fun clearHistory() = history.clearAll()
-
-    fun getMutualTlsAlias(siteKey: String): String? {
-        return mutualTlsAliasesMap[siteKey]
-    }
-
-    fun setMutualTlsAlias(siteKey: String, alias: String) {
-        mutualTlsAliasesMap =
-            mutualTlsAliasesMap.toMutableMap().apply {
-                put(siteKey, alias)
-            }
-    }
-
-    fun removeMutualTlsAlias(siteKey: String) {
-        mutualTlsAliasesMap =
-            mutualTlsAliasesMap.toMutableMap().apply {
-                remove(siteKey)
-            }
-    }
-
-    fun clearMutualTlsAliases() {
-        mutualTlsAliasesMap = emptyMap()
-    }
-
-    fun retainMutualTlsAliases(siteKeys: Set<String>) {
-        mutualTlsAliasesMap = mutualTlsAliasesMap.filterKeys(siteKeys::contains)
-    }
 }

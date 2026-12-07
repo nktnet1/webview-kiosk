@@ -5,20 +5,29 @@ import android.content.Context
 import android.security.KeyChain
 import android.webkit.ClientCertRequest
 import java.net.URI
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
 
 private const val DEFAULT_HTTPS_PORT = 443
 
 /**
  * A single exact site that is allowed to use a client certificate.
  *
- * [alias] is optional. When omitted, the device-local alias saved in
- * [SystemSettings] is used, or Android's KeyChain picker is shown on the first
+ * [alias] is optional. When omitted, the device-local alias saved in the certificate
+ * alias repository is used, or Android's KeyChain picker is shown on the first
  * certificate request.
  */
 data class MutualTlsRule(
@@ -116,93 +125,154 @@ fun validateMutualTls(value: String): Boolean {
     return parseMutualTlsRules(value) != null
 }
 
+internal typealias MutualTlsCredentials = Pair<PrivateKey, Array<X509Certificate>>
+
+/**
+ * Resolve a certificate without blocking the UI or responding after a rule change.
+ */
+internal suspend fun selectMutualTlsCredentials(
+    rule: MutualTlsRule,
+    aliases: MutualTlsAliasRepository,
+    revision: Long,
+    isActive: () -> Boolean,
+    chooseAlias: suspend (String?) -> String?,
+    loadAlias: suspend (String) -> MutualTlsCredentials?,
+): MutualTlsCredentials? {
+    fun active() = isActive() && aliases.isCurrent(revision)
+    if (!active()) {
+        return null
+    }
+    val remembered =
+        if (rule.alias == null) {
+            aliases.lookup(rule.siteKey, revision).await()
+        } else {
+            null
+        }
+    if (!active()) {
+        return null
+    }
+    var alias = rule.alias ?: remembered
+    var credentials = alias?.let { loadAlias(it) }
+    if (!active()) {
+        return null
+    }
+    if (credentials == null) {
+        // Do not remove a newer selection when an old KeyChain alias no longer
+        // works.
+        remembered?.let { aliases.forget(rule.siteKey, it, revision).await() }
+        if (!active()) {
+            return null
+        }
+        alias = chooseAlias(alias)
+        if (
+            alias.isNullOrBlank() ||
+                alias == KeyChain.KEY_ALIAS_SELECTION_DENIED ||
+                (rule.alias != null && alias != rule.alias) ||
+                !active()
+        ) {
+            return null
+        }
+        credentials = loadAlias(alias)
+    }
+    if (alias == null || credentials == null || !active()) {
+        return null
+    }
+    if (rule.alias == null) {
+        // A PDF retries its TLS handshake after proceed. The alias must already be
+        // durable and visible to that connection before proceeding.
+        if (!aliases.remember(rule.siteKey, alias, revision).await()) {
+            return null
+        }
+    }
+    return credentials.takeIf { active() }
+}
+
 fun handleMutualTlsRequest(
     activity: Activity?,
     context: Context,
     request: ClientCertRequest,
-    siteRules: List<MutualTlsRule>,
+    siteRules: () -> List<MutualTlsRule>,
     systemSettings: SystemSettings,
     scope: CoroutineScope,
+    isActive: () -> Boolean,
 ) {
     val siteKey = mutualTlsSiteKey(request.host, request.port)
-    val rule = siteRules.firstOrNull { it.siteKey == siteKey }
-    if (rule == null || activity == null) {
+    val rule = siteRules().firstOrNull { it.siteKey == siteKey }
+    if (rule == null || activity == null || !isActive()) {
         // Do not cache a negative response so a later settings change can take
         // effect.
         request.ignore()
         return
     }
+    val aliases = systemSettings.mutualTlsAliases
+    val revision = aliases.revision
+    fun active() =
+        isActive() &&
+            (request as? PdfClientCertRequest)?.isPending != false &&
+            aliases.isCurrent(revision) &&
+            siteRules().any { it == rule }
 
-    lateinit var chooseAlias: (String?, String?) -> Unit
-
-    val loadAlias: (String, Boolean) -> Unit = { alias, promptOnFailure ->
-        scope.launch {
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        var proceeded = false
+        try {
+            currentCoroutineContext().ensureActive()
             val credentials =
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val privateKey = KeyChain.getPrivateKey(context, alias)
-                        val certificateChain =
-                            KeyChain.getCertificateChain(context, alias)
-                        if (privateKey == null || certificateChain.isNullOrEmpty()) {
-                            null
-                        } else {
-                            privateKey to certificateChain
+                selectMutualTlsCredentials(
+                    rule = rule,
+                    aliases = aliases,
+                    revision = revision,
+                    isActive = ::active,
+                    chooseAlias = { preselected ->
+                        suspendCancellableCoroutine { continuation ->
+                            val delivered = AtomicBoolean(false)
+                            fun complete(alias: String?) {
+                                if (delivered.compareAndSet(false, true)) {
+                                    continuation.resume(alias)
+                                }
+                            }
+                            try {
+                                KeyChain.choosePrivateKeyAlias(
+                                    activity,
+                                    ::complete,
+                                    request.keyTypes,
+                                    request.principals,
+                                    request.host,
+                                    request.port,
+                                    preselected,
+                                )
+                            } catch (_: Exception) {
+                                complete(null)
+                            }
                         }
-                    }
-                        .getOrNull()
-                }
-
-            if (credentials != null) {
-                if (rule.alias == null) {
-                    systemSettings.setMutualTlsAlias(siteKey, alias)
-                }
+                    },
+                    loadAlias = { alias ->
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val privateKey =
+                                    KeyChain.getPrivateKey(context, alias)
+                                val certificateChain =
+                                    KeyChain.getCertificateChain(context, alias)
+                                if (
+                                    privateKey == null ||
+                                        certificateChain.isNullOrEmpty()
+                                ) {
+                                    null
+                                } else {
+                                    privateKey to certificateChain
+                                }
+                            }
+                                .getOrNull()
+                        }
+                    },
+                )
+            if (credentials != null && active()) {
+                proceeded = true
                 request.proceed(credentials.first, credentials.second)
-            } else {
-                systemSettings.removeMutualTlsAlias(siteKey)
-                if (promptOnFailure) {
-                    chooseAlias(alias, rule.alias)
-                } else {
-                    request.ignore()
-                }
             }
-        }
-    }
-
-    chooseAlias = { preselectedAlias, requiredAlias ->
-        runCatching {
-            KeyChain.choosePrivateKeyAlias(
-                activity,
-                { alias ->
-                    scope.launch {
-                        if (
-                            alias.isNullOrBlank() ||
-                                alias == KeyChain.KEY_ALIAS_SELECTION_DENIED ||
-                                (requiredAlias != null && alias != requiredAlias)
-                        ) {
-                            systemSettings.removeMutualTlsAlias(siteKey)
-                            request.ignore()
-                        } else {
-                            loadAlias(alias, false)
-                        }
-                    }
-                },
-                request.keyTypes,
-                request.principals,
-                request.host,
-                request.port,
-                preselectedAlias,
-            )
-        }
-            .onFailure {
+        } finally {
+            if (!proceeded) {
                 request.ignore()
             }
-    }
-
-    val configuredAlias = rule.alias
-    val rememberedAlias = systemSettings.getMutualTlsAlias(siteKey)
-    when {
-        configuredAlias != null -> loadAlias(configuredAlias, true)
-        rememberedAlias != null -> loadAlias(rememberedAlias, true)
-        else -> chooseAlias(null, null)
+        }
     }
 }

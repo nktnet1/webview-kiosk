@@ -9,7 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryDao
 import uk.nktnet.webviewkiosk.data.history.HistoryMetadata
 import uk.nktnet.webviewkiosk.data.history.HistoryRow
-import uk.nktnet.webviewkiosk.data.permissions.LegacyImport
+import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasDao
+import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRow
 import uk.nktnet.webviewkiosk.data.permissions.SitePermissionDao
 import uk.nktnet.webviewkiosk.data.permissions.SitePermissionRow
 
@@ -20,14 +21,19 @@ import uk.nktnet.webviewkiosk.data.permissions.SitePermissionRow
             HistoryMetadata::class,
             SitePermissionRow::class,
             LegacyImport::class,
+            MutualTlsAliasRow::class,
         ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 internal abstract class WebviewKioskDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
 
     abstract fun sitePermissionDao(): SitePermissionDao
+
+    abstract fun mutualTlsAliasDao(): MutualTlsAliasDao
+
+    abstract fun legacyImportDao(): LegacyImportDao
 
     companion object {
         internal val MIGRATION_1_2 =
@@ -38,6 +44,15 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
                     )
                     db.execSQL(
                         "CREATE TABLE IF NOT EXISTS `legacy_imports` (`name` TEXT NOT NULL, PRIMARY KEY(`name`))"
+                    )
+                }
+            }
+
+        internal val MIGRATION_2_3 =
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `mutual_tls_aliases` (`siteKey` TEXT NOT NULL, `alias` TEXT NOT NULL, PRIMARY KEY(`siteKey`))"
                     )
                 }
             }
@@ -55,7 +70,7 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
                             WebviewKioskDatabase::class.java,
                             "webview_kiosk.db",
                         )
-                        .addMigrations(MIGRATION_1_2)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                         .build()
                 owner = app
             }

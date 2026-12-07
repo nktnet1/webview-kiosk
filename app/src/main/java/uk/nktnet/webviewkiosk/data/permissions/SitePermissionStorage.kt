@@ -3,14 +3,16 @@ package uk.nktnet.webviewkiosk.data.permissions
 import android.content.SharedPreferences
 import android.util.Log
 import kotlinx.serialization.json.Json
+import uk.nktnet.webviewkiosk.data.LegacyImport
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 
 internal class SitePermissionStorage(private val database: WebviewKioskDatabase) {
     private val dao = database.sitePermissionDao()
+    private val imports = database.legacyImportDao()
 
     fun initialise(prefs: SharedPreferences) {
         database.runInTransaction {
-            if (!dao.imported(LEGACY_KEY)) {
+            if (!imports.imported(LEGACY_KEY)) {
                 val raw = prefs.getString(LEGACY_KEY, null)
                 if (raw != null) {
                     // Malformed preferences abort the transaction and remain
@@ -20,7 +22,7 @@ internal class SitePermissionStorage(private val database: WebviewKioskDatabase)
                         dao.insert(resources.map { SitePermissionRow(origin, it) })
                     }
                 }
-                dao.markImported(LegacyImport(LEGACY_KEY))
+                imports.markImported(LegacyImport(LEGACY_KEY))
             }
         }
         // The marker prevents stale preferences from restoring revoked grants after

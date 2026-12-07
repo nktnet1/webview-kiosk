@@ -29,6 +29,10 @@ import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 
+internal abstract class PdfClientCertRequest : ClientCertRequest() {
+    abstract val isPending: Boolean
+}
+
 /**
  * TLS decisions belong to one PDF viewer, and never change process-wide TLS
  * defaults.
@@ -200,8 +204,20 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     ) {
                         return null
                     }
-                    val alias =
-                        rule.alias ?: SystemSettings(context).getMutualTlsAlias(site)
+                    val aliases = SystemSettings(context).mutualTlsAliases
+                    val revision = aliases.revision
+                    // JSSE requires a synchronous result on this connection worker.
+                    // Order the lookup behind queued alias writes and clears.
+                    val alias = rule.alias ?: aliases.lookupBlocking(site, revision)
+                    fun selectionActive() =
+                        active() &&
+                            aliases.isCurrent(revision) &&
+                            parseMutualTlsRules(userSettings.mutualTls)?.any {
+                                it == rule
+                            } == true
+                    if (!selectionActive()) {
+                        return null
+                    }
                     val credentials = alias?.let {
                         runCatching {
                             val key = KeyChain.getPrivateKey(context, it)
@@ -214,7 +230,13 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                         }
                             .getOrNull()
                     }
-                    if (credentials != null) {
+                    if (!selectionActive()) {
+                        return null
+                    }
+                    if (
+                        credentials != null &&
+                            (rule.alias != null || aliases.isAvailable)
+                    ) {
                         privateKey = credentials.first
                         certificateChain = credentials.second
                         return "pdf-client"
@@ -222,7 +244,10 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
 
                     val completed = AtomicBoolean(false)
                     val request =
-                        object : ClientCertRequest() {
+                        object : PdfClientCertRequest() {
+                            override val isPending: Boolean
+                                get() = !completed.get() && selectionActive()
+
                             override fun getHost() = url.host
 
                             override fun getPort() = port
@@ -238,7 +263,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                                 if (completed.compareAndSet(false, true)) {
                                     clientCertRequests.remove(site, this)
                                     if (
-                                        active() &&
+                                        selectionActive() &&
                                             key != null &&
                                             !chain.isNullOrEmpty()
                                     ) {
@@ -256,7 +281,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                             override fun cancel() = ignore()
                         }
                     if (clientCertRequests.putIfAbsent(site, request) == null) {
-                        if (active()) {
+                        if (request.isPending) {
                             onClientCertificateRequired(request)
                         } else {
                             request.ignore()

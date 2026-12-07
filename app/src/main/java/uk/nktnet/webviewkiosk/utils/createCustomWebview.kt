@@ -891,11 +891,15 @@ fun createCustomWebview(
                                     activity = context as? Activity,
                                     context = context,
                                     request = request,
-                                    siteRules =
+                                    siteRules = {
                                         parseMutualTlsRules(userSettings.mutualTls)
-                                            .orEmpty(),
+                                            .orEmpty()
+                                    },
                                     systemSettings = systemSettings,
                                     scope = scope,
+                                    isActive = {
+                                        navigation.isActive() && dialogs.isActive()
+                                    },
                                 )
                             }
 
@@ -1194,13 +1198,22 @@ fun createCustomWebview(
                                                                 context as? Activity,
                                                                 context,
                                                                 certRequest,
-                                                                parseMutualTlsRules(
-                                                                        userSettings
-                                                                            .mutualTls
-                                                                    )
-                                                                    .orEmpty(),
+                                                                {
+                                                                    parseMutualTlsRules(
+                                                                            userSettings
+                                                                                .mutualTls
+                                                                        )
+                                                                        .orEmpty()
+                                                                },
                                                                 systemSettings,
                                                                 scope,
+                                                                isActive = {
+                                                                    isCurrentPdfSource(
+                                                                        token
+                                                                    ) &&
+                                                                        dialogs
+                                                                            .isActive()
+                                                                },
                                                             )
                                                         } else {
                                                             certRequest.ignore()

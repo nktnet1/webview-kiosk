@@ -53,7 +53,10 @@ class SitePermissionStorageTest {
     private fun openDatabase() {
         database =
             Room.databaseBuilder(context, WebviewKioskDatabase::class.java, DB_NAME)
-                .addMigrations(WebviewKioskDatabase.MIGRATION_1_2)
+                .addMigrations(
+                    WebviewKioskDatabase.MIGRATION_1_2,
+                    WebviewKioskDatabase.MIGRATION_2_3,
+                )
                 .allowMainThreadQueries()
                 .build()
         storage = SitePermissionStorage(database)
@@ -73,7 +76,7 @@ class SitePermissionStorageTest {
         openDatabase()
         storage.initialise(prefs)
         assertTrue(storage.all().isEmpty())
-        assertTrue(database.sitePermissionDao().imported("site_permissions"))
+        assertTrue(database.legacyImportDao().imported("site_permissions"))
     }
 
     @Test
@@ -122,7 +125,7 @@ class SitePermissionStorageTest {
         openDatabase()
         assertThrows(Exception::class.java) { storage.initialise(prefs) }
         assertTrue(storage.all().isEmpty())
-        assertFalse(database.sitePermissionDao().imported("site_permissions"))
+        assertFalse(database.legacyImportDao().imported("site_permissions"))
         assertEquals(malformed, prefs.getString("site_permissions", null))
         writeLegacy()
         storage.initialise(prefs)

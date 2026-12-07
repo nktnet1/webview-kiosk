@@ -4,14 +4,10 @@ import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
-import androidx.room.PrimaryKey
 import androidx.room.Query
 
 @Entity(tableName = "site_permissions", primaryKeys = ["origin", "resource"])
 internal data class SitePermissionRow(val origin: String, val resource: String)
-
-@Entity(tableName = "legacy_imports")
-internal data class LegacyImport(@PrimaryKey val name: String)
 
 @Dao
 internal interface SitePermissionDao {
@@ -33,9 +29,4 @@ internal interface SitePermissionDao {
 
     @Query("DELETE FROM site_permissions WHERE origin = :origin")
     fun deleteOrigin(origin: String)
-
-    @Query("SELECT EXISTS(SELECT 1 FROM legacy_imports WHERE name = :name)")
-    fun imported(name: String): Boolean
-
-    @Insert fun markImported(marker: LegacyImport)
 }
