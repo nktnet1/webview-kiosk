@@ -3,21 +3,41 @@ package uk.nktnet.webviewkiosk.utils.webview
 import android.webkit.URLUtil.isValidUrl
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.data.history.HistorySnapshot
 
 object WebViewNavigation {
+    private fun backIndex(snapshot: HistorySnapshot): Int =
+        if (snapshot.canGoBack) {
+            snapshot.index - 1
+        } else {
+            -1
+        }
+
+    private fun forwardIndex(snapshot: HistorySnapshot): Int =
+        if (snapshot.canGoForward) {
+            snapshot.index + 1
+        } else {
+            -1
+        }
+
     fun goBack(
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
         isActive: () -> Boolean = { true },
     ) =
+        systemSettings.history.enqueueNavigate(
+            ::backIndex,
+            isActive = isActive,
+            load = customLoadUrl,
+        )
+
+    fun goBackAsync(
+        customLoadUrl: (newUrl: String) -> Unit,
+        systemSettings: SystemSettings,
+        isActive: () -> Boolean = { true },
+    ) =
         systemSettings.history.navigate(
-            index = {
-                if (it.canGoBack) {
-                    it.index - 1
-                } else {
-                    -1
-                }
-            },
+            ::backIndex,
             isActive = isActive,
             load = customLoadUrl,
         )
@@ -27,14 +47,19 @@ object WebViewNavigation {
         systemSettings: SystemSettings,
         isActive: () -> Boolean = { true },
     ) =
+        systemSettings.history.enqueueNavigate(
+            ::forwardIndex,
+            isActive = isActive,
+            load = customLoadUrl,
+        )
+
+    fun goForwardAsync(
+        customLoadUrl: (newUrl: String) -> Unit,
+        systemSettings: SystemSettings,
+        isActive: () -> Boolean = { true },
+    ) =
         systemSettings.history.navigate(
-            index = {
-                if (it.canGoForward) {
-                    it.index + 1
-                } else {
-                    -1
-                }
-            },
+            ::forwardIndex,
             isActive = isActive,
             load = customLoadUrl,
         )
@@ -72,7 +97,7 @@ object WebViewNavigation {
         expectedId: String? = null,
         isActive: () -> Boolean = { true },
     ) =
-        systemSettings.history.navigate(
+        systemSettings.history.enqueueNavigate(
             index = { index },
             expectedId = expectedId,
             isActive = isActive,

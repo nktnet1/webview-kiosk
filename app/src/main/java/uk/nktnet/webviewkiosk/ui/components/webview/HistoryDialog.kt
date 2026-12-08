@@ -211,6 +211,7 @@ fun HistoryDialog(
                         val visitedAt =
                             preview?.visitedAt ?: checkNotNull(fallback).visitedAt
                         val isCurrent = index == snapshot.index
+                        val canDelete = !isUpdating && !isCurrent
                         Card(
                             modifier =
                                 Modifier.fillMaxWidth().padding(vertical = 4.dp)
@@ -299,8 +300,7 @@ fun HistoryDialog(
                                     )
                                 }
                                 IconButton(
-                                    enabled =
-                                        !isUpdating && !isCurrent && preview != null,
+                                    enabled = canDelete,
                                     onClick = {
                                         if (preview != null) {
                                             updateHistory {
@@ -323,11 +323,7 @@ fun HistoryDialog(
                                         contentDescription =
                                             stringResource(R.string.ui_delete),
                                         tint =
-                                            if (
-                                                !isUpdating &&
-                                                    !isCurrent &&
-                                                    preview != null
-                                            ) {
+                                            if (canDelete) {
                                                 MaterialTheme.colorScheme.error
                                             } else {
                                                 LocalContentColor.current

@@ -54,15 +54,10 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
     }
 
     fun clearLegacy(prefs: SharedPreferences): Boolean =
-        if (
-            prefs.contains(HISTORY_STACK) ||
-                prefs.contains(HISTORY_INDEX) ||
-                database.isLegacyPreferenceUnreadable(HISTORY_STACK)
-        ) {
+        (!prefs.contains(HISTORY_STACK) &&
+            !prefs.contains(HISTORY_INDEX) &&
+            !database.isLegacyPreferenceUnreadable(HISTORY_STACK)) ||
             removeLegacyPreference(prefs, HISTORY_STACK, HISTORY_INDEX)
-        } else {
-            true
-        }
 
     private fun importEntries(entries: Sequence<HistoryEntry>, requestedIndex: Int) {
         var count = 0

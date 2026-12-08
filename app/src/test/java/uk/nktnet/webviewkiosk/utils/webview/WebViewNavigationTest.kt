@@ -1,9 +1,13 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
 import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -258,10 +262,31 @@ class WebViewNavigationTest {
     fun aFailedTraversalRestoresTheCursorAndDoesNotPoisonTheNextNavigation() {
         seed()
         val failure = IllegalStateException("load failed")
-        WebViewNavigation.goBack({ throw failure }, settings)
+        val selection = WebViewNavigation.goBackAsync({ throw failure }, settings)
+        val error =
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { selection.await() }
+            }
+        assertEquals(failure.message, error.message)
         assertEquals(2, settings.historyIndex)
         append(next)
         assertHistory(3, first, second, third, next)
+    }
+
+    @Test
+    fun aReentrantSelectionObserverCannotLoadTheSupersededPage() = runBlocking {
+        seed()
+        val observer =
+            launch(Dispatchers.Unconfined) {
+                settings.history.state.first { it.currentUrl == second }
+                WebViewNavigation.navigateToIndex(loaded::add, settings, 0)
+            }
+
+        WebViewNavigation.goBack(loaded::add, settings)
+
+        assertTrue(observer.isCompleted)
+        assertEquals(listOf(first), loaded)
+        assertHistory(0, first, second, third)
     }
 
     @Test

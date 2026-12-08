@@ -1663,13 +1663,15 @@ class MainActivityWebViewRefreshTest {
         val webView = webView()
         val client = webView.webViewClient
         webView.loadUrl(current)
+        assertEquals(0, webView.progress)
         client.onPageStarted(webView, current, null)
+        (shadowOf(webView) as CompletedProgressWebView).reportedProgress = 100
         assertEquals(100, webView.progress)
         client.onPageFinished(webView, current)
 
         val loads = mutableListOf<String>()
         val selection = withPausedHistoryWorker {
-            val pending = WebViewNavigation.goBack(loads::add, settings)
+            val pending = WebViewNavigation.goBackAsync(loads::add, settings)
             assertFalse(pending.isCompleted)
             client.onPageStarted(
                 webView,
@@ -1698,7 +1700,7 @@ class MainActivityWebViewRefreshTest {
 
         val loads = mutableListOf<String>()
         val selection = withPausedHistoryWorker {
-            val pending = WebViewNavigation.goBack(loads::add, settings)
+            val pending = WebViewNavigation.goBackAsync(loads::add, settings)
             assertFalse(pending.isCompleted)
             assertFalse(
                 webView.webViewClient.shouldOverrideUrlLoading(
@@ -1716,7 +1718,9 @@ class MainActivityWebViewRefreshTest {
 
     @Implements(WebView::class)
     class CompletedProgressWebView : ShadowWebView() {
-        @Suppress("unused") @Implementation protected fun getProgress(): Int = 100
+        var reportedProgress = 0
+
+        @Suppress("unused") @Implementation fun getProgress(): Int = reportedProgress
     }
 
     private fun <T> withPausedHistoryWorker(action: () -> T): T {

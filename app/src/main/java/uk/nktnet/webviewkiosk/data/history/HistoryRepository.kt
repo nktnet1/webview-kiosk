@@ -65,7 +65,7 @@ internal class HistoryRepository(
         val expectedId: String?,
         val isActive: () -> Boolean,
         val load: (String) -> Unit,
-        val completion: CompletableDeferred<Unit>,
+        val completion: CompletableDeferred<Unit>?,
     )
 
     private val selections = ArrayDeque<Selection>()
@@ -285,7 +285,7 @@ internal class HistoryRepository(
         selectionGeneration++
         val pending = selections.toList()
         selections.clear()
-        pending.forEach { it.completion.complete(Unit) }
+        pending.forEach { it.completion?.complete(Unit) }
     }
 
     @Synchronized
@@ -294,18 +294,36 @@ internal class HistoryRepository(
         expectedId: String? = null,
         isActive: () -> Boolean,
         load: (String) -> Unit,
-    ): Deferred<Unit> {
-        val completion = CompletableDeferred<Unit>()
+    ): Deferred<Unit> =
+        CompletableDeferred<Unit>().also { completion ->
+            enqueueSelection(index, expectedId, isActive, load, completion)
+        }
+
+    // UI callbacks enqueue navigation without waiting for disk or the loader.
+    @Synchronized
+    fun enqueueNavigate(
+        index: (HistorySnapshot) -> Int,
+        expectedId: String? = null,
+        isActive: () -> Boolean,
+        load: (String) -> Unit,
+    ) = enqueueSelection(index, expectedId, isActive, load, null)
+
+    private fun enqueueSelection(
+        index: (HistorySnapshot) -> Int,
+        expectedId: String?,
+        isActive: () -> Boolean,
+        load: (String) -> Unit,
+        completion: CompletableDeferred<Unit>?,
+    ) {
         selections.addLast(Selection(index, expectedId, isActive, load, completion))
         pumpSelections()
-        return completion
     }
 
+    private fun Selection.isPending(): Boolean =
+        completion?.isActive != false && isActive()
+
     private fun Selection.canLoad(generation: Long): Boolean =
-        state.value.available &&
-            generation == selectionGeneration &&
-            isActive() &&
-            completion.isActive
+        state.value.available && generation == selectionGeneration && isPending()
 
     private fun pumpSelections() {
         if (selecting) {
@@ -314,13 +332,13 @@ internal class HistoryRepository(
         while (selections.isNotEmpty()) {
             val selection = selections.removeFirst()
             val snapshot = state.value
-            if (!snapshot.ready || !snapshot.available || !selection.isActive()) {
-                selection.completion.complete(Unit)
+            if (!snapshot.ready || !snapshot.available || !selection.isPending()) {
+                selection.completion?.complete(Unit)
                 continue
             }
             val index = selection.index(snapshot)
             if (index !in 0 until snapshot.count) {
-                selection.completion.complete(Unit)
+                selection.completion?.complete(Unit)
                 continue
             }
             selecting = true
@@ -331,7 +349,7 @@ internal class HistoryRepository(
                         storage.find(snapshot, index)
                     } catch (error: Exception) {
                         fail(error)
-                        selection.completion.completeExceptionally(error)
+                        selection.completion?.completeExceptionally(error)
                         null
                     }
                 main.execute {
@@ -364,9 +382,14 @@ internal class HistoryRepository(
                                     firstWhenUnselected = null,
                                 )
                             ) {}
-                            // A clear or new navigation can supersede this selection
-                            // while its cursor is being published.
+                            // Observers can cancel a selection or supersede it
+                            // while its cursor is being published. Restore the
+                            // cursor only if nothing newer has changed it.
                             if (!selection.canLoad(generation)) {
+                                restoreSelection(snapshot)
+                                return@synchronized
+                            }
+                            if (state.value.current != row) {
                                 return@synchronized
                             }
                             val wasLoadingSelection = loadingSelection
@@ -374,20 +397,18 @@ internal class HistoryRepository(
                             try {
                                 selection.load(row.url)
                             } catch (error: Exception) {
-                                if (state.value.revision == snapshot.revision + 1) {
-                                    enqueueWrite(snapshot) {}
-                                }
+                                restoreSelection(snapshot)
                                 Log.w(
                                     "HistoryRepository",
                                     "History navigation failed (${error.javaClass.simpleName})",
                                 )
-                                selection.completion.completeExceptionally(error)
+                                selection.completion?.completeExceptionally(error)
                             } finally {
                                 loadingSelection = wasLoadingSelection
                             }
                         } finally {
                             if (!retry) {
-                                selection.completion.complete(Unit)
+                                selection.completion?.complete(Unit)
                             }
                             pumpSelections()
                         }
@@ -395,6 +416,13 @@ internal class HistoryRepository(
                 }
             }
             return
+        }
+    }
+
+    private fun restoreSelection(snapshot: HistorySnapshot) {
+        val current = state.value
+        if (current.available && current.revision == snapshot.revision + 1) {
+            enqueueWrite(snapshot) {}
         }
     }
 

@@ -34,14 +34,9 @@ internal class MutualTlsAliasStorage(private val database: WebviewKioskDatabase)
     fun clear() = dao.clear()
 
     fun clearLegacy(prefs: SharedPreferences): Boolean =
-        if (
-            prefs.contains(LEGACY_KEY) ||
-                database.isLegacyPreferenceUnreadable(LEGACY_KEY)
-        ) {
+        (!prefs.contains(LEGACY_KEY) &&
+            !database.isLegacyPreferenceUnreadable(LEGACY_KEY)) ||
             removeLegacyPreference(prefs, LEGACY_KEY)
-        } else {
-            true
-        }
 
     fun retain(activeSites: Set<String>) {
         database.runInTransaction {

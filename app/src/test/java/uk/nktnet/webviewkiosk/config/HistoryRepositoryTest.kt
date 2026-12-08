@@ -191,9 +191,75 @@ class HistoryRepositoryTest {
     }
 
     @Test
+    fun queuedUiAndAwaitedTraversalsUseTheSameOrder() {
+        seed()
+        history.enqueueNavigate(index = { it.index - 1 }, isActive = { true }) {
+            loads.add(it)
+        }
+        val selection = back()
+        drain()
+        runBlocking { selection.await() }
+
+        assertEquals(listOf(urls[1], urls[0]), loads)
+        assertEquals(0, HistoryStorage(database).readSnapshot().index)
+    }
+
+    @Test
+    fun cancelledQueuedTraversalDoesNotLoadOrConsumeTheNextSelection() {
+        seed()
+        val first = back()
+        val cancelled = back()
+        cancelled.cancel()
+        val last = back()
+        drain()
+        runBlocking {
+            first.await()
+            last.await()
+        }
+
+        assertTrue(cancelled.isCancelled)
+        assertEquals(listOf(urls[1], urls[0]), loads)
+        assertEquals(0, HistoryStorage(database).readSnapshot().index)
+    }
+
+    @Test
+    fun cancellingFromSelectionObserverRestoresTheUnloadedCursor() = runBlocking {
+        seed()
+        drain()
+        val selection = back()
+        val observer =
+            launch(Dispatchers.Unconfined) {
+                history.state.first { it.currentUrl == urls[1] }
+                selection.cancel()
+            }
+
+        drain()
+
+        assertTrue(observer.isCompleted)
+        assertTrue(selection.isCancelled)
+        assertTrue(loads.isEmpty())
+        assertEquals(urls.last(), history.state.value.currentUrl)
+        assertEquals(2, HistoryStorage(database).readSnapshot().index)
+    }
+
+    @Test
+    fun enqueuedTraversalIsInvalidatedByANewerLoad() {
+        seed()
+        history.enqueueNavigate(index = { it.index - 1 }, isActive = { true }) {
+            loads.add(it)
+        }
+        worker.drain()
+        history.onLoadStarted()
+        drain()
+
+        assertTrue(loads.isEmpty())
+        assertEquals(urls.last(), HistoryStorage(database).readSnapshot().currentUrl)
+    }
+
+    @Test
     fun aNewExplicitLoadInvalidatesPendingTraversal() {
         seed()
-        back()
+        val selection = back()
         worker.drain()
         history.onLoadStarted()
         history.appendOrReplace(
@@ -202,6 +268,7 @@ class HistoryRepositoryTest {
             matchesCurrent = false,
         )
         drain()
+        assertTrue(selection.isCompleted)
         assertTrue(loads.isEmpty())
         assertEquals("https://example.com/new", history.state.value.currentUrl)
         assertEquals(4, database.historyDao().metadata()?.count)
@@ -227,10 +294,11 @@ class HistoryRepositoryTest {
     fun inactiveWebViewCannotApplyAnAsynchronousSelection() {
         seed()
         var active = true
-        back { active }
+        val selection = back { active }
         worker.drain()
         active = false
         drain()
+        assertTrue(selection.isCompleted)
         assertTrue(loads.isEmpty())
         assertEquals(urls.last(), history.state.value.currentUrl)
     }
@@ -238,8 +306,9 @@ class HistoryRepositoryTest {
     @Test
     fun clearWaitsForDurabilityAndDoesNotResurrectForwardHistory() {
         seed()
-        back()
+        val selection = back()
         drain()
+        runBlocking { selection.await() }
         val clear = history.clearKeepingCurrent()
         assertFalse(clear.isCompleted)
         assertEquals(1, history.state.value.count)

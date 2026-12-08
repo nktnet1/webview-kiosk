@@ -957,14 +957,14 @@ fun WebviewScreen(navController: NavController) {
                 // composed.
                 when (command) {
                     is InboundGoBackCommand ->
-                        WebViewNavigation.goBack(
+                        WebViewNavigation.goBackAsync(
                                 ::customLoadUrl,
                                 systemSettings,
                                 ::isCurrentWebView,
                             )
                             .await()
                     is InboundGoForwardCommand ->
-                        WebViewNavigation.goForward(
+                        WebViewNavigation.goForwardAsync(
                                 ::customLoadUrl,
                                 systemSettings,
                                 ::isCurrentWebView,

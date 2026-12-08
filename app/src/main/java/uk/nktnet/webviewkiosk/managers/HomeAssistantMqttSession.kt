@@ -117,13 +117,17 @@ internal class HomeAssistantMqttSession(
         if (!active()) {
             return
         }
-        discoveryJob = scope.launch {
+        discoveryJob = scope.launch discoveryScope@{
             val cleanups = mutableMapOf<String, Job>()
             if (discovery == null) {
-                discoveryOperation { cleanUpObsoleteTopics(cleanups) }
+                discoveryOperation {
+                    this@discoveryScope.cleanUpObsoleteTopics(cleanups)
+                }
             } else {
                 for (ignored in announcements) {
-                    discoveryOperation { cleanUpObsoleteTopics(cleanups) }
+                    discoveryOperation {
+                        this@discoveryScope.cleanUpObsoleteTopics(cleanups)
+                    }
                     discoveryOperation { announce() }
                 }
             }
