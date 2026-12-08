@@ -144,12 +144,14 @@ internal class HistoryRepository(
         mutation: HistoryDao.() -> Unit,
     ) {
         val published = next.copy(revision = state.value.revision + 1)
-        mutableState.value = published
         val unavailable = failure
         if (unavailable != null) {
+            mutableState.value = published
             result?.completeExceptionally(unavailable)
             return
         }
+        // Queue persistence before notifying StateFlow observers, which can
+        // call back into the repository before this method returns.
         worker.execute {
             try {
                 synchronized(this) { failure }?.let { throw it }
@@ -171,6 +173,9 @@ internal class HistoryRepository(
                 reportError(error)
                 result?.completeExceptionally(error)
             }
+        }
+        if (failure == null) {
+            mutableState.value = published
         }
     }
 
@@ -296,6 +301,12 @@ internal class HistoryRepository(
         return completion
     }
 
+    private fun Selection.canLoad(generation: Long): Boolean =
+        state.value.available &&
+            generation == selectionGeneration &&
+            isActive() &&
+            completion.isActive
+
     private fun pumpSelections() {
         if (selecting) {
             return
@@ -328,15 +339,10 @@ internal class HistoryRepository(
                         selecting = false
                         var retry = false
                         try {
-                            val current = state.value
-                            if (
-                                !current.available ||
-                                    generation != selectionGeneration ||
-                                    !selection.isActive() ||
-                                    !selection.completion.isActive
-                            ) {
+                            if (!selection.canLoad(generation)) {
                                 return@synchronized
                             }
+                            val current = state.value
                             if (current.revision != snapshot.revision) {
                                 // Redirects and deletions can change the revision
                                 // while the selection is waiting for a row.
@@ -358,13 +364,17 @@ internal class HistoryRepository(
                                     firstWhenUnselected = null,
                                 )
                             ) {}
-                            val selected = state.value
+                            // A clear or new navigation can supersede this selection
+                            // while its cursor is being published.
+                            if (!selection.canLoad(generation)) {
+                                return@synchronized
+                            }
                             val wasLoadingSelection = loadingSelection
                             loadingSelection = true
                             try {
                                 selection.load(row.url)
                             } catch (error: Exception) {
-                                if (state.value.revision == selected.revision) {
+                                if (state.value.revision == snapshot.revision + 1) {
                                     enqueueWrite(snapshot) {}
                                 }
                                 Log.w(

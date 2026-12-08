@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import androidx.room.Room
 import java.util.concurrent.Executor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -17,6 +20,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
+import uk.nktnet.webviewkiosk.data.history.HistoryStorage
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -114,6 +118,55 @@ class HistoryRepositoryTest {
         assertEquals(1, database.historyDao().metadata()?.count)
         assertEquals(urls.first(), history.state.value.currentUrl)
     }
+
+    @Test
+    fun appendFromClearObserverIsPersistedAfterTheClear() = runBlocking {
+        seed()
+        drain()
+        val home = "https://example.com/home"
+        val observer =
+            launch(Dispatchers.Unconfined) {
+                history.state.first { it.count == 0 }
+                history.appendOrReplace(
+                    home,
+                    replace = false,
+                    matchesCurrent = false,
+                )
+            }
+
+        history.enqueueClearAll()
+        assertTrue(observer.isCompleted)
+        assertEquals(home, history.state.value.currentUrl)
+        drain()
+
+        val storage = HistoryStorage(database)
+        assertEquals(home, storage.readSnapshot().currentUrl)
+        assertEquals(listOf(home), storage.page(0, 10).map { it.urlPrefix })
+    }
+
+    @Test
+    fun clearFromSelectionObserverPreventsTheSelectedPageFromLoading() =
+        runBlocking {
+            seed()
+            drain()
+            val observer =
+                launch(Dispatchers.Unconfined) {
+                    history.state.first { it.currentUrl == urls[1] }
+                    history.enqueueClearAll()
+                }
+
+            val selection =
+                history.navigate(index = { it.index - 1 }, isActive = { true }) {
+                    loads.add(it)
+                }
+            drain()
+
+            assertTrue(observer.isCompleted)
+            assertTrue(selection.isCompleted)
+            assertTrue(loads.isEmpty())
+            assertEquals(0, history.state.value.count)
+            assertEquals(0, HistoryStorage(database).readSnapshot().count)
+        }
 
     @Test
     fun pendingWritesAreVisibleToLaterTraversalAndRapidTraversalsRemainOrdered() {
