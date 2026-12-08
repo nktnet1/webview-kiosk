@@ -294,6 +294,7 @@ data class WebViewConfig(
     val onPdfUrlRequested: (webView: WebView, url: String) -> Unit,
     val onRenderProcessGone: () -> Unit,
     val onMainFrameLoadFinished: (webView: WebView) -> Unit = {},
+    val canRecordHistory: () -> Boolean = { true },
 )
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -544,6 +545,9 @@ fun createCustomWebview(
         }
 
         fun updateAddressBarAndHistory(url: String, originalUrl: String?) {
+            if (!config.canRecordHistory()) {
+                return
+            }
             WebViewNavigation.appendWebviewHistory(
                 systemSettings,
                 url,
@@ -939,8 +943,8 @@ fun createCustomWebview(
                                     // viewer's state.
                                     return
                                 }
-                                url?.let {
-                                    navigation.pageStarted(it)
+                                if (url != null && navigation.pageStarted(url)) {
+                                    systemSettings.history.onLoadStarted()
                                 }
                                 startLoadingProgress()
                                 backgroundPlayback?.onNavigationStarted()

@@ -268,7 +268,7 @@ internal class HistoryRepository(
         }
     }
 
-    // A pending database lookup must not override a newer explicit WebView load.
+    // A pending database lookup must not override a newer WebView load.
     @Synchronized
     fun onLoadStarted() {
         if (!loadingSelection) {
@@ -326,42 +326,59 @@ internal class HistoryRepository(
                 main.execute {
                     synchronized(this) {
                         selecting = false
+                        var retry = false
                         try {
+                            val current = state.value
                             if (
-                                row != null &&
-                                    generation == selectionGeneration &&
-                                    state.value.revision == snapshot.revision &&
-                                    selection.isActive() &&
-                                    (selection.expectedId == null ||
-                                        row.id == selection.expectedId)
+                                !current.available ||
+                                    generation != selectionGeneration ||
+                                    !selection.isActive() ||
+                                    !selection.completion.isActive
                             ) {
-                                enqueueWrite(
-                                    snapshot.copy(
-                                        current = row,
-                                        index = index,
-                                        firstWhenUnselected = null,
-                                    )
-                                ) {}
-                                val selected = state.value
-                                val wasLoadingSelection = loadingSelection
-                                loadingSelection = true
-                                try {
-                                    selection.load(row.url)
-                                } catch (error: Exception) {
-                                    if (state.value.revision == selected.revision) {
-                                        enqueueWrite(snapshot) {}
-                                    }
-                                    Log.w(
-                                        "HistoryRepository",
-                                        "History navigation failed (${error.javaClass.simpleName})",
-                                    )
-                                    selection.completion.completeExceptionally(error)
-                                } finally {
-                                    loadingSelection = wasLoadingSelection
+                                return@synchronized
+                            }
+                            if (current.revision != snapshot.revision) {
+                                // Redirects and deletions can change the revision
+                                // while the selection is waiting for a row.
+                                selections.addFirst(selection)
+                                retry = true
+                                return@synchronized
+                            }
+                            if (
+                                row == null ||
+                                    (selection.expectedId != null &&
+                                        selection.expectedId != row.id)
+                            ) {
+                                return@synchronized
+                            }
+                            enqueueWrite(
+                                snapshot.copy(
+                                    current = row,
+                                    index = index,
+                                    firstWhenUnselected = null,
+                                )
+                            ) {}
+                            val selected = state.value
+                            val wasLoadingSelection = loadingSelection
+                            loadingSelection = true
+                            try {
+                                selection.load(row.url)
+                            } catch (error: Exception) {
+                                if (state.value.revision == selected.revision) {
+                                    enqueueWrite(snapshot) {}
                                 }
+                                Log.w(
+                                    "HistoryRepository",
+                                    "History navigation failed (${error.javaClass.simpleName})",
+                                )
+                                selection.completion.completeExceptionally(error)
+                            } finally {
+                                loadingSelection = wasLoadingSelection
                             }
                         } finally {
-                            selection.completion.complete(Unit)
+                            if (!retry) {
+                                selection.completion.complete(Unit)
+                            }
                             pumpSelections()
                         }
                     }

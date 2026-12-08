@@ -29,6 +29,7 @@ import androidx.navigation.NavHostController
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewClientCompat
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -54,7 +56,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowWebView
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
@@ -62,6 +67,7 @@ import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.FilterListStore
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.config.HistoryTestApplication
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -74,8 +80,10 @@ import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
+import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.utils.WEBVIEW_RECREATION_REQUEST_KEY
 import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
+import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
 
@@ -1583,6 +1591,148 @@ class MainActivityWebViewRefreshTest {
         assertEquals(0, settings.historyIndex)
         assertEquals(currentUrl, shadowOf(after).lastLoadedUrl)
         assertEquals(listOf(0.4f), loadingProgress())
+    }
+
+    @Test
+    fun outgoingPageCannotRestoreHistoryWhileInactivityResetWaitsForRoom() {
+        val privateUrl = "https://example.invalid/private"
+        val homeUrl = "https://example.invalid/home"
+        UserSettings(activity).apply {
+            this.homeUrl = homeUrl
+            resetOnInactivitySeconds = Constants.MIN_INACTIVITY_TIMEOUT_SECONDS
+        }
+        activityController.newIntent(
+            Intent(Intent.ACTION_VIEW, Uri.parse(privateUrl))
+        )
+        frames()
+        val webView = webView()
+        val client = webView.webViewClient
+        val settings = SystemSettings(activity)
+        client.onPageStarted(webView, privateUrl, null)
+        client.doUpdateVisitedHistory(webView, privateUrl, false)
+        client.onPageFinished(webView, privateUrl)
+        assertEquals(privateUrl, settings.currentUrl)
+
+        withPausedHistoryWorker {
+            // The countdown runs on the Android looper, but the elapsed-idle
+            // check uses wall time.
+            val interactionField =
+                UserInteractionStateSingleton::class
+                    .java
+                    .getDeclaredField("_lastInteraction")
+                    .apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val lastInteraction =
+                interactionField.get(UserInteractionStateSingleton)
+                    as MutableStateFlow<Long>
+            lastInteraction.value =
+                System.currentTimeMillis() -
+                    TimeUnit.SECONDS.toMillis(
+                        Constants.MIN_INACTIVITY_TIMEOUT_SECONDS.toLong()
+                    )
+            frames()
+            shadowOf(Looper.getMainLooper())
+                .idleFor(
+                    Constants.INACTIVITY_COUNTDOWN_SECONDS + 2L,
+                    TimeUnit.SECONDS,
+                )
+            assertEquals("", settings.currentUrl)
+            assertEquals(privateUrl, shadowOf(webView).lastLoadedUrl)
+
+            client.doUpdateVisitedHistory(webView, privateUrl, false)
+            assertEquals("", settings.currentUrl)
+        }
+
+        frames()
+        assertEquals(homeUrl, shadowOf(webView).lastLoadedUrl)
+        client.onPageStarted(webView, homeUrl, null)
+        client.doUpdateVisitedHistory(webView, homeUrl, false)
+        client.onPageFinished(webView, homeUrl)
+        assertEquals(listOf(homeUrl), settings.historyStack.map { it.url })
+    }
+
+    @Test
+    @Config(shadows = [CompletedProgressWebView::class])
+    fun untrackedMainFramePageStartSupersedesPendingTraversal() {
+        val previous = "https://example.invalid/previous"
+        val current = "https://example.invalid/current"
+        val settings = SystemSettings(activity)
+        settings.historyStack =
+            listOf(HistoryEntry(url = previous), HistoryEntry(url = current))
+        settings.historyIndex = 1
+        val webView = webView()
+        val client = webView.webViewClient
+        webView.loadUrl(current)
+        client.onPageStarted(webView, current, null)
+        assertEquals(100, webView.progress)
+        client.onPageFinished(webView, current)
+
+        val loads = mutableListOf<String>()
+        val selection = withPausedHistoryWorker {
+            val pending = WebViewNavigation.goBack(loads::add, settings)
+            assertFalse(pending.isCompleted)
+            client.onPageStarted(
+                webView,
+                "https://example.invalid/form-result",
+                null,
+            )
+            pending
+        }
+
+        assertTrue(selection.isCompleted)
+        assertTrue(loads.isEmpty())
+        assertEquals(current, settings.currentUrl)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun legacyMainFrameOverrideSupersedesPendingTraversalDuringALoad() {
+        val previous = "https://example.invalid/previous"
+        val current = "https://example.invalid/current"
+        val settings = SystemSettings(activity)
+        settings.historyStack =
+            listOf(HistoryEntry(url = previous), HistoryEntry(url = current))
+        settings.historyIndex = 1
+        val webView = webView()
+        webView.loadUrl(current)
+
+        val loads = mutableListOf<String>()
+        val selection = withPausedHistoryWorker {
+            val pending = WebViewNavigation.goBack(loads::add, settings)
+            assertFalse(pending.isCompleted)
+            assertFalse(
+                webView.webViewClient.shouldOverrideUrlLoading(
+                    webView,
+                    "https://example.invalid/new-link",
+                )
+            )
+            pending
+        }
+
+        assertTrue(selection.isCompleted)
+        assertTrue(loads.isEmpty())
+        assertEquals(current, settings.currentUrl)
+    }
+
+    @Implements(WebView::class)
+    class CompletedProgressWebView : ShadowWebView() {
+        @Suppress("unused") @Implementation protected fun getProgress(): Int = 100
+    }
+
+    private fun <T> withPausedHistoryWorker(action: () -> T): T {
+        val application =
+            RuntimeEnvironment.getApplication() as HistoryTestApplication
+        val queued = ArrayDeque<Runnable>()
+        val previous = application.historyWorker
+        application.historyWorker = Executor(queued::addLast)
+        return try {
+            action()
+        } finally {
+            application.historyWorker = previous
+            while (queued.isNotEmpty()) {
+                queued.removeFirst().run()
+            }
+        }
     }
 
     @Test

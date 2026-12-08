@@ -238,6 +238,7 @@ fun WebviewScreen(navController: NavController) {
     var pendingResetHomeUrl by remember { mutableStateOf<String?>(null) }
     var clearHistoryAfterReset by remember { mutableStateOf(false) }
     val creationKey = webViewRecreationKey
+    var historyResetInProgress by remember(creationKey) { mutableStateOf(false) }
     var mqttLastPublishedUrlJob by
         remember(creationKey) { mutableStateOf<Job?>(null) }
 
@@ -323,6 +324,7 @@ fun WebviewScreen(navController: NavController) {
                     blacklistRegexes = blacklistRegexes,
                     whitelistRegexes = whitelistRegexes,
                     isActive = ::isCurrentWebView,
+                    canRecordHistory = { !historyResetInProgress },
                     setLastErrorUrl = { errorUrl ->
                         lastErrorUrl = errorUrl
                     },
@@ -884,13 +886,19 @@ fun WebviewScreen(navController: NavController) {
         ResetOnInactivityTimeoutHandler(
             onReset = {
                 val actions = userSettings.resetActions
-                clearSelectedResetData(webView, systemSettings, actions)
+                val clearHistory = ResetActionOption.HISTORY in actions
+                historyResetInProgress = clearHistory
+                try {
+                    clearSelectedResetData(webView, systemSettings, actions)
+                } finally {
+                    historyResetInProgress = false
+                }
                 if (isCurrentWebView()) {
                     if (ResetActionOption.RECREATE_WEBVIEW in actions) {
                         pendingResetHomeUrl = userSettings.homeUrl
                         webViewRecreationKey++
                     } else {
-                        clearHistoryAfterReset = ResetActionOption.HISTORY in actions
+                        clearHistoryAfterReset = clearHistory
                         customLoadUrl(userSettings.homeUrl)
                     }
                 }

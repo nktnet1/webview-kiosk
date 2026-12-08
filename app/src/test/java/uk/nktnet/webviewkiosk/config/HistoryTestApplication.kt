@@ -8,6 +8,8 @@ import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 
 class HistoryTestApplication : Application() {
+    internal var historyWorker = Executor { it.run() }
+
     override fun onCreate() {
         super.onCreate()
         HistoryRepository.testFactory = { context ->
@@ -24,7 +26,7 @@ class HistoryTestApplication : Application() {
                         .setTransactionExecutor(direct)
                         .build()
                 },
-                worker = direct,
+                worker = { historyWorker.execute(it) },
                 main = direct,
                 reportError = { throw AssertionError("History storage failed", it) },
             )

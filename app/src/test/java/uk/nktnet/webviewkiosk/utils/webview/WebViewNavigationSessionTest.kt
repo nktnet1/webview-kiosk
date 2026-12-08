@@ -75,6 +75,7 @@ class WebViewNavigationSessionTest {
 
         assertFalse(session.acceptsCompletion(second, second))
         assertTrue(session.acceptsPageStart(third))
+        assertFalse(session.pageStarted(third))
         assertTrue(session.acceptsHistory(third, first, third))
         session.historyCommitted(third, first)
         assertEquals("first-entry", session.traversalEntryId())
@@ -402,7 +403,7 @@ class WebViewNavigationSessionTest {
     fun aPostLoadWithoutAnOverrideCallbackCanReportAnErrorBeforeCommit() {
         val session = session()
         assertTrue(session.acceptsPageStart(second))
-        session.pageStarted(second)
+        assertTrue(session.pageStarted(second))
 
         assertTrue(session.acceptsError(second, first, isMainFrame = true))
         assertFalse(session.acceptsError(first, first, isMainFrame = true))

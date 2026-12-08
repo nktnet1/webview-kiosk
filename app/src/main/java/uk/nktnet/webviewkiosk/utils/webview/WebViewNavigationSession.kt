@@ -23,9 +23,9 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
         currentEntryId: String?,
         currentEntryUrl: String?,
         historyUrl: String = url,
-    ) {
+    ): Boolean {
         if (!isActive()) {
-            return
+            return false
         }
         committedHistoryIndex = null
         committedOriginalUrl = null
@@ -39,6 +39,7 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
                         sameNavigationUrl(historyUrl, currentEntryUrl)
                     },
             )
+        return true
     }
 
     fun mainFrameNavigation(url: String, isRedirect: Boolean?) {
@@ -66,12 +67,9 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
                 sameNavigationUrl(url, pending.requestedUrl))
     }
 
-    fun pageStarted(url: String) {
-        // POST loads can start without a shouldOverrideUrlLoading callback.
-        if (load == null) {
-            beginLoad(url, null, null)
-        }
-    }
+    // POST loads can start without a shouldOverrideUrlLoading callback.
+    fun pageStarted(url: String): Boolean =
+        load == null && beginLoad(url, null, null)
 
     fun acceptsHistory(
         url: String?,

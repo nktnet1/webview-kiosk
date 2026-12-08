@@ -155,6 +155,22 @@ class HistoryRepositoryTest {
     }
 
     @Test
+    fun redirectReplacingTheCurrentUrlDoesNotConsumeAPendingBackAction() {
+        seed()
+        val selection = back()
+        worker.drain()
+        val redirected = "https://example.com/redirected"
+        history.appendOrReplace(redirected, replace = true, matchesCurrent = false)
+
+        drain()
+
+        assertTrue(selection.isCompleted)
+        assertEquals(listOf(urls[1]), loads)
+        assertEquals(urls[1], history.state.value.currentUrl)
+        assertEquals(redirected, database.historyDao().page(2, 1).single().urlPrefix)
+    }
+
+    @Test
     fun inactiveWebViewCannotApplyAnAsynchronousSelection() {
         seed()
         var active = true
