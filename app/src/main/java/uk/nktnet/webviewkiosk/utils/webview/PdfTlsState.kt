@@ -31,6 +31,8 @@ import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 
 internal abstract class PdfClientCertRequest : ClientCertRequest() {
     abstract val isPending: Boolean
+
+    abstract fun proceed(selection: MutualTlsSelection)
 }
 
 /**
@@ -44,9 +46,23 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
         val error: Int,
     )
 
+    private data class ClientCertApproval(
+        val rule: MutualTlsRule,
+        val revision: Long,
+        val alias: String,
+    )
+
     private val approvals: ConcurrentHashMap<SslApproval, Boolean> =
         ConcurrentHashMap<SslApproval, Boolean>().apply {
             previous?.approvals?.let(::putAll)
+        }
+    private val clientCertApprovals: MutableMap<String, ClientCertApproval> =
+        mutableMapOf<String, ClientCertApproval>().apply {
+            previous?.let {
+                synchronized(it.clientCertApprovals) {
+                    putAll(it.clientCertApprovals)
+                }
+            }
         }
     private val sslRequests = ConcurrentHashMap<SslApproval, SslErrorRequest>()
     private val clientCertRequests = ConcurrentHashMap<String, ClientCertRequest>()
@@ -56,7 +72,10 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
         get() = sslRequests.isNotEmpty() || clientCertRequests.isNotEmpty()
 
     fun cancelPendingRequests() {
-        closed = true
+        synchronized(clientCertApprovals) {
+            closed = true
+            clientCertApprovals.clear()
+        }
         sslRequests.values.toList().forEach { it.cancel() }
         clientCertRequests.values.toList().forEach { it.ignore() }
     }
@@ -206,15 +225,24 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     }
                     val aliases = SystemSettings(context).mutualTlsAliases
                     val revision = aliases.revision
-                    // JSSE requires a synchronous result on this connection worker.
-                    // Order the lookup behind queued alias writes and clears.
-                    val alias = rule.alias ?: aliases.lookupBlocking(site, revision)
                     fun selectionActive() =
                         active() &&
                             aliases.isCurrent(revision) &&
                             parseMutualTlsRules(userSettings.mutualTls)?.any {
                                 it == rule
                             } == true
+                    val viewerApproval =
+                        synchronized(clientCertApprovals) {
+                            clientCertApprovals[site]?.takeIf {
+                                it.rule == rule && it.revision == revision
+                            }
+                        }
+                    // JSSE requires a synchronous result on this connection worker.
+                    // Order persistent reads behind queued writes and clears.
+                    val alias =
+                        rule.alias
+                            ?: viewerApproval?.alias
+                            ?: aliases.lookupBlocking(site, revision)
                     if (!selectionActive()) {
                         return null
                     }
@@ -235,7 +263,9 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     }
                     if (
                         credentials != null &&
-                            (rule.alias != null || aliases.isAvailable)
+                            (rule.alias != null ||
+                                viewerApproval != null ||
+                                aliases.isAvailable)
                     ) {
                         privateKey = credentials.first
                         certificateChain = credentials.second
@@ -260,16 +290,35 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                                 key: PrivateKey?,
                                 chain: Array<X509Certificate>?,
                             ) {
-                                if (completed.compareAndSet(false, true)) {
-                                    clientCertRequests.remove(site, this)
-                                    if (
-                                        selectionActive() &&
-                                            key != null &&
-                                            !chain.isNullOrEmpty()
-                                    ) {
-                                        onApproved()
+                                if (key == null || chain.isNullOrEmpty()) {
+                                    ignore()
+                                    return
+                                }
+                                proceed(MutualTlsSelection(key to chain))
+                            }
+
+                            override fun proceed(selection: MutualTlsSelection) {
+                                if (!completed.compareAndSet(false, true)) {
+                                    return
+                                }
+                                clientCertRequests.remove(site, this)
+                                synchronized(clientCertApprovals) {
+                                    if (!selectionActive()) {
+                                        return
+                                    }
+                                    val retryAlias = selection.retryAlias
+                                    if (retryAlias == null) {
+                                        clientCertApprovals.remove(site)
+                                    } else {
+                                        clientCertApprovals[site] =
+                                            ClientCertApproval(
+                                                rule,
+                                                revision,
+                                                retryAlias,
+                                            )
                                     }
                                 }
+                                onApproved()
                             }
 
                             override fun ignore() {

@@ -83,12 +83,11 @@ class HistoryRepositoryTest {
         }
     }
 
-    private fun back(active: () -> Boolean = { true }) {
+    private fun back(active: () -> Boolean = { true }) =
         history.navigate(index = { it.index - 1 }, isActive = active) { url ->
             assertEquals(url, history.state.value.currentUrl)
             loads.add(url)
         }
-    }
 
     private fun drain() {
         // Traversal queries post a result to the UI, which queues the cursor write.
@@ -121,10 +120,17 @@ class HistoryRepositoryTest {
         seed()
         assertEquals(urls.last(), history.state.value.currentUrl)
         assertEquals(null, database.historyDao().metadata()?.currentPosition)
-        back()
-        back()
+        val first = back()
+        val second = back()
         assertTrue(loads.isEmpty())
+        worker.drain()
+        assertFalse(first.isCompleted)
+        assertFalse(second.isCompleted)
         drain()
+        runBlocking {
+            first.await()
+            second.await()
+        }
         assertEquals(listOf(urls[1], urls[0]), loads)
         assertEquals(0, history.state.value.index)
         assertEquals(0, database.historyDao().metadata()?.currentIndex)
@@ -172,7 +178,7 @@ class HistoryRepositoryTest {
         runBlocking { clear.await() }
         assertEquals(
             listOf(urls[1]),
-            database.historyDao().page(0, 10).map { it.url },
+            database.historyDao().page(0, 10).map { it.urlPrefix },
         )
         assertEquals(0, database.historyDao().metadata()?.currentIndex)
         assertEquals(1, database.historyDao().metadata()?.count)
@@ -188,6 +194,9 @@ class HistoryRepositoryTest {
         assertEquals(selected, history.state.value.current)
         assertEquals(1, history.state.value.index)
         assertEquals(2, database.historyDao().metadata()?.count)
-        assertEquals(urls.drop(1), database.historyDao().page(0, 10).map { it.url })
+        assertEquals(
+            urls.drop(1),
+            database.historyDao().page(0, 10).map { it.urlPrefix },
+        )
     }
 }

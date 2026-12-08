@@ -9,7 +9,7 @@ object WebViewNavigation {
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
         isActive: () -> Boolean = { true },
-    ) {
+    ) =
         systemSettings.history.navigate(
             index = {
                 if (it.canGoBack) {
@@ -21,13 +21,12 @@ object WebViewNavigation {
             isActive = isActive,
             load = customLoadUrl,
         )
-    }
 
     fun goForward(
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
         isActive: () -> Boolean = { true },
-    ) {
+    ) =
         systemSettings.history.navigate(
             index = {
                 if (it.canGoForward) {
@@ -39,7 +38,6 @@ object WebViewNavigation {
             isActive = isActive,
             load = customLoadUrl,
         )
-    }
 
     fun goHome(
         customLoadUrl: (newUrl: String) -> Unit,
@@ -73,14 +71,13 @@ object WebViewNavigation {
         index: Int,
         expectedId: String? = null,
         isActive: () -> Boolean = { true },
-    ) {
+    ) =
         systemSettings.history.navigate(
             index = { index },
             expectedId = expectedId,
             isActive = isActive,
             load = customLoadUrl,
         )
-    }
 
     fun appendWebviewHistory(
         systemSettings: SystemSettings,

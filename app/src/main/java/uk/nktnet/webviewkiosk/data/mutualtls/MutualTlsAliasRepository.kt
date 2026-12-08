@@ -23,11 +23,12 @@ internal class MutualTlsAliasRepository(
     private val worker: Executor,
     private val reportError: () -> Unit,
 ) {
+    private val prefs by lazy {
+        context.getSharedPreferences("system_settings", Context.MODE_PRIVATE)
+    }
     private val storage by lazy {
         MutualTlsAliasStorage(databaseFactory()).apply {
-            initialise(
-                context.getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            )
+            initialise(prefs)
         }
     }
 
@@ -130,7 +131,7 @@ internal class MutualTlsAliasRepository(
         revision++
         return execute(false) {
             clear()
-            true
+            clearLegacy(prefs)
         }
     }
 

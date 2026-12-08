@@ -50,7 +50,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.SystemSettings
-import uk.nktnet.webviewkiosk.data.history.HistoryRow
+import uk.nktnet.webviewkiosk.data.history.HistoryPreview
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeDialog as Dialog
 import uk.nktnet.webviewkiosk.utils.boundedBreakableTextPreview
 import uk.nktnet.webviewkiosk.utils.handleUserKeyEvent
@@ -118,11 +118,15 @@ fun HistoryDialog(
                 pageSize
         }
     }
-    data class Page(val start: Int, val revision: Long, val rows: List<HistoryRow>)
+    data class Page(
+        val start: Int,
+        val revision: Long,
+        val rows: List<HistoryPreview>,
+    )
     var page by remember { mutableStateOf(Page(0, -1, emptyList())) }
 
     // Keep one three-page window around the viewport, not the full navigation stack.
-    LaunchedEffect(historyState.revision, pageStart) {
+    LaunchedEffect(historyState.ready, historyState.revision, pageStart) {
         val revision = historyState.revision
         val request = repository.page(pageStart, pageSize * 3, revision)
         try {
@@ -133,6 +137,9 @@ fun HistoryDialog(
     }
 
     fun updateHistory(action: suspend () -> Unit) {
+        if (isUpdating) {
+            return
+        }
         isUpdating = true
         scope.launch {
             try {
@@ -186,21 +193,24 @@ fun HistoryDialog(
                     state = listState,
                 ) {
                     items(historyState.count) { index ->
-                        val row =
+                        val snapshot = historyState
+                        val preview =
                             page.rows.getOrNull(index - page.start)?.takeIf {
-                                page.revision == historyState.revision
+                                page.revision == snapshot.revision
                             }
-                                ?: historyState.current?.takeIf {
-                                    !historyState.available &&
-                                        index == historyState.index
-                                }
-                        if (row == null) {
+                        val fallback =
+                            snapshot.current?.takeIf {
+                                !snapshot.available && index == snapshot.index
+                            }
+                        val urlPrefix = preview?.urlPrefix ?: fallback?.url
+                        if (urlPrefix == null) {
                             // Preserve the scroll range while this window loads.
                             Spacer(Modifier.fillMaxWidth().height(72.dp))
                             return@items
                         }
-                        val item = row.entry()
-                        val isCurrent = index == historyState.index
+                        val visitedAt =
+                            preview?.visitedAt ?: checkNotNull(fallback).visitedAt
+                        val isCurrent = index == snapshot.index
                         Card(
                             modifier =
                                 Modifier.fillMaxWidth().padding(vertical = 4.dp)
@@ -213,10 +223,28 @@ fun HistoryDialog(
                                                 !isUpdating &&
                                                     (!disableCurrent || !isCurrent),
                                             onClick = {
-                                                isUpdating = true
-                                                onItemClick(item, index)
-                                                isUpdating = false
-                                                onDismiss()
+                                                val revision = snapshot.revision
+                                                updateHistory {
+                                                    val item =
+                                                        if (preview != null) {
+                                                            repository
+                                                                .entry(
+                                                                    preview,
+                                                                    revision,
+                                                                )
+                                                                .await()
+                                                        } else {
+                                                            fallback?.entry()
+                                                        }
+                                                    if (
+                                                        item != null &&
+                                                            repository.state.value
+                                                                .revision == revision
+                                                    ) {
+                                                        onItemClick(item, index)
+                                                        onDismiss()
+                                                    }
+                                                }
                                             },
                                         )
                                         .padding(
@@ -242,7 +270,7 @@ fun HistoryDialog(
                                                 }
                                                 append(
                                                     boundedBreakableTextPreview(
-                                                        displayUrl(item.url)
+                                                        displayUrl(urlPrefix)
                                                     )
                                                 )
                                             },
@@ -261,8 +289,7 @@ fun HistoryDialog(
                                             },
                                     )
                                     Text(
-                                        text =
-                                            formatDatetime(context, item.visitedAt),
+                                        text = formatDatetime(context, visitedAt),
                                         fontStyle = FontStyle.Italic,
                                         modifier = Modifier.padding(top = 2.dp),
                                         style = MaterialTheme.typography.bodySmall,
@@ -272,15 +299,19 @@ fun HistoryDialog(
                                     )
                                 }
                                 IconButton(
-                                    enabled = !isUpdating && !isCurrent,
+                                    enabled =
+                                        !isUpdating && !isCurrent && preview != null,
                                     onClick = {
-                                        updateHistory {
-                                            WebViewNavigation.removeHistoryAtIndex(
-                                                    systemSettings,
-                                                    index,
-                                                    expectedId = item.id,
-                                                )
-                                                .await()
+                                        if (preview != null) {
+                                            updateHistory {
+                                                WebViewNavigation
+                                                    .removeHistoryAtIndex(
+                                                        systemSettings,
+                                                        index,
+                                                        expectedId = preview.id,
+                                                    )
+                                                    .await()
+                                            }
                                         }
                                     },
                                 ) {
@@ -292,7 +323,11 @@ fun HistoryDialog(
                                         contentDescription =
                                             stringResource(R.string.ui_delete),
                                         tint =
-                                            if (!isUpdating && !isCurrent) {
+                                            if (
+                                                !isUpdating &&
+                                                    !isCurrent &&
+                                                    preview != null
+                                            ) {
                                                 MaterialTheme.colorScheme.error
                                             } else {
                                                 LocalContentColor.current

@@ -1199,6 +1199,41 @@ class MqttServiceConnectionTest {
         }
     }
 
+    @Test
+    fun homeAssistantBirthRetriesFailedObsoleteTopicCleanupOnTheSameConnection() {
+        settings.mqttHomeAssistantEnabled = true
+        val ha = homeAssistant()
+        val obsolete = "old-prefix/device/${systemSettings.appInstanceId}/config"
+        val brokerKey = legacyBrokerKey()
+        context
+            .getSharedPreferences(
+                MqttDiscoveryStorage.LEGACY_PREFS,
+                Context.MODE_PRIVATE,
+            )
+            .edit()
+            .putStringSet(brokerKey, setOf(obsolete))
+            .commit()
+
+        start()
+        val connection = broker.awaitConnection()
+        connection.shouldAcknowledge = { it.topic != obsolete }
+        connection.acknowledgeConnect()
+        val firstRemoval = awaitPublication(connection, obsolete, "")
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        connection.acknowledgePublication(firstRemoval, reasonCode = 0x80)
+        awaitCondition {
+            MqttManager.debugLogHistory.any { it.tag == "HA publish failed" }
+        }
+        assertTrue(obsolete in discoveryStorage { topics(brokerKey) })
+        connection.publications.clear()
+
+        connection.publish(ha.birthTopic, "online")
+        val retry = awaitPublication(connection, obsolete, "")
+        assertTrue(obsolete in discoveryStorage { topics(brokerKey) })
+        connection.acknowledgePublication(retry)
+        awaitCondition { obsolete !in discoveryStorage { topics(brokerKey) } }
+    }
+
     private fun currentBrokerKey(): String =
         mqttDiscoveryBrokerKey(field("config").get(MqttManager) as MqttConfig)
 

@@ -117,27 +117,13 @@ internal class HomeAssistantMqttSession(
         if (!active()) {
             return
         }
-        discoveryJob = scope.launch discoveryScope@{
-            discoveryOperation {
-                val previous = registry.topics(brokerKey, ::active).orEmpty()
-                previous
-                    .filter { it != discovery?.configTopic }
-                    .forEach { topic ->
-                        // Independent obsolete topics must not delay the current
-                        // discovery announcement while waiting for their PUBACKs.
-                        this@discoveryScope.launch(
-                            start = CoroutineStart.UNDISPATCHED
-                        ) {
-                            discoveryOperation {
-                                if (publishAwait(topic, "")) {
-                                    registry.remove(brokerKey, topic, ::active)
-                                }
-                            }
-                        }
-                    }
-            }
-            if (discovery != null) {
+        discoveryJob = scope.launch {
+            val cleanups = mutableMapOf<String, Job>()
+            if (discovery == null) {
+                discoveryOperation { cleanUpObsoleteTopics(cleanups) }
+            } else {
                 for (ignored in announcements) {
+                    discoveryOperation { cleanUpObsoleteTopics(cleanups) }
                     discoveryOperation { announce() }
                 }
             }
@@ -155,6 +141,27 @@ internal class HomeAssistantMqttSession(
                     refreshSettings()
                 }
             }
+    }
+
+    private suspend fun CoroutineScope.cleanUpObsoleteTopics(
+        cleanups: MutableMap<String, Job>
+    ) {
+        cleanups.values.removeAll { it.isCompleted }
+        val topics = registry.topics(brokerKey, ::active) ?: return
+        for (topic in topics) {
+            if (topic == discovery?.configTopic || topic in cleanups) {
+                continue
+            }
+            // An obsolete topic's PUBACK must not delay the current announcement.
+            cleanups[topic] =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    discoveryOperation {
+                        if (publishAwait(topic, "")) {
+                            registry.remove(brokerKey, topic, ::active)
+                        }
+                    }
+                }
+        }
     }
 
     fun onHomeAssistantBirth() {

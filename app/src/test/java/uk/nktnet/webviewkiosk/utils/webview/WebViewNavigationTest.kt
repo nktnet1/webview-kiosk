@@ -4,7 +4,6 @@ import android.os.Build
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -259,12 +258,7 @@ class WebViewNavigationTest {
     fun aFailedTraversalRestoresTheCursorAndDoesNotPoisonTheNextNavigation() {
         seed()
         val failure = IllegalStateException("load failed")
-        val thrown = runCatching {
-            WebViewNavigation.goBack({ throw failure }, settings)
-        }
-            .exceptionOrNull()
-
-        assertSame(failure, thrown)
+        WebViewNavigation.goBack({ throw failure }, settings)
         assertEquals(2, settings.historyIndex)
         append(next)
         assertHistory(3, first, second, third, next)
@@ -274,18 +268,13 @@ class WebViewNavigationTest {
     fun aFailedLoaderDoesNotRollBackANewerReentrantNavigation() {
         seed()
         val failure = IllegalStateException("old load failed")
-        val thrown = runCatching {
-            WebViewNavigation.goBack(
-                {
-                    WebViewNavigation.navigateToIndex(loaded::add, settings, 0)
-                    throw failure
-                },
-                settings,
-            )
-        }
-            .exceptionOrNull()
-
-        assertSame(failure, thrown)
+        WebViewNavigation.goBack(
+            {
+                WebViewNavigation.navigateToIndex(loaded::add, settings, 0)
+                throw failure
+            },
+            settings,
+        )
         assertEquals(listOf(first), loaded)
         assertHistory(0, first, second, third)
     }

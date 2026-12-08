@@ -8,7 +8,6 @@ import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -69,6 +68,32 @@ class SystemSettingsHistoryTest {
     }
 
     @Test
+    fun oversizedDataUrlSurvivesUpgradePagingTraversalAndReopen() {
+        val url = "data:text/plain," + "a".repeat(3 * 1024 * 1024) + "-end"
+        val longEntry = HistoryEntry("long", url, 120)
+        legacy(0, listOf(longEntry) + entries)
+
+        val imported = storage.initialise(prefs)
+        assertEquals(longEntry, imported.current?.entry())
+        assertFalse(prefs.contains("history_stack"))
+        database.close()
+        openDatabase()
+
+        val state = storage.readSnapshot()
+        val previews = storage.page(0, 10)
+        assertEquals(longEntry, state.current?.entry())
+        assertEquals(3, previews.size)
+        assertEquals(url.take(1024), previews.first().urlPrefix)
+        assertEquals(longEntry, storage.readRow(previews.first()).entry())
+        val next = storage.find(state, 1)
+        assertEquals(entries.first(), next?.entry())
+        assertEquals(
+            longEntry,
+            storage.find(state.copy(current = next, index = 1), 0)?.entry(),
+        )
+    }
+
+    @Test
     fun missingHistoryHasNoSelectedEntry() {
         val state = storage.initialise(prefs)
         assertEquals(0, state.count)
@@ -82,7 +107,10 @@ class SystemSettingsHistoryTest {
         val state = storage.initialise(prefs)
         assertEquals(1, state.index)
         assertEquals(entries[1], state.current?.entry())
-        assertEquals(entries, storage.page(0, 10).map { it.entry() })
+        assertEquals(
+            entries,
+            storage.page(0, 10).map { storage.readRow(it).entry() },
+        )
         assertFalse(prefs.contains("history_stack"))
         assertFalse(prefs.contains("history_index"))
         assertEquals("keep", prefs.getString("unrelated", null))
@@ -101,7 +129,10 @@ class SystemSettingsHistoryTest {
         database.close()
         openDatabase()
         assertEquals(1, storage.initialise(prefs).index)
-        assertEquals(entries, storage.page(0, 10).map { it.entry() })
+        assertEquals(
+            entries,
+            storage.page(0, 10).map { storage.readRow(it).entry() },
+        )
         assertFalse(prefs.contains("history_stack"))
     }
 
@@ -132,7 +163,7 @@ class SystemSettingsHistoryTest {
     }
 
     @Test
-    fun invalidJsonRollsBackAndPreservesLegacyDataForRetry() {
+    fun invalidJsonRollsBackWithoutPreventingNewHistory() {
         val valid =
             List(300) { index ->
                 HistoryEntry(
@@ -147,12 +178,17 @@ class SystemSettingsHistoryTest {
             .putString("history_stack", malformed)
             .putInt("history_index", 299)
             .commit()
-        assertThrows(Exception::class.java) { storage.initialise(prefs) }
+        assertEquals(0, storage.initialise(prefs).count)
         assertEquals(malformed, prefs.getString("history_stack", null))
         assertTrue(storage.page(0, 10).isEmpty())
-        legacy(299, valid)
-        assertEquals(300, storage.initialise(prefs).count)
-        assertEquals(valid[299], storage.page(299, 1).single().entry())
+        storage.replace(entries, 1)
+        database.close()
+        openDatabase()
+        assertEquals(entries.last(), storage.initialise(prefs).current?.entry())
+        assertEquals(malformed, prefs.getString("history_stack", null))
+        assertTrue(storage.clearLegacy(prefs))
+        assertFalse(prefs.contains("history_stack"))
+        assertFalse(prefs.contains("history_index"))
     }
 
     @Test
@@ -183,7 +219,7 @@ class SystemSettingsHistoryTest {
         assertEquals(many[9_950], state.current?.entry())
         assertEquals(
             many.subList(9_900, 9_950),
-            storage.page(9_900, 50).map { it.entry() },
+            storage.page(9_900, 50).map { storage.readRow(it).entry() },
         )
         assertEquals(many[9_949], storage.find(state, 9_949)?.entry())
         assertEquals(many[9_951], storage.find(state, 9_951)?.entry())

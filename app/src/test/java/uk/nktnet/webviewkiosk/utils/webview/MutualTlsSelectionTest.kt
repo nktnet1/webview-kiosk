@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -86,7 +87,7 @@ class MutualTlsSelectionTest {
                         credentials
                     },
                 )
-            assertSame(credentials, valid)
+            assertSame(credentials, valid?.credentials)
             val rejected =
                 selectMutualTlsCredentials(
                     configured,
@@ -105,6 +106,7 @@ class MutualTlsSelectionTest {
     @Test
     fun rememberedAliasIsLoadedWithoutPrompt() = runBlocking {
         repository.remember(rule.siteKey, "saved", repository.revision).await()
+        rejectAliasWrites()
         val result =
             selectMutualTlsCredentials(
                 rule,
@@ -117,7 +119,8 @@ class MutualTlsSelectionTest {
                     credentials
                 },
             )
-        assertSame(credentials, result)
+        assertSame(credentials, result?.credentials)
+        assertTrue(repository.isAvailable)
     }
 
     @Test
@@ -136,7 +139,7 @@ class MutualTlsSelectionTest {
                 },
                 { alias -> credentials.takeIf { alias == "replacement" } },
             )
-        assertSame(credentials, result)
+        assertSame(credentials, result?.credentials)
         assertEquals("replacement", database.mutualTlsAliasDao().alias(rule.siteKey))
     }
 
@@ -217,26 +220,32 @@ class MutualTlsSelectionTest {
             assertFalse(selection.isCompleted)
             assertNull(database.mutualTlsAliasDao().alias(rule.siteKey))
             tasks.removeFirst().run()
-            assertSame(credentials, selection.await())
+            assertSame(credentials, selection.await()?.credentials)
             assertEquals("chosen", database.mutualTlsAliasDao().alias(rule.siteKey))
         }
 
     @Test
-    fun unsuccessfulPersistenceCannotTriggerPdfRetry() = runBlocking {
+    fun aFreshPickerChoiceWorksWithoutStorageAndAllowsTheSamePdfToRetry() =
+        runBlocking {
+            rejectAliasWrites()
+            val result =
+                selectMutualTlsCredentials(
+                    rule,
+                    repository,
+                    repository.revision,
+                    { true },
+                    { "chosen" },
+                    { credentials },
+                )
+            assertSame(credentials, result?.credentials)
+            assertEquals("chosen", result?.retryAlias)
+            assertFalse(repository.isAvailable)
+            assertNull(database.mutualTlsAliasDao().alias(rule.siteKey))
+        }
+
+    private fun rejectAliasWrites() {
         database.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER reject_remember BEFORE INSERT ON mutual_tls_aliases BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
         )
-        val result =
-            selectMutualTlsCredentials(
-                rule,
-                repository,
-                repository.revision,
-                { true },
-                { "chosen" },
-                { credentials },
-            )
-        assertNull(result)
-        assertFalse(repository.isAvailable)
-        assertNull(database.mutualTlsAliasDao().alias(rule.siteKey))
     }
 }

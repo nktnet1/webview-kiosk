@@ -43,7 +43,7 @@ internal data class HistorySnapshot(
  * change includes both the rows and cursor in one transaction.
  */
 internal class HistoryRepository(
-    private val context: Context,
+    context: Context,
     databaseFactory: () -> WebviewKioskDatabase,
     private val worker: Executor,
     private val main: Executor,
@@ -54,6 +54,9 @@ internal class HistoryRepository(
     private val mutableReady = MutableStateFlow(false)
     val ready = mutableReady.asStateFlow()
     private val initialised = CompletableDeferred<Unit>()
+    private val prefs by lazy {
+        context.getSharedPreferences("system_settings", Context.MODE_PRIVATE)
+    }
     private lateinit var storage: HistoryStorage
     private var failure: Exception? = null
 
@@ -62,6 +65,7 @@ internal class HistoryRepository(
         val expectedId: String?,
         val isActive: () -> Boolean,
         val load: (String) -> Unit,
+        val completion: CompletableDeferred<Unit>,
     )
 
     private val selections = ArrayDeque<Selection>()
@@ -73,13 +77,7 @@ internal class HistoryRepository(
         worker.execute {
             try {
                 storage = HistoryStorage(databaseFactory())
-                val snapshot =
-                    storage.initialise(
-                        context.getSharedPreferences(
-                            "system_settings",
-                            Context.MODE_PRIVATE,
-                        )
-                    )
+                val snapshot = storage.initialise(prefs)
                 synchronized(this) { mutableState.value = snapshot }
             } catch (error: Exception) {
                 fail(error)
@@ -130,10 +128,11 @@ internal class HistoryRepository(
     // transaction corresponding to the published snapshot.
     private fun write(
         next: HistorySnapshot,
+        clearLegacy: Boolean = false,
         mutation: HistoryDao.() -> Unit,
     ): Deferred<Unit> =
         CompletableDeferred<Unit>().also { result ->
-            enqueueWrite(next, result, mutation)
+            enqueueWrite(next, result, clearLegacy, mutation)
         }
 
     // Navigation publishes its logical state immediately and does not need a
@@ -141,6 +140,7 @@ internal class HistoryRepository(
     private fun enqueueWrite(
         next: HistorySnapshot,
         result: CompletableDeferred<Unit>? = null,
+        clearLegacy: Boolean = false,
         mutation: HistoryDao.() -> Unit,
     ) {
         val published = next.copy(revision = state.value.revision + 1)
@@ -154,9 +154,21 @@ internal class HistoryRepository(
             try {
                 synchronized(this) { failure }?.let { throw it }
                 storage.write(published, mutation)
-                result?.complete(Unit)
             } catch (error: Exception) {
                 fail(error)
+                result?.completeExceptionally(error)
+                return@execute
+            }
+            try {
+                if (clearLegacy) {
+                    check(storage.clearLegacy(prefs)) {
+                        "Could not clear legacy history"
+                    }
+                }
+                result?.complete(Unit)
+            } catch (error: Exception) {
+                Log.w("HistoryRepository", "Legacy history cleanup failed")
+                reportError(error)
                 result?.completeExceptionally(error)
             }
         }
@@ -230,6 +242,7 @@ internal class HistoryRepository(
                 firstWhenUnselected = null,
             ),
             result,
+            clearLegacy = true,
         ) {
             deleteAll()
         }
@@ -248,7 +261,8 @@ internal class HistoryRepository(
                 index = 0,
                 count = 1,
                 firstWhenUnselected = null,
-            )
+            ),
+            clearLegacy = true,
         ) {
             keepOnly(current.position)
         }
@@ -264,7 +278,9 @@ internal class HistoryRepository(
 
     private fun invalidateSelections() {
         selectionGeneration++
+        val pending = selections.toList()
         selections.clear()
+        pending.forEach { it.completion.complete(Unit) }
     }
 
     @Synchronized
@@ -273,9 +289,11 @@ internal class HistoryRepository(
         expectedId: String? = null,
         isActive: () -> Boolean,
         load: (String) -> Unit,
-    ) {
-        selections.addLast(Selection(index, expectedId, isActive, load))
+    ): Deferred<Unit> {
+        val completion = CompletableDeferred<Unit>()
+        selections.addLast(Selection(index, expectedId, isActive, load, completion))
         pumpSelections()
+        return completion
     }
 
     private fun pumpSelections() {
@@ -286,10 +304,12 @@ internal class HistoryRepository(
             val selection = selections.removeFirst()
             val snapshot = state.value
             if (!snapshot.ready || !snapshot.available || !selection.isActive()) {
+                selection.completion.complete(Unit)
                 continue
             }
             val index = selection.index(snapshot)
             if (index !in 0 until snapshot.count) {
+                selection.completion.complete(Unit)
                 continue
             }
             selecting = true
@@ -300,6 +320,7 @@ internal class HistoryRepository(
                         storage.find(snapshot, index)
                     } catch (error: Exception) {
                         fail(error)
+                        selection.completion.completeExceptionally(error)
                         null
                     }
                 main.execute {
@@ -326,16 +347,21 @@ internal class HistoryRepository(
                                 loadingSelection = true
                                 try {
                                     selection.load(row.url)
-                                } catch (error: Throwable) {
+                                } catch (error: Exception) {
                                     if (state.value.revision == selected.revision) {
                                         enqueueWrite(snapshot) {}
                                     }
-                                    throw error
+                                    Log.w(
+                                        "HistoryRepository",
+                                        "History navigation failed (${error.javaClass.simpleName})",
+                                    )
+                                    selection.completion.completeExceptionally(error)
                                 } finally {
                                     loadingSelection = wasLoadingSelection
                                 }
                             }
                         } finally {
+                            selection.completion.complete(Unit)
                             pumpSelections()
                         }
                     }
@@ -359,10 +385,10 @@ internal class HistoryRepository(
             return result
         }
         worker.execute {
-            val row: HistoryRow?
+            val row: HistoryPreview?
             val first: HistoryRow?
             try {
-                row = storage.find(snapshot, index)
+                row = storage.page(index, 1).firstOrNull()
                 first =
                     if (snapshot.index == -1 && index == 0) {
                         if (snapshot.count > 1) {
@@ -418,26 +444,47 @@ internal class HistoryRepository(
     }
 
     @Synchronized
-    fun page(offset: Int, limit: Int, revision: Long): Deferred<List<HistoryRow>> {
+    fun page(
+        offset: Int,
+        limit: Int,
+        revision: Long,
+    ): Deferred<List<HistoryPreview>> {
         require(offset >= 0 && limit > 0)
-        val result = CompletableDeferred<List<HistoryRow>>()
+        return read(revision, emptyList()) { page(offset, limit) }
+    }
+
+    @Synchronized
+    fun entry(preview: HistoryPreview, revision: Long): Deferred<HistoryEntry?> =
+        read(revision, null) { readRow(preview).entry() }
+
+    private fun <T> read(
+        revision: Long,
+        fallback: T,
+        query: HistoryStorage.() -> T,
+    ): Deferred<T> {
+        val result = CompletableDeferred<T>()
         val snapshot = state.value
         if (
             !snapshot.ready || !snapshot.available || snapshot.revision != revision
         ) {
-            result.complete(emptyList())
+            result.complete(fallback)
             return result
         }
         worker.execute {
             try {
                 if (result.isActive && state.value.revision == revision) {
-                    result.complete(storage.page(offset, limit))
+                    val value = storage.query()
+                    if (state.value.revision == revision) {
+                        result.complete(value)
+                    } else {
+                        result.complete(fallback)
+                    }
                 } else {
-                    result.complete(emptyList())
+                    result.complete(fallback)
                 }
             } catch (error: Exception) {
                 fail(error)
-                result.complete(emptyList())
+                result.complete(fallback)
             }
         }
         return result

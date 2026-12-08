@@ -8,7 +8,6 @@ import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -120,17 +119,22 @@ class SitePermissionStorageTest {
     }
 
     @Test
-    fun malformedLegacyDataIsNotImportedOrDiscarded() {
+    fun malformedLegacyDataIsRetainedAndNewGrantsStillWork() {
         val malformed = "{\"https://example.com\":[\"camera\"],\"broken\":null}"
         prefs.edit().putString("site_permissions", malformed).commit()
         openDatabase()
-        assertThrows(Exception::class.java) { storage.initialise(prefs) }
-        assertTrue(storage.all().isEmpty())
-        assertFalse(database.legacyImportDao().imported("site_permissions"))
-        assertEquals(malformed, prefs.getString("site_permissions", null))
-        writeLegacy()
         storage.initialise(prefs)
-        assertEquals(grants, storage.all())
+        assertTrue(storage.all().isEmpty())
+        assertEquals(malformed, prefs.getString("site_permissions", null))
+        storage.grant("https://example.com", setOf("microphone"))
+        database.close()
+        openDatabase()
+        storage.initialise(prefs)
+        assertEquals(
+            mapOf("https://example.com" to setOf("microphone")),
+            storage.all(),
+        )
+        assertEquals(malformed, prefs.getString("site_permissions", null))
     }
 
     @Test

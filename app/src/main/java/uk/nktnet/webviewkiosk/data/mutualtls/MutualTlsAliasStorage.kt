@@ -1,36 +1,26 @@
 package uk.nktnet.webviewkiosk.data.mutualtls
 
-import android.annotation.SuppressLint
 import android.content.SharedPreferences
-import android.util.Log
 import kotlinx.serialization.json.Json
-import uk.nktnet.webviewkiosk.data.LegacyImport
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
+import uk.nktnet.webviewkiosk.data.decodeLegacyPreference
+import uk.nktnet.webviewkiosk.data.importLegacyPreference
+import uk.nktnet.webviewkiosk.data.isLegacyPreferenceUnreadable
+import uk.nktnet.webviewkiosk.data.removeLegacyPreference
 
 internal class MutualTlsAliasStorage(private val database: WebviewKioskDatabase) {
     private val dao = database.mutualTlsAliasDao()
-    private val imports = database.legacyImportDao()
 
-    // Check commit's result rather than using the KTX edit function, which discards
-    // it.
-    @SuppressLint("UseKtx")
     fun initialise(prefs: SharedPreferences) {
-        database.runInTransaction {
-            if (!imports.imported(LEGACY_KEY)) {
+        database.importLegacyPreference(prefs, LEGACY_KEY) {
+            val aliases = decodeLegacyPreference {
                 prefs.getString(LEGACY_KEY, null)?.let { raw ->
-                    // Do not discard malformed legacy data or partially import it.
-                    Json.decodeFromString<Map<String, String>>(raw).forEach {
-                        (site, alias) ->
-                        dao.put(MutualTlsAliasRow(site, alias))
-                    }
+                    Json.decodeFromString<Map<String, String>>(raw)
                 }
-                imports.markImported(LegacyImport(LEGACY_KEY))
             }
-        }
-        if (
-            prefs.contains(LEGACY_KEY) && !prefs.edit().remove(LEGACY_KEY).commit()
-        ) {
-            Log.w("MutualTlsAliasStorage", "Legacy certificate alias cleanup failed")
+            aliases.orEmpty().forEach { (site, alias) ->
+                dao.put(MutualTlsAliasRow(site, alias))
+            }
         }
     }
 
@@ -42,6 +32,16 @@ internal class MutualTlsAliasStorage(private val database: WebviewKioskDatabase)
     fun forget(siteKey: String, alias: String) = dao.deleteIfMatching(siteKey, alias)
 
     fun clear() = dao.clear()
+
+    fun clearLegacy(prefs: SharedPreferences): Boolean =
+        if (
+            prefs.contains(LEGACY_KEY) ||
+                database.isLegacyPreferenceUnreadable(LEGACY_KEY)
+        ) {
+            removeLegacyPreference(prefs, LEGACY_KEY)
+        } else {
+            true
+        }
 
     fun retain(activeSites: Set<String>) {
         database.runInTransaction {

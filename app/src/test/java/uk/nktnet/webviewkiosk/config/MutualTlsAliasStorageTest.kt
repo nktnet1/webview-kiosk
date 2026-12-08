@@ -9,7 +9,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -120,17 +119,23 @@ class MutualTlsAliasStorageTest {
     }
 
     @Test
-    fun malformedLegacyDataRemainsAvailableWithoutPartialImport() {
+    fun malformedLegacyDataIsRetainedAndNewAliasesStillWork() {
         val raw = "{\"example.com:443\":\"work\",\"broken\":null}"
         prefs.edit().putString("mutual_tls_aliases", raw).commit()
         openDatabase()
-        assertThrows(Exception::class.java) { storage.initialise(prefs) }
-        assertFalse(database.legacyImportDao().imported("mutual_tls_aliases"))
+        storage.initialise(prefs)
         assertTrue(database.mutualTlsAliasDao().siteKeys().isEmpty())
         assertEquals(raw, prefs.getString("mutual_tls_aliases", null))
-        writeLegacy()
+        storage.remember("example.com:443", "replacement")
+        database.close()
+        openDatabase()
         storage.initialise(prefs)
-        assertEquals("work", storage.alias("example.com:443"))
+        assertEquals("replacement", storage.alias("example.com:443"))
+        assertEquals(raw, prefs.getString("mutual_tls_aliases", null))
+        storage.clear()
+        assertTrue(storage.clearLegacy(prefs))
+        assertNull(storage.alias("example.com:443"))
+        assertFalse(prefs.contains("mutual_tls_aliases"))
     }
 
     @Test

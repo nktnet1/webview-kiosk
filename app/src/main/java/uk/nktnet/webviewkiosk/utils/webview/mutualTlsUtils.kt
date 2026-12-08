@@ -127,6 +127,11 @@ fun validateMutualTls(value: String): Boolean {
 
 internal typealias MutualTlsCredentials = Pair<PrivateKey, Array<X509Certificate>>
 
+internal data class MutualTlsSelection(
+    val credentials: MutualTlsCredentials,
+    val retryAlias: String? = null,
+)
+
 /**
  * Resolve a certificate without blocking the UI or responding after a rule change.
  */
@@ -137,7 +142,7 @@ internal suspend fun selectMutualTlsCredentials(
     isActive: () -> Boolean,
     chooseAlias: suspend (String?) -> String?,
     loadAlias: suspend (String) -> MutualTlsCredentials?,
-): MutualTlsCredentials? {
+): MutualTlsSelection? {
     fun active() = isActive() && aliases.isCurrent(revision)
     if (!active()) {
         return null
@@ -151,40 +156,42 @@ internal suspend fun selectMutualTlsCredentials(
     if (!active()) {
         return null
     }
-    var alias = rule.alias ?: remembered
-    var credentials = alias?.let { loadAlias(it) }
+    val preselected = rule.alias ?: remembered
+    val existing = preselected?.let { loadAlias(it) }
     if (!active()) {
         return null
     }
-    if (credentials == null) {
-        // Do not remove a newer selection when an old KeyChain alias no longer
-        // works.
-        remembered?.let { aliases.forget(rule.siteKey, it, revision).await() }
-        if (!active()) {
-            return null
-        }
-        alias = chooseAlias(alias)
-        if (
-            alias.isNullOrBlank() ||
-                alias == KeyChain.KEY_ALIAS_SELECTION_DENIED ||
-                (rule.alias != null && alias != rule.alias) ||
-                !active()
-        ) {
-            return null
-        }
-        credentials = loadAlias(alias)
+    if (existing != null && (rule.alias != null || aliases.isAvailable)) {
+        return MutualTlsSelection(existing)
     }
-    if (alias == null || credentials == null || !active()) {
+    if (existing == null) {
+        // A stale KeyChain alias must not remove a newer selection.
+        remembered?.let { aliases.forget(rule.siteKey, it, revision).await() }
+    }
+    if (!active()) {
         return null
     }
-    if (rule.alias == null) {
-        // A PDF retries its TLS handshake after proceed. The alias must already be
-        // durable and visible to that connection before proceeding.
-        if (!aliases.remember(rule.siteKey, alias, revision).await()) {
-            return null
-        }
+    val alias =
+        chooseAlias(preselected.takeIf { rule.alias != null || aliases.isAvailable })
+    if (
+        alias.isNullOrBlank() ||
+            alias == KeyChain.KEY_ALIAS_SELECTION_DENIED ||
+            (rule.alias != null && alias != rule.alias) ||
+            !active()
+    ) {
+        return null
     }
-    return credentials.takeIf { active() }
+    val credentials = loadAlias(alias) ?: return null
+    if (!active()) {
+        return null
+    }
+    // Finish the write before a PDF retries. If storage fails, the current viewer
+    // can still use the alias the user just approved.
+    val saved =
+        rule.alias != null || aliases.remember(rule.siteKey, alias, revision).await()
+    return MutualTlsSelection(credentials, alias.takeUnless { saved }).takeIf {
+        active()
+    }
 }
 
 fun handleMutualTlsRequest(
@@ -216,7 +223,7 @@ fun handleMutualTlsRequest(
         var proceeded = false
         try {
             currentCoroutineContext().ensureActive()
-            val credentials =
+            val selection =
                 selectMutualTlsCredentials(
                     rule = rule,
                     aliases = aliases,
@@ -265,9 +272,16 @@ fun handleMutualTlsRequest(
                         }
                     },
                 )
-            if (credentials != null && active()) {
+            if (selection != null && active()) {
                 proceeded = true
-                request.proceed(credentials.first, credentials.second)
+                if (request is PdfClientCertRequest) {
+                    request.proceed(selection)
+                } else {
+                    request.proceed(
+                        selection.credentials.first,
+                        selection.credentials.second,
+                    )
+                }
             }
         } finally {
             if (!proceeded) {

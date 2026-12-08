@@ -950,16 +950,18 @@ fun WebviewScreen(navController: NavController) {
                 when (command) {
                     is InboundGoBackCommand ->
                         WebViewNavigation.goBack(
-                            ::customLoadUrl,
-                            systemSettings,
-                            ::isCurrentWebView,
-                        )
+                                ::customLoadUrl,
+                                systemSettings,
+                                ::isCurrentWebView,
+                            )
+                            .await()
                     is InboundGoForwardCommand ->
                         WebViewNavigation.goForward(
-                            ::customLoadUrl,
-                            systemSettings,
-                            ::isCurrentWebView,
-                        )
+                                ::customLoadUrl,
+                                systemSettings,
+                                ::isCurrentWebView,
+                            )
+                            .await()
                     is InboundGoHomeCommand ->
                         WebViewNavigation.goHome(
                             ::customLoadUrl,

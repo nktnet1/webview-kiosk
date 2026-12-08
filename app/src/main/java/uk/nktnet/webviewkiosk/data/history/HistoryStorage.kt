@@ -1,8 +1,6 @@
 package uk.nktnet.webviewkiosk.data.history
 
-import android.annotation.SuppressLint
 import android.content.SharedPreferences
-import android.util.Log
 import java.io.InputStream
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.DecodeSequenceMode
@@ -10,58 +8,61 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeToSequence
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
+import uk.nktnet.webviewkiosk.data.decodeLegacyPreference
+import uk.nktnet.webviewkiosk.data.importLegacyPreference
+import uk.nktnet.webviewkiosk.data.isLegacyPreferenceUnreadable
+import uk.nktnet.webviewkiosk.data.removeLegacyPreference
 
 internal class HistoryStorage(private val database: WebviewKioskDatabase) {
     private val dao = database.historyDao()
     private val legacyJson = Json { ignoreUnknownKeys = true }
 
-    // KTX edit discards the commit result needed to detect failed legacy cleanup.
-    @SuppressLint("UseKtx")
     @OptIn(ExperimentalSerializationApi::class)
     fun initialise(prefs: SharedPreferences): HistorySnapshot {
-        val snapshot =
-            database.runInTransaction(
-                java.util.concurrent.Callable {
-                    if (dao.metadata() == null) {
-                        val raw = prefs.getString("history_stack", null)
-                        val requestedIndex = runCatching {
-                            prefs.getInt("history_index", -1)
-                        }
-                            .getOrDefault(-1)
-                        if (raw == null) {
-                            importEntries(emptySequence(), requestedIndex)
-                        } else {
-                            // SharedPreferences already holds the JSON string.
-                            // Stream entries
-                            // in batches instead of creating a second, fully decoded
-                            // list.
-                            LegacyHistoryInputStream(raw).use { stream ->
-                                val entries =
-                                    legacyJson.decodeToSequence<HistoryEntry>(
-                                        stream,
-                                        DecodeSequenceMode.ARRAY_WRAPPED,
-                                    )
-                                importEntries(entries, requestedIndex)
-                            }
+        database.importLegacyPreference(
+            prefs,
+            HISTORY_STACK,
+            HISTORY_INDEX,
+            initialiseEmpty = { importEntries(emptySequence(), -1) },
+        ) {
+            if (dao.metadata() == null) {
+                val requestedIndex =
+                    try {
+                        prefs.getInt(HISTORY_INDEX, -1)
+                    } catch (_: ClassCastException) {
+                        -1
+                    }
+                decodeLegacyPreference {
+                    val raw = prefs.getString(HISTORY_STACK, null)
+                    if (raw == null) {
+                        importEntries(emptySequence(), requestedIndex)
+                    } else {
+                        // Stream entries in batches from the preference string.
+                        LegacyHistoryInputStream(raw).use { stream ->
+                            val entries =
+                                legacyJson.decodeToSequence<HistoryEntry>(
+                                    stream,
+                                    DecodeSequenceMode.ARRAY_WRAPPED,
+                                )
+                            importEntries(entries, requestedIndex)
                         }
                     }
-                    readSnapshot()
                 }
-            )
-        // A process death between commit and cleanup cannot cause re-import.
-        if (prefs.contains("history_stack") || prefs.contains("history_index")) {
-            if (
-                !prefs
-                    .edit()
-                    .remove("history_stack")
-                    .remove("history_index")
-                    .commit()
-            ) {
-                Log.w("HistoryStorage", "Legacy history cleanup failed")
             }
         }
-        return snapshot
+        return readSnapshot()
     }
+
+    fun clearLegacy(prefs: SharedPreferences): Boolean =
+        if (
+            prefs.contains(HISTORY_STACK) ||
+                prefs.contains(HISTORY_INDEX) ||
+                database.isLegacyPreferenceUnreadable(HISTORY_STACK)
+        ) {
+            removeLegacyPreference(prefs, HISTORY_STACK, HISTORY_INDEX)
+        } else {
+            true
+        }
 
     private fun importEntries(entries: Sequence<HistoryEntry>, requestedIndex: Int) {
         var count = 0
@@ -90,31 +91,50 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
     fun readSnapshot(): HistorySnapshot {
         val metadata = checkNotNull(dao.metadata())
         return HistorySnapshot(
-            current = metadata.currentPosition?.let(dao::atPosition),
+            current = metadata.currentPosition?.let(dao::atPosition)?.let(::readRow),
             index = metadata.currentIndex,
             count = metadata.count,
             ready = true,
             firstWhenUnselected =
                 if (metadata.currentPosition == null && metadata.count > 0) {
-                    dao.page(0, 1).firstOrNull()
+                    dao.page(0, 1).firstOrNull()?.let(::readRow)
                 } else {
                     null
                 },
         )
     }
 
-    fun page(offset: Int, limit: Int): List<HistoryRow> = dao.page(offset, limit)
+    fun page(offset: Int, limit: Int): List<HistoryPreview> = dao.page(offset, limit)
+
+    fun readRow(preview: HistoryPreview): HistoryRow {
+        // A supported data URL can exceed Android's CursorWindow. Fetch a full
+        // URL through a scalar statement only when it is needed.
+        val url =
+            database.openHelper.readableDatabase
+                .compileStatement(
+                    "SELECT url FROM history_entries WHERE position = ?"
+                )
+                .use {
+                    it.bindLong(1, preview.position)
+                    checkNotNull(it.simpleQueryForString())
+                }
+        return HistoryRow(preview.position, preview.id, url, preview.visitedAt)
+    }
 
     fun find(snapshot: HistorySnapshot, index: Int): HistoryRow? {
         val current = snapshot.current
-        return when {
-            current != null && index == snapshot.index - 1 ->
-                dao.previous(current.position)
-            current != null && index == snapshot.index + 1 ->
-                dao.next(current.position)
-            current != null && index == snapshot.index -> current
-            else -> dao.page(index, 1).firstOrNull()
+        if (current != null && index == snapshot.index) {
+            return current
         }
+        val preview =
+            when {
+                current != null && index == snapshot.index - 1 ->
+                    dao.previous(current.position)
+                current != null && index == snapshot.index + 1 ->
+                    dao.next(current.position)
+                else -> dao.page(index, 1).firstOrNull()
+            }
+        return preview?.let(::readRow)
     }
 
     fun write(snapshot: HistorySnapshot, mutation: HistoryDao.() -> Unit) {
@@ -137,6 +157,11 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
             importEntries(entries.asSequence(), index)
         }
         return readSnapshot()
+    }
+
+    private companion object {
+        const val HISTORY_STACK = "history_stack"
+        const val HISTORY_INDEX = "history_index"
     }
 }
 

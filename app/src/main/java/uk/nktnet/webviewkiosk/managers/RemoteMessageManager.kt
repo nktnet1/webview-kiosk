@@ -34,7 +34,7 @@ object RemoteMessageManager {
 
     private data class WebViewCommandHandler(
         val canHandle: () -> Boolean,
-        val handle: (InboundCommandMessage) -> Unit,
+        val handle: suspend (InboundCommandMessage) -> Unit,
     )
 
     private val mqttCommandHosts = CopyOnWriteArrayList<MqttCommandHost>()
@@ -91,7 +91,7 @@ object RemoteMessageManager {
 
     fun registerWebViewCommandHandler(
         canHandle: () -> Boolean,
-        handle: (InboundCommandMessage) -> Unit,
+        handle: suspend (InboundCommandMessage) -> Unit,
     ): () -> Unit {
         val handler = WebViewCommandHandler(canHandle, handle)
         webViewCommandHandlers.add(handler)

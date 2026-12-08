@@ -35,24 +35,22 @@ internal class MqttDiscoveryStorage(private val database: WebviewKioskDatabase) 
 
     @SuppressLint("UseKtx")
     fun initialise(prefs: SharedPreferences) {
+        val legacy = prefs.all
+        val registry = legacy.filterKeys { !it.startsWith("components:") }
+        val unreadable =
+            registry
+                .filterValues { value ->
+                    value !is Set<*> || value.any { it !is String }
+                }
+                .keys
         database.runInTransaction {
             if (!imports.imported(LEGACY_PREFS)) {
-                val legacy = prefs.all
-                legacy.forEach { (brokerKey, value) ->
-                    if (!brokerKey.startsWith("components:")) {
-                        // A malformed registry must not silently lose cleanup
-                        // information.
-                        require(value is Set<*>) {
-                            "Invalid legacy discovery registry"
-                        }
-                        value.forEach { topic ->
-                            require(topic is String) {
-                                "Invalid legacy discovery topic"
-                            }
-                            // Derive the old composite key from the registered
-                            // topic.
-                            // Both broker keys and topics can themselves contain
-                            // colons.
+                registry.forEach { (brokerKey, value) ->
+                    if (brokerKey !in unreadable) {
+                        (value as Set<*>).filterIsInstance<String>().forEach { topic
+                            ->
+                            // Construct the old composite key because broker
+                            // keys and topics can both contain colons.
                             val catalog =
                                 (legacy["components:$brokerKey:$topic"] as? String)
                                     ?.let { raw ->
@@ -74,16 +72,25 @@ internal class MqttDiscoveryStorage(private val database: WebviewKioskDatabase) 
                         }
                     }
                 }
-                // Orphaned catalogues were left by the old acknowledged removal
-                // path.
-                // Only registered topics still require broker cleanup.
                 imports.markImported(LegacyImport(LEGACY_PREFS))
             }
         }
-        // The file is dedicated to discovery. The marker prevents replay if cleanup
-        // fails or the process dies after the transaction commits.
-        if (prefs.all.isNotEmpty() && !prefs.edit().clear().commit()) {
-            Log.w("MqttDiscoveryStorage", "Legacy discovery cleanup failed")
+        // Keep unreadable broker registries and their catalogues for recovery.
+        // Orphaned catalogues for readable registries can be removed.
+        val retainedPrefixes = unreadable.map { "components:$it:" }
+        val cleanup =
+            legacy.keys.filter { key ->
+                key !in unreadable && retainedPrefixes.none { key.startsWith(it) }
+            }
+        if (cleanup.isNotEmpty()) {
+            val editor = prefs.edit()
+            cleanup.forEach(editor::remove)
+            if (!editor.commit()) {
+                Log.w("MqttDiscoveryStorage", "Legacy discovery cleanup failed")
+            }
+        }
+        if (unreadable.isNotEmpty()) {
+            Log.w("MqttDiscoveryStorage", "Unreadable legacy discovery registry")
         }
     }
 

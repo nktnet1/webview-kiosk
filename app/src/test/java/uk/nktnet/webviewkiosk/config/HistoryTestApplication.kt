@@ -40,8 +40,8 @@ internal var SystemSettings.historyStack: List<HistoryEntry>
         if (snapshot.count == 0) {
             emptyList()
         } else {
-            history.page(0, snapshot.count, snapshot.revision).await().map {
-                it.entry()
+            history.page(0, snapshot.count, snapshot.revision).await().mapNotNull {
+                history.entry(it, snapshot.revision).await()
             }
         }
     }

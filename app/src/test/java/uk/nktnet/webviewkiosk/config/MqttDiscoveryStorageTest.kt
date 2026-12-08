@@ -134,22 +134,21 @@ class MqttDiscoveryStorageTest {
     }
 
     @Test
-    fun malformedRegistryRollsBackImportAndRetainsLegacyPreferences() {
+    fun malformedBrokerDoesNotPreventOtherRegistriesFromImporting() {
         writeLegacy()
-        prefs.edit().putString("broken registry", "not a set").commit()
+        val broken = """["broken","1883","false","false","","instance"]"""
+        val brokenCatalog = "components:$broken:$topic"
+        prefs
+            .edit()
+            .putString(broken, "not a set")
+            .putString(brokenCatalog, "{}")
+            .commit()
         openDatabase()
-        assertThrows(IllegalArgumentException::class.java) {
-            storage.initialise(prefs)
-        }
-        assertTrue(storage.topics(broker).isEmpty())
-        assertTrue(storage.topics(otherBroker).isEmpty())
-        assertFalse(
-            database.legacyImportDao().imported(MqttDiscoveryStorage.LEGACY_PREFS)
-        )
-        assertTrue(prefs.contains(broker))
-        prefs.edit().remove("broken registry").commit()
         storage.initialise(prefs)
         assertEquals(components, storage.catalog(broker, topic))
+        assertEquals(mapOf("old" to "sensor"), storage.catalog(otherBroker, topic))
+        assertTrue(storage.topics(broken).isEmpty())
+        assertEquals(mapOf(broken to "not a set", brokenCatalog to "{}"), prefs.all)
     }
 
     @Test

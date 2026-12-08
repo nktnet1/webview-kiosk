@@ -60,8 +60,7 @@ internal class SitePermissionRepository(
             changes.value++
             Log.e(
                 "SitePermissionRepo",
-                "Site permission storage failed",
-                error,
+                "Site permission storage failed (${error.javaClass.simpleName})",
             )
             main.execute { reportError(error) }
             null

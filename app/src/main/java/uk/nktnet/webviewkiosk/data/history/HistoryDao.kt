@@ -18,6 +18,16 @@ internal data class HistoryRow(
     fun entry() = HistoryEntry(id, url, visitedAt)
 }
 
+internal data class HistoryPreview(
+    val position: Long,
+    val id: String,
+    val urlPrefix: String,
+    val visitedAt: Long,
+)
+
+private const val PREVIEW_COLUMNS =
+    "position, id, substr(url, 1, 1024) AS urlPrefix, visitedAt"
+
 // The presence of this singleton also records completion of legacy import.
 @Entity(tableName = "history_state")
 internal data class HistoryMetadata(
@@ -35,23 +45,33 @@ internal interface HistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun putMetadata(metadata: HistoryMetadata)
 
-    @Query("SELECT * FROM history_entries WHERE position = :position")
-    fun atPosition(position: Long): HistoryRow?
+    @Query(
+        "SELECT " +
+            PREVIEW_COLUMNS +
+            " FROM history_entries WHERE position = :position"
+    )
+    fun atPosition(position: Long): HistoryPreview?
 
     @Query(
-        "SELECT * FROM history_entries ORDER BY position LIMIT :limit OFFSET :offset"
+        "SELECT " +
+            PREVIEW_COLUMNS +
+            " FROM history_entries ORDER BY position LIMIT :limit OFFSET :offset"
     )
-    fun page(offset: Int, limit: Int): List<HistoryRow>
+    fun page(offset: Int, limit: Int): List<HistoryPreview>
 
     @Query(
-        "SELECT * FROM history_entries WHERE position < :position ORDER BY position DESC LIMIT 1"
+        "SELECT " +
+            PREVIEW_COLUMNS +
+            " FROM history_entries WHERE position < :position ORDER BY position DESC LIMIT 1"
     )
-    fun previous(position: Long): HistoryRow?
+    fun previous(position: Long): HistoryPreview?
 
     @Query(
-        "SELECT * FROM history_entries WHERE position > :position ORDER BY position LIMIT 1"
+        "SELECT " +
+            PREVIEW_COLUMNS +
+            " FROM history_entries WHERE position > :position ORDER BY position LIMIT 1"
     )
-    fun next(position: Long): HistoryRow?
+    fun next(position: Long): HistoryPreview?
 
     @Insert fun insert(row: HistoryRow)
 
