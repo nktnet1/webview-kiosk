@@ -145,6 +145,56 @@ class HistoryRepositoryTest {
     }
 
     @Test
+    fun appendFromInvalidatedSelectionCompletionUsesTheClearedHistory() {
+        seed()
+        drain()
+        val first = back()
+        val queued = back()
+        val home = "https://example.com/home"
+        queued.invokeOnCompletion {
+            assertEquals(0, history.state.value.count)
+            history.appendOrReplace(home, replace = false, matchesCurrent = false)
+        }
+
+        history.enqueueClearAll()
+        drain()
+
+        assertTrue(first.isCompleted)
+        assertTrue(queued.isCompleted)
+        assertTrue(loads.isEmpty())
+        val storage = HistoryStorage(database)
+        assertEquals(home, history.state.value.currentUrl)
+        assertEquals(home, storage.readSnapshot().currentUrl)
+        assertEquals(1, storage.readSnapshot().count)
+        assertEquals(listOf(home), storage.page(0, 10).map { it.urlPrefix })
+    }
+
+    @Test
+    fun clearFromInvalidatedSelectionCompletionCannotBeOverwrittenByOlderAppend() {
+        seed()
+        drain()
+        val first = back()
+        val queued = back()
+        queued.invokeOnCompletion { history.enqueueClearAll() }
+
+        history.appendOrReplace(
+            "https://example.com/new",
+            replace = false,
+            matchesCurrent = false,
+        )
+        drain()
+
+        assertTrue(first.isCompleted)
+        assertTrue(queued.isCompleted)
+        assertTrue(loads.isEmpty())
+        val storage = HistoryStorage(database)
+        assertEquals(0, history.state.value.count)
+        assertEquals(0, storage.readSnapshot().count)
+        assertEquals(-1, storage.readSnapshot().index)
+        assertTrue(storage.page(0, 10).isEmpty())
+    }
+
+    @Test
     fun clearFromSelectionObserverPreventsTheSelectedPageFromLoading() =
         runBlocking {
             seed()

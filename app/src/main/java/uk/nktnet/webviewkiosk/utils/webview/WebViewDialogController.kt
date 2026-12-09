@@ -11,7 +11,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import uk.nktnet.webviewkiosk.config.Constants
 
-class WebViewDialogController(context: Context) {
+class WebViewDialogController(
+    context: Context,
+    private val isOwnerActive: () -> Boolean = { true },
+) {
     private val activity = findActivity(context)
     private val lifecycle = (activity as? LifecycleOwner)?.lifecycle
     private val dialogs = mutableMapOf<Any, PendingDialog>()
@@ -35,6 +38,7 @@ class WebViewDialogController(context: Context) {
 
     fun isActive(): Boolean =
         (!disposed &&
+            isOwnerActive() &&
             activity != null &&
             !activity.isFinishing &&
             !activity.isDestroyed &&

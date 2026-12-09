@@ -20,6 +20,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -65,6 +67,7 @@ internal class HomeAssistantMqttSession(
     private val scope: CoroutineScope,
     private val isActive: () -> Boolean,
     private val log: (String, String) -> Unit,
+    private val readStatus: suspend (Context) -> WebviewKioskStatus = ::getStatus,
 ) {
     private val context = context.applicationContext as Application
 
@@ -110,6 +113,7 @@ internal class HomeAssistantMqttSession(
             }
         }
     private var status: WebviewKioskStatus? = null
+    private val stateEvents = Mutex()
     private var polling: Job? = null
     private var birthAnnouncement: Job? = null
 
@@ -265,7 +269,7 @@ internal class HomeAssistantMqttSession(
             return
         }
         try {
-            val snapshot = getStatus(context)
+            val snapshot = readStatus(context)
             if (active()) {
                 status = snapshot
                 publishState(snapshot)
@@ -286,49 +290,57 @@ internal class HomeAssistantMqttSession(
                 refreshSettings()
                 return@launch
             }
-            if (!active()) {
-                return@launch
-            }
-            val current =
-                status
-                    ?: try {
-                        getStatus(context)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        log("HA state failed", error.toString())
-                        return@launch
-                    }
-            if (!active()) {
-                return@launch
-            }
-            val next =
-                when (event) {
-                    is OutboundUrlChangedEvent ->
-                        current.copy(currentUrl = event.data.url)
-                    is OutboundLockEvent ->
-                        current.copy(
-                            isLocked = true,
-                            lockStateType = event.data.lockStateType,
-                        )
-                    is OutboundUnlockEvent ->
-                        current.copy(
-                            isLocked = false,
-                            lockStateType = LockStateType.NONE,
-                        )
-                    is OutboundScreenOnEvent ->
-                        current.copy(isDeviceInteractive = true)
-                    is OutboundScreenOffEvent ->
-                        current.copy(isDeviceInteractive = false)
-                    is OutboundVolumeChangedEvent ->
-                        current.copy(
-                            mediaVolumePercentage = event.data.mediaVolumePercentage
-                        )
-                    else -> return@launch
-                }
-            status = next
-            publishState(next)
+            // Status initialisation can suspend on the Room history import. Keep
+            // event updates ordered so each one builds on the preceding state.
+            stateEvents.withLock { applyStateEvent(event) }
         }
+    }
+
+    private suspend fun applyStateEvent(event: OutboundEventMessage) {
+        if (!active()) {
+            return
+        }
+        val current =
+            status
+                ?: try {
+                    val initial = readStatus(context)
+                    // A full state response or poll can arrive while the initial
+                    // history read is suspended.
+                    status ?: initial
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    log("HA state failed", error.toString())
+                    return
+                }
+        if (!active()) {
+            return
+        }
+        val next =
+            when (event) {
+                is OutboundUrlChangedEvent ->
+                    current.copy(currentUrl = event.data.url)
+                is OutboundLockEvent ->
+                    current.copy(
+                        isLocked = true,
+                        lockStateType = event.data.lockStateType,
+                    )
+                is OutboundUnlockEvent ->
+                    current.copy(
+                        isLocked = false,
+                        lockStateType = LockStateType.NONE,
+                    )
+                is OutboundScreenOnEvent -> current.copy(isDeviceInteractive = true)
+                is OutboundScreenOffEvent ->
+                    current.copy(isDeviceInteractive = false)
+                is OutboundVolumeChangedEvent ->
+                    current.copy(
+                        mediaVolumePercentage = event.data.mediaVolumePercentage
+                    )
+                else -> return
+            }
+        status = next
+        publishState(next)
     }
 
     private fun publishState(snapshot: WebviewKioskStatus) {

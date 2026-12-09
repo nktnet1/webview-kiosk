@@ -25,6 +25,7 @@ class WebViewDialogControllerTest {
     private lateinit var activityController: ActivityController<ComponentActivity>
     private lateinit var activity: ComponentActivity
     private lateinit var controller: WebViewDialogController
+    private var ownerActive = true
 
     @Before
     fun setUp() {
@@ -32,7 +33,9 @@ class WebViewDialogControllerTest {
             Robolectric.buildActivity(ComponentActivity::class.java).setup()
         activity = activityController.get()
         controller =
-            WebViewDialogController(ContextWrapper(ContextWrapper(activity)))
+            WebViewDialogController(ContextWrapper(ContextWrapper(activity))) {
+                ownerActive
+            }
     }
 
     @After
@@ -130,6 +133,48 @@ class WebViewDialogControllerTest {
         finish(setOf("camera"))
         assertEquals(listOf(false), dismissals)
         assertTrue(results.isEmpty())
+    }
+
+    @Test
+    fun retiredWebViewCannotCompletePendingPermissionLookupBeforeDisposal() {
+        lateinit var finish: (Set<String>) -> Unit
+        val dismissals = mutableListOf<Boolean>()
+        val results = mutableListOf<Set<String>>()
+        controller.resolve(
+            "permission",
+            dismissals::add,
+            { finish = it },
+            results::add,
+        )
+
+        // The Activity is still live while its outgoing WebView loses ownership.
+        ownerActive = false
+        assertFalse(activity.isDestroyed)
+        assertFalse(controller.isActive())
+        finish(setOf("camera"))
+        controller.dispose()
+
+        assertEquals(listOf(true), dismissals)
+        assertTrue(results.isEmpty())
+    }
+
+    @Test
+    fun inactiveOwnerCannotStartLookupOrShowDialog() {
+        ownerActive = false
+        val dismissals = mutableListOf<Boolean>()
+        var started = false
+        controller.resolve<Boolean>(
+            "permission",
+            dismissals::add,
+            { started = true },
+            { throw AssertionError("Inactive owner received a lookup result") },
+        )
+        val dialog = Dialog(activity)
+
+        assertNull(controller.show(dialog, onDismiss = dismissals::add))
+        assertFalse(started)
+        assertFalse(dialog.isShowing)
+        assertEquals(listOf(true, true), dismissals)
     }
 
     @Test

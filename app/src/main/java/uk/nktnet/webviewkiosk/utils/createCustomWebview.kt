@@ -454,7 +454,10 @@ fun createCustomWebview(
         return false
     }
 
-    fun buildWebView(dialogs: WebViewDialogController): WebViewCreation.Success {
+    fun buildWebView(
+        dialogs: WebViewDialogController,
+        navigation: WebViewNavigationSession,
+    ): WebViewCreation.Success {
         val blobInterface =
             if (userSettings.allowFileDownload) {
                 BlobInterface(context)
@@ -463,7 +466,6 @@ fun createCustomWebview(
             }
         var hideFullscreen: () -> Unit = {}
         var releaseFullscreenMediaVisibility: () -> Unit = {}
-        val navigation = WebViewNavigationSession(config.isActive)
         val lifetime = WebViewLifetime()
         // Only a main-frame start can reopen progress after completion.
         // WebChromeClient also reports later iframe activity.
@@ -2126,9 +2128,12 @@ fun createCustomWebview(
 
     val webViewCreationResult =
         remember(recreationKey) {
-            val dialogs = WebViewDialogController(context)
+            val navigation = WebViewNavigationSession(config.isActive)
+            // Pending permission lookups must also belong to the active WebView,
+            // not just to a live Activity.
+            val dialogs = WebViewDialogController(context, navigation::isActive)
             try {
-                buildWebView(dialogs)
+                buildWebView(dialogs, navigation)
             } catch (e: Exception) {
                 dialogs.dispose()
                 Log.e(Constants.APP_SCHEME, "Failed to create WebView", e)

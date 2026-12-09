@@ -195,7 +195,6 @@ internal class HistoryRepository(
         if (matchesCurrent) {
             return
         }
-        invalidateSelections()
         val entry = HistoryEntry(url = url)
         val row =
             HistoryRow(
@@ -210,20 +209,22 @@ internal class HistoryRepository(
             } else {
                 0
             }
-        enqueueWrite(
-            snapshot.copy(
-                current = row,
-                index = index,
-                count = index + 1,
-                firstWhenUnselected = null,
-            )
-        ) {
-            if (current == null) {
-                deleteAll()
-            } else {
-                truncateAfter(current.position)
+        withInvalidatedSelections {
+            enqueueWrite(
+                snapshot.copy(
+                    current = row,
+                    index = index,
+                    count = index + 1,
+                    firstWhenUnselected = null,
+                )
+            ) {
+                if (current == null) {
+                    deleteAll()
+                } else {
+                    truncateAfter(current.position)
+                }
+                insert(row)
             }
-            insert(row)
         }
     }
 
@@ -238,18 +239,19 @@ internal class HistoryRepository(
     private fun clearAll(result: CompletableDeferred<Unit>?) {
         val snapshot = state.value
         check(snapshot.ready)
-        invalidateSelections()
-        enqueueWrite(
-            snapshot.copy(
-                current = null,
-                index = -1,
-                count = 0,
-                firstWhenUnselected = null,
-            ),
-            result,
-            clearLegacy = true,
-        ) {
-            deleteAll()
+        withInvalidatedSelections {
+            enqueueWrite(
+                snapshot.copy(
+                    current = null,
+                    index = -1,
+                    count = 0,
+                    firstWhenUnselected = null,
+                ),
+                result,
+                clearLegacy = true,
+            ) {
+                deleteAll()
+            }
         }
     }
 
@@ -257,19 +259,20 @@ internal class HistoryRepository(
     fun clearKeepingCurrent(): Deferred<Unit> {
         val snapshot = state.value
         check(snapshot.ready)
-        invalidateSelections()
         val current =
             snapshot.current ?: snapshot.firstWhenUnselected ?: return clearAll()
-        return write(
-            snapshot.copy(
-                current = current,
-                index = 0,
-                count = 1,
-                firstWhenUnselected = null,
-            ),
-            clearLegacy = true,
-        ) {
-            keepOnly(current.position)
+        return withInvalidatedSelections {
+            write(
+                snapshot.copy(
+                    current = current,
+                    index = 0,
+                    count = 1,
+                    firstWhenUnselected = null,
+                ),
+                clearLegacy = true,
+            ) {
+                keepOnly(current.position)
+            }
         }
     }
 
@@ -277,15 +280,22 @@ internal class HistoryRepository(
     @Synchronized
     fun onLoadStarted() {
         if (!loadingSelection) {
-            invalidateSelections()
+            withInvalidatedSelections {}
         }
     }
 
-    private fun invalidateSelections() {
+    private inline fun <T> withInvalidatedSelections(operation: () -> T): T {
         selectionGeneration++
         val pending = selections.toList()
         selections.clear()
-        pending.forEach { it.completion?.complete(Unit) }
+        // A completion handler may synchronously start another history operation.
+        // Publish the invalidating mutation before notifying those handlers so
+        // they cannot observe or overwrite the pre-mutation cursor.
+        try {
+            return operation()
+        } finally {
+            pending.forEach { it.completion?.complete(Unit) }
+        }
     }
 
     @Synchronized

@@ -9,16 +9,21 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import com.hivemq.client.mqtt.MqttClientState
+import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
@@ -58,15 +63,20 @@ import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundScreenOffEvent
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryStorage
 import uk.nktnet.webviewkiosk.data.mqtt.mqttDiscoveryBrokerKey
 import uk.nktnet.webviewkiosk.managers.CustomNotificationChannel
 import uk.nktnet.webviewkiosk.managers.CustomNotificationType
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
+import uk.nktnet.webviewkiosk.managers.HomeAssistantMqttSession
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
+import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
+import uk.nktnet.webviewkiosk.utils.getStatus
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -762,6 +772,69 @@ class MqttServiceConnectionTest {
             JSONObject(awaitPublication(connection, ha.stateTopic).payload)
                 .getBoolean("isDeviceInteractive")
         )
+    }
+
+    @Test
+    fun homeAssistantEventsDuringStatusInitialisationPreserveEarlierUpdates() {
+        // Use the connected client without starting a second discovery chain.
+        val connection = connect()
+        val config =
+            (field("config").get(MqttManager) as MqttConfig).copy(
+                homeAssistantEnabled = true
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val initial = runBlocking {
+            getStatus(context)
+        }
+            .copy(isDeviceInteractive = true)
+        val gate = CompletableDeferred<WebviewKioskStatus>()
+        var reads = 0
+        val session =
+            HomeAssistantMqttSession(
+                context,
+                field("client").get(MqttManager) as Mqtt5AsyncClient,
+                config,
+                scope,
+                isActive = MqttManager::isConnected,
+                log = { _, _ -> },
+                readStatus = {
+                    reads++
+                    gate.await()
+                },
+            )
+        try {
+            val url = "https://example.com/changed-during-import"
+            session.onEvent(
+                OutboundUrlChangedEvent(
+                    "url",
+                    config.username,
+                    config.appInstanceId,
+                    OutboundUrlChangedEvent.UrlData(url),
+                )
+            )
+            session.onEvent(
+                OutboundScreenOffEvent(
+                    "screen",
+                    config.username,
+                    config.appInstanceId,
+                )
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, reads)
+            gate.complete(initial)
+            val state =
+                awaitPublication(
+                    connection,
+                    requireNotNull(session.discovery).stateTopic,
+                ) {
+                    !JSONObject(it.payload).getBoolean("isDeviceInteractive")
+                }
+            assertEquals(url, JSONObject(state.payload).getString("currentUrl"))
+            assertEquals(1, reads)
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
     }
 
     @Test
