@@ -63,14 +63,14 @@ class DefaultListRestoreBenchmarkTest {
                     val snapshot = requireNotNull(restored).build()
                     assertTrue(mode != "page" || snapshot.restoredPageIndexes)
                     assertTrue(
-                        mode == "normalized" || snapshot.restoredNetworkIndexes
+                        mode == "normalized" || snapshot.restoredNetworkIndexes,
                     )
                 }
                 println(
                     "DEFAULT_LIST_RESTORE mode=$mode run=$run " +
                         "rules=181000 bytes=${file.length()} " +
                         "read_ms=${readNs / 1_000_000.0} " +
-                        "build_ms=${buildNs / 1_000_000.0}"
+                        "build_ms=${buildNs / 1_000_000.0}",
                 )
             }
         }
@@ -99,7 +99,7 @@ class DefaultListRestoreBenchmarkTest {
             println(
                 "WARM_CACHE_RESTORE round=$round " +
                     "read_ms=${readNs / 1_000_000.0} " +
-                    "build_ms=${buildNs / 1_000_000.0} $phases"
+                    "build_ms=${buildNs / 1_000_000.0} $phases",
             )
         }
     }
@@ -143,7 +143,7 @@ class DefaultListRestoreBenchmarkTest {
                     "cosmetics=${cosmetics.size} " +
                     "network_ms=${net / 1_000_000.0} " +
                     "cosmetic_ms=${cos / 1_000_000.0} " +
-                    "scriptlet_ms=${scr / 1_000_000.0}"
+                    "scriptlet_ms=${scr / 1_000_000.0}",
             )
         }
     }
@@ -156,8 +156,8 @@ class DefaultListRestoreBenchmarkTest {
                 listOf(
                     (0 until 10_000).joinToString("\n") {
                         "site$it.example##+js(set, marker$it, false)"
-                    } + "\npublisher.*##+js(set, entityThing, false)"
-                )
+                    } + "\npublisher.*##+js(set, entityThing, false)",
+                ),
             )
         val first = rules.build().scriptletInjection
         requireNotNull(first)
@@ -168,7 +168,7 @@ class DefaultListRestoreBenchmarkTest {
             assertTrue(first == restored)
             println(
                 "SCRIPTLET_GENERATION round=$round rules=${rules.scriptlets.size} " +
-                    "chars=${first.source.length} ms=${elapsed / 1_000_000.0}"
+                    "chars=${first.source.length} ms=${elapsed / 1_000_000.0}",
             )
         }
     }
@@ -192,7 +192,7 @@ class DefaultListRestoreBenchmarkTest {
             assertTrue(restored.restoredPageIndexes)
             println(
                 "AGGREGATE_CACHE_WRITE round=$round rules=181000 " +
-                    "size=${file.length()} ms=${elapsed / 1_000_000.0}"
+                    "size=${file.length()} ms=${elapsed / 1_000_000.0}",
             )
         }
     }

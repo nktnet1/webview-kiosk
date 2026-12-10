@@ -86,7 +86,7 @@ fun WebsiteBookmarksSetting() {
                         newUrl
                     } else {
                         "$draftValue\n$newUrl"
-                    }
+                    },
                 )
             }
 

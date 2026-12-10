@@ -158,14 +158,14 @@ fun RemoveLockTaskAppDialog(
         text = {
             Column(
                 modifier =
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             ) {
                 Text(
                     normaliseInfoText(
                         stringResource(
                             R.string.ui_remove_lock_task_package_confirmation,
                             removeApp.name,
-                        )
+                        ),
                     ),
                     Modifier.padding(vertical = 8.dp),
                 )
@@ -193,7 +193,7 @@ fun RemoveLockTaskAppDialog(
                         ToastManager.show(
                             context,
                             context.getString(
-                                R.string.ui_error_owner_permission_is_not_granted
+                                R.string.ui_error_owner_permission_is_not_granted,
                             ),
                         )
                         return@TextButton
@@ -205,10 +205,10 @@ fun RemoveLockTaskAppDialog(
                                 context,
                                 removeApp.packageName,
                                 false,
-                            )
+                            ),
                         ) {
                             context.getString(
-                                R.string.ui_lock_task_policy_update_failed
+                                R.string.ui_lock_task_policy_update_failed,
                             )
                         }
                         ToastManager.show(
@@ -228,7 +228,7 @@ fun RemoveLockTaskAppDialog(
                     } finally {
                         onDismiss()
                     }
-                }
+                },
             ) {
                 Text(
                     stringResource(R.string.ui_remove),
@@ -291,7 +291,7 @@ fun AddLockTaskPackagesDialog(
                 ToastManager.show(
                     context,
                     context.getString(
-                        R.string.ui_error_owner_permission_is_not_granted
+                        R.string.ui_error_owner_permission_is_not_granted,
                     ),
                 )
                 return@BaseAppListDialog
@@ -303,7 +303,7 @@ fun AddLockTaskPackagesDialog(
                         context,
                         newApp.packageName,
                         true,
-                    )
+                    ),
                 ) {
                     context.getString(R.string.ui_lock_task_policy_update_failed)
                 }
@@ -329,7 +329,7 @@ fun AddLockTaskPackagesDialog(
                 modifier =
                     Modifier.padding(top = 6.dp, bottom = 4.dp).onSizeChanged {
                         dropdownWidth = it.width
-                    }
+                    },
             ) {
                 Box(
                     modifier =
@@ -338,7 +338,7 @@ fun AddLockTaskPackagesDialog(
                             .border(
                                 1.dp,
                                 MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = 0.5f
+                                    alpha = 0.5f,
                                 ),
                                 MaterialTheme.shapes.small,
                             )
@@ -359,7 +359,7 @@ fun AddLockTaskPackagesDialog(
                         Icon(
                             painter =
                                 painterResource(
-                                    R.drawable.outline_keyboard_arrow_down_24
+                                    R.drawable.outline_keyboard_arrow_down_24,
                                 ),
                             contentDescription = stringResource(R.string.ui_select),
                         )
@@ -372,7 +372,7 @@ fun AddLockTaskPackagesDialog(
                             Modifier.width(
                                 with(LocalDensity.current) {
                                     dropdownWidth.toDp()
-                                }
+                                },
                             ),
                     ) {
                         AppType.entries.forEach { type ->

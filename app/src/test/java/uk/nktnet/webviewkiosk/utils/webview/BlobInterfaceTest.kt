@@ -36,7 +36,7 @@ class BlobInterfaceTest {
         settings.allowNotifications = false
         downloads =
             Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS
+                Environment.DIRECTORY_DOWNLOADS,
             )
         blob = BlobInterface(context)
         filename = "regression-${UUID.randomUUID()}.bin"
@@ -62,7 +62,7 @@ class BlobInterfaceTest {
 
         assertTrue(blob.startDownload("first", "application/octet-stream", filename))
         assertTrue(
-            blob.startDownload("second", "application/octet-stream", filename)
+            blob.startDownload("second", "application/octet-stream", filename),
         )
         assertTrue(blob.appendChunk("first", encode(firstBytes)))
         assertTrue(blob.appendChunk("second", encode(secondBytes)))

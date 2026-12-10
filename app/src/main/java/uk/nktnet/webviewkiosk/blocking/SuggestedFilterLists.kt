@@ -121,7 +121,7 @@ internal object SuggestedFilterLists {
 
     /** Presets already installed stay out of the picker until they are removed. */
     fun availablePresets(
-        lists: List<ImportedFilterList>
+        lists: List<ImportedFilterList>,
     ): List<SuggestedFilterList> {
         val installed =
             lists
@@ -216,7 +216,7 @@ internal class FilterListDownloadCancellation {
 
 /** Performs user-initiated downloads and refreshes. */
 internal class SuggestedFilterListDownloader(
-    private val client: OkHttpClient = sharedClient
+    private val client: OkHttpClient = sharedClient,
 ) {
     companion object {
         private const val MAX_INCLUDE_REQUESTS = 32
@@ -267,7 +267,7 @@ internal class SuggestedFilterListDownloader(
     ): FilterRefreshResult {
         require(
             requested.distinct().size == requested.size &&
-                requested.all { it in SuggestedFilterLists.defaults }
+                requested.all { it in SuggestedFilterLists.defaults },
         ) {
             "Only default presets may be added by this action"
         }
@@ -417,12 +417,12 @@ internal class SuggestedFilterListDownloader(
                                 candidates.size,
                                 index,
                                 download,
-                            )
+                            ),
                         )
                     }
                 }
             progress?.invoke(
-                FilterListDownloadProgress(FilterListDownloadStage.CONNECTING)
+                FilterListDownloadProgress(FilterListDownloadStage.CONNECTING),
             )
             try {
                 action(item, progress)
@@ -444,7 +444,7 @@ internal class SuggestedFilterListDownloader(
                     candidates.size,
                     index + 1,
                     FilterListDownloadProgress(FilterListDownloadStage.FINISHED),
-                )
+                ),
             )
         }
         return FilterRefreshResult(updated, candidates.size, failures)
@@ -490,7 +490,7 @@ internal class SuggestedFilterListDownloader(
         }
         cancellation?.throwIfCancelled()
         onProgress?.invoke(
-            FilterListDownloadProgress(FilterListDownloadStage.SAVING)
+            FilterListDownloadProgress(FilterListDownloadStage.SAVING),
         )
         cancellation?.throwIfCancelled()
         val saved = save(ByteArrayInputStream(expanded))
@@ -517,8 +517,8 @@ internal class SuggestedFilterListDownloader(
                 resolved.host == source.host &&
                 resolved.port == source.port &&
                 resolved.encodedPath.startsWith(
-                    source.encodedPath.substringBeforeLast('/') + "/"
-                )
+                    source.encodedPath.substringBeforeLast('/') + "/",
+                ),
         ) {
             "Filter-list includes must remain in the source directory"
         }
@@ -537,7 +537,7 @@ internal class SuggestedFilterListDownloader(
         val request =
             Request.Builder().url(url).header("Accept", "text/plain").build()
         onProgress?.invoke(
-            FilterListDownloadProgress(FilterListDownloadStage.CONNECTING)
+            FilterListDownloadProgress(FilterListDownloadStage.CONNECTING),
         )
         val call = client.newCall(request)
         cancellation?.register(call)
@@ -545,14 +545,14 @@ internal class SuggestedFilterListDownloader(
             return call.execute().use { response ->
                 if (!response.isSuccessful) {
                     throw IOException(
-                        "Filter-list download failed (HTTP ${response.code})"
+                        "Filter-list download failed (HTTP ${response.code})",
                     )
                 }
                 val actual = response.request.url
                 require(
                     actual.scheme == url.scheme &&
                         actual.host == url.host &&
-                        actual.port == url.port
+                        actual.port == url.port,
                 ) {
                     "Filter-list redirect crosses the source origin"
                 }
@@ -561,7 +561,7 @@ internal class SuggestedFilterListDownloader(
                         FilterListStore.MAX_LIST_BYTES - budget.bytes
                 ) {
                     throw IOException(
-                        "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB"
+                        "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB",
                     )
                 }
                 if (
@@ -570,7 +570,7 @@ internal class SuggestedFilterListDownloader(
                     } == true
                 ) {
                     throw IOException(
-                        "The server returned an HTML page instead of a filter list"
+                        "The server returned an HTML page instead of a filter list",
                     )
                 }
                 // Content length is per response, not the combined expanded list.
@@ -583,7 +583,7 @@ internal class SuggestedFilterListDownloader(
                         FilterListDownloadStage.DOWNLOADING,
                         0,
                         totalBytes,
-                    )
+                    ),
                 )
                 val output = ByteArrayOutputStream()
                 response.body.byteStream().use { stream ->
@@ -597,7 +597,7 @@ internal class SuggestedFilterListDownloader(
                         budget.bytes += read
                         if (budget.bytes > FilterListStore.MAX_LIST_BYTES) {
                             throw IOException(
-                                "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB"
+                                "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB",
                             )
                         }
                         output.write(buffer, 0, read)
@@ -608,7 +608,7 @@ internal class SuggestedFilterListDownloader(
                                     FilterListDownloadStage.DOWNLOADING,
                                     bytesRead,
                                     totalBytes,
-                                )
+                                ),
                             )
                             lastReportedBytes = bytesRead
                         }
@@ -619,7 +619,7 @@ internal class SuggestedFilterListDownloader(
                         FilterListDownloadStage.DOWNLOADING,
                         bytesRead,
                         totalBytes,
-                    )
+                    ),
                 )
                 cancellation?.throwIfCancelled()
                 StandardCharsets.UTF_8.newDecoder()

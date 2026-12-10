@@ -38,7 +38,7 @@ fun enterImmersiveMode(activity: Activity) {
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(
             WindowInsetsCompat.Type.statusBars() or
-                WindowInsetsCompat.Type.navigationBars()
+                WindowInsetsCompat.Type.navigationBars(),
         )
     } else {
         val decorView = activity.window.decorView
@@ -65,7 +65,7 @@ fun exitImmersiveMode(activity: Activity) {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         controller.show(
             WindowInsetsCompat.Type.statusBars() or
-                WindowInsetsCompat.Type.navigationBars()
+                WindowInsetsCompat.Type.navigationBars(),
         )
     } else {
         val decorView = activity.window.decorView

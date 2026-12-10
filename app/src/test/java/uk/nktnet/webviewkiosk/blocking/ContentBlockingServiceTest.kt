@@ -51,7 +51,7 @@ class ContentBlockingServiceTest {
                 "https://site.example",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertNull(service.lastError.value)
         assertNull(service.loadStage.value)
@@ -156,7 +156,7 @@ class ContentBlockingServiceTest {
                 "https://site.example",
                 "other",
                 "GET",
-            )
+            ),
         )
         executor.runAll()
         assertEquals(1, engine.replacements)
@@ -167,7 +167,7 @@ class ContentBlockingServiceTest {
                 "https://site.example",
                 "other",
                 "GET",
-            )
+            ),
         )
 
         store.setEnabled(item.id, false)
@@ -178,7 +178,7 @@ class ContentBlockingServiceTest {
                 "https://site.example",
                 "other",
                 "GET",
-            )
+            ),
         )
         executor.runAll()
         assertEquals(1, engine.clears)
@@ -189,7 +189,7 @@ class ContentBlockingServiceTest {
                 "https://site.example",
                 "other",
                 "GET",
-            )
+            ),
         )
     }
 
@@ -216,7 +216,7 @@ class ContentBlockingServiceTest {
                 "https://site.example",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertTrue(service.lastError.value!!.contains("failed"))
         assertEquals(BlockingStatus.ERROR, service.status.value)
@@ -251,7 +251,7 @@ class ContentBlockingServiceTest {
                 "https://site.example",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertEquals(BlockingStatus.ERROR, service.status.value)
         assertTrue(service.lastError.value!!.contains("failed"))
@@ -305,7 +305,7 @@ class ContentBlockingServiceTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
     }
 
@@ -368,7 +368,7 @@ class ContentBlockingServiceTest {
                 result
                     .exceptionOrNull()!!
                     .message!!
-                    .contains("rules could not be loaded")
+                    .contains("rules could not be loaded"),
             )
             assertEquals(BlockingStatus.ERROR, service.status.value)
             assertTrue(
@@ -377,7 +377,7 @@ class ContentBlockingServiceTest {
                     "https://site.example/",
                     "other",
                     "GET",
-                )
+                ),
             )
         }
 

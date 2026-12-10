@@ -166,7 +166,7 @@ class LegacyWebViewClientTest {
 
         // Chromium must see a framework client, not a WebViewClientCompat.
         assertFalse(
-            WebViewClientCompat::class.java.isAssignableFrom(client.javaClass)
+            WebViewClientCompat::class.java.isAssignableFrom(client.javaClass),
         )
         client.onPageStarted(webView, url, null)
         assertTrue(client.shouldOverrideUrlLoading(webView, request))
@@ -174,7 +174,7 @@ class LegacyWebViewClientTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://example.invalid/iframe", mainFrame = false),
-            )
+            ),
         )
         assertTrue(client.shouldOverrideUrlLoading(webView, url))
         assertSame(response, client.shouldInterceptRequest(webView, request))
@@ -260,7 +260,7 @@ class LegacyWebViewClientTest {
 
                     override fun rendererPriorityAtExit(): Int = 0
                 },
-            )
+            ),
         )
         assertEquals(
             listOf(

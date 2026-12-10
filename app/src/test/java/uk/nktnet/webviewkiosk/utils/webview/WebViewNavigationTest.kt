@@ -330,7 +330,7 @@ class WebViewNavigationTest {
         assertTrue(
             runBlocking {
                 WebViewNavigation.removeHistoryAtIndex(settings, 0).await()
-            }
+            },
         )
         settings.urlBeforeNavigation = second
         append(next, second, traversalEntryId = target.id)
@@ -347,7 +347,7 @@ class WebViewNavigationTest {
             assertFalse(
                 runBlocking {
                     WebViewNavigation.removeHistoryAtIndex(settings, index).await()
-                }
+                },
             )
         }
 
@@ -361,7 +361,7 @@ class WebViewNavigationTest {
         assertTrue(
             runBlocking {
                 WebViewNavigation.removeHistoryAtIndex(settings, 2).await()
-            }
+            },
         )
         assertHistory(1, first, second)
     }

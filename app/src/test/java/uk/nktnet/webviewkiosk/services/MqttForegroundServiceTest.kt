@@ -145,7 +145,7 @@ class MqttForegroundServiceTest {
                     "toString" -> "ServiceTestMqttClient"
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT operation: ${method.name}"
+                            "Unexpected MQTT operation: ${method.name}",
                         )
                 }
             } as Mqtt5AsyncClient
@@ -269,7 +269,7 @@ class MqttForegroundServiceTest {
         assertNotNull(notification.contentIntent)
         val manager = context.getSystemService(NotificationManager::class.java)
         assertNotNull(
-            manager.getNotificationChannel(CustomNotificationChannel.MqttService.ID)
+            manager.getNotificationChannel(CustomNotificationChannel.MqttService.ID),
         )
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
         assertTrue(hasScreenReceiver())
@@ -414,7 +414,7 @@ class MqttForegroundServiceTest {
                                 UserSettingsKeys.WebContent.HOME_URL,
                                 "https://example.com/remote",
                             )
-                        }
+                        },
                     ),
             )
         val received =
@@ -736,7 +736,7 @@ class MqttForegroundServiceTest {
                     "toString" -> "ServiceTestPublishBuilder"
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT builder operation: ${method.name}"
+                            "Unexpected MQTT builder operation: ${method.name}",
                         )
                 }
             }

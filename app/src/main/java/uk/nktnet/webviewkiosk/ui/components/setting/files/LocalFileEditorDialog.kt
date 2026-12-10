@@ -59,7 +59,7 @@ fun LocalFileEditorDialog(
     var contents by
         remember(file) {
             mutableStateOf<LocalFileContents?>(
-                LocalFileContents.Text("").takeIf { file == null }
+                LocalFileContents.Text("").takeIf { file == null },
             )
         }
     var text by remember(file) { mutableStateOf("") }
@@ -130,7 +130,7 @@ fun LocalFileEditorDialog(
                                 R.string.ui_new_file
                             } else {
                                 R.string.ui_edit_file
-                            }
+                            },
                         ),
                     style = MaterialTheme.typography.titleMedium,
                 )
@@ -159,7 +159,7 @@ fun LocalFileEditorDialog(
                                     painterResource(R.drawable.baseline_clear_24),
                                 contentDescription =
                                     stringResource(
-                                        R.string.ui_clear_local_file_name
+                                        R.string.ui_clear_local_file_name,
                                     ),
                             )
                         }
@@ -187,7 +187,7 @@ fun LocalFileEditorDialog(
                             onClick = { text = initialText },
                             colors =
                                 IconButtonDefaults.iconButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.primary
+                                    contentColor = MaterialTheme.colorScheme.primary,
                                 ),
                         ) {
                             Icon(
@@ -203,7 +203,7 @@ fun LocalFileEditorDialog(
                             onClick = { text = "" },
                             colors =
                                 IconButtonDefaults.iconButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
+                                    contentColor = MaterialTheme.colorScheme.error,
                                 ),
                         ) {
                             Icon(
@@ -231,13 +231,13 @@ fun LocalFileEditorDialog(
                             },
                             colors =
                                 IconButtonDefaults.iconButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.primary
+                                    contentColor = MaterialTheme.colorScheme.primary,
                                 ),
                         ) {
                             Icon(
                                 painter =
                                     painterResource(
-                                        R.drawable.outline_content_paste_24
+                                        R.drawable.outline_content_paste_24,
                                     ),
                                 contentDescription =
                                     stringResource(R.string.ui_paste),
@@ -296,7 +296,7 @@ fun LocalFileEditorDialog(
                                     ToastManager.show(
                                         context,
                                         context.getString(
-                                            R.string.ui_failed_to_save_file
+                                            R.string.ui_failed_to_save_file,
                                         ),
                                     )
                                 }
@@ -314,8 +314,8 @@ fun LocalFileEditorDialog(
                                     isSaving -> R.string.ui_saving
                                     file == null -> R.string.ui_create
                                     else -> R.string.ui_save
-                                }
-                            )
+                                },
+                            ),
                         )
                     }
                 }

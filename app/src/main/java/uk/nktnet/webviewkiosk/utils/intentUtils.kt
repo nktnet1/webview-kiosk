@@ -98,7 +98,7 @@ fun handleMainIntent(intent: Intent): IntentResult {
                 uploadUri =
                     uri?.takeIf {
                         it.scheme == "content" || it.scheme == "file"
-                    }
+                    },
             )
         }
         else -> IntentResult()

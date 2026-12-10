@@ -24,7 +24,7 @@ class IntentUtilsTest {
         assertEquals(
             IntentResult(url = "http://localhost:8080/"),
             handleMainIntent(
-                Intent(Intent.ACTION_VIEW, Uri.parse("http://localhost:8080/"))
+                Intent(Intent.ACTION_VIEW, Uri.parse("http://localhost:8080/")),
             ),
         )
         val attachment = Uri.parse("content://other.app/documents/42")
@@ -61,7 +61,7 @@ class IntentUtilsTest {
                 Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, " https://example.com/ ")
-                }
+                },
             ),
         )
         val attachment = Uri.parse("content://other.app/image/2")
@@ -71,7 +71,7 @@ class IntentUtilsTest {
                 Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, attachment)
-                }
+                },
             ),
         )
         assertEquals(
@@ -80,7 +80,7 @@ class IntentUtilsTest {
                 Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     data = Uri.parse("https://example.com/not-an-attachment")
-                }
+                },
             ),
         )
     }
@@ -94,7 +94,7 @@ class IntentUtilsTest {
                 Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_STREAM, attachment)
-                }
+                },
             ),
         )
         assertEquals(
@@ -104,7 +104,7 @@ class IntentUtilsTest {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, "not a URL")
                     putExtra(Intent.EXTRA_STREAM, attachment)
-                }
+                },
             ),
         )
     }
@@ -138,7 +138,7 @@ class IntentUtilsTest {
                 Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, 25)
-                }
+                },
             ),
         )
     }

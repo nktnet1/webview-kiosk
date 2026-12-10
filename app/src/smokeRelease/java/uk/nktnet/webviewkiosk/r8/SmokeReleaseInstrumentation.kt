@@ -146,7 +146,7 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
             val restored = UserSettings(sandbox)
             check(
                 restored.homeUrl == expectedUrl &&
-                    restored.exportJson().getString(key) == expectedUrl
+                    restored.exportJson().getString(key) == expectedUrl,
             ) {
                 "Settings JSON import/export round-trip failed"
             }
@@ -178,7 +178,7 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                     object : WebViewClient() {
                         override fun onPageFinished(view: WebView, url: String) {
                             view.evaluateJavascript(
-                                "window.${BatteryInterface.NAME}.getBatteryStatus()"
+                                "window.${BatteryInterface.NAME}.getBatteryStatus()",
                             ) { answer ->
                                 result.set(answer)
                                 completed.countDown()
@@ -267,14 +267,14 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                         object :
                             FlowCollector<
                                 RemoteMessageManager.RemoteMessage<
-                                    InboundRequestMessage
-                                >
+                                    InboundRequestMessage,
+                                >,
                             > {
                             override suspend fun emit(
                                 value:
                                     RemoteMessageManager.RemoteMessage<
-                                        InboundRequestMessage
-                                    >
+                                        InboundRequestMessage,
+                                    >,
                             ) {
                                 if (
                                     value.source ==
@@ -287,7 +287,7 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                                     inboundReceived.countDown()
                                 }
                             }
-                        }
+                        },
                     )
                 }
             val ackJob =
@@ -307,7 +307,7 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                                     }
                                 }
                             }
-                        }
+                        },
                     )
                 }
             var probeFailure: Throwable? = null
@@ -387,7 +387,7 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                             onError = { message ->
                                 disconnectError.set(
                                     message?.takeIf { it.isNotBlank() }
-                                        ?: "Unknown MQTT disconnect failure"
+                                        ?: "Unknown MQTT disconnect failure",
                                 )
                                 disconnected.countDown()
                             },
@@ -397,7 +397,7 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                         }
                         disconnectError.get()?.let { error ->
                             throw IllegalStateException(
-                                "MQTT disconnect failed: $error"
+                                "MQTT disconnect failed: $error",
                             )
                         }
                     }

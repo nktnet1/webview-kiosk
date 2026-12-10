@@ -16,25 +16,25 @@ class NotificationPermissionControlsTest {
             shouldWarnForForegroundServiceNotifications(
                 serviceEnabled = true,
                 notificationsAvailable = false,
-            )
+            ),
         )
         assertFalse(
             shouldWarnForForegroundServiceNotifications(
                 serviceEnabled = true,
                 notificationsAvailable = true,
-            )
+            ),
         )
         assertFalse(
             shouldWarnForForegroundServiceNotifications(
                 serviceEnabled = false,
                 notificationsAvailable = false,
-            )
+            ),
         )
         assertFalse(
             shouldWarnForForegroundServiceNotifications(
                 serviceEnabled = false,
                 notificationsAvailable = true,
-            )
+            ),
         )
     }
 

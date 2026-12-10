@@ -19,19 +19,19 @@ internal object ServiceWorkerBlocker {
         try {
             if (
                 WebViewFeature.isFeatureSupported(
-                    WebViewFeature.SERVICE_WORKER_BASIC_USAGE
+                    WebViewFeature.SERVICE_WORKER_BASIC_USAGE,
                 ) &&
                     WebViewFeature.isFeatureSupported(
-                        WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST
+                        WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST,
                     )
             ) {
                 ServiceWorkerControllerCompat.getInstance()
                     .setServiceWorkerClient(
                         object : ServiceWorkerClientCompat() {
                             override fun shouldInterceptRequest(
-                                request: WebResourceRequest
+                                request: WebResourceRequest,
                             ): WebResourceResponse? = intercept(request, service)
-                        }
+                        },
                     )
             }
             installed = true

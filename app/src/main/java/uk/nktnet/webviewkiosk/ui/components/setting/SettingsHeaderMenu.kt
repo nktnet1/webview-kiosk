@@ -129,7 +129,8 @@ fun SettingsHeaderMenu(navController: NavController) {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.outline_drive_folder_upload_24
+                                            R.drawable
+                                                .outline_drive_folder_upload_24,
                                         ),
                                     contentDescription = null,
                                     tint = tintColor,
@@ -151,7 +152,7 @@ fun SettingsHeaderMenu(navController: NavController) {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.outline_file_export_24
+                                            R.drawable.outline_file_export_24,
                                         ),
                                     contentDescription = null,
                                     tint = tintColor,
@@ -173,7 +174,7 @@ fun SettingsHeaderMenu(navController: NavController) {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_app_settings_alt_24
+                                            R.drawable.baseline_app_settings_alt_24,
                                         ),
                                     contentDescription = null,
                                     tint = tintColor,
@@ -195,7 +196,7 @@ fun SettingsHeaderMenu(navController: NavController) {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_rocket_24
+                                            R.drawable.baseline_rocket_24,
                                         ),
                                     contentDescription = null,
                                     tint = tintColor,
@@ -232,14 +233,14 @@ fun SettingsHeaderMenu(navController: NavController) {
                             onClick = {
                                 showMenu = false
                                 navController.navigate(
-                                    Screen.SettingsMoreActions.route
+                                    Screen.SettingsMoreActions.route,
                                 )
                             },
                             leadingIcon = {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.outline_widgets_24
+                                            R.drawable.outline_widgets_24,
                                         ),
                                     contentDescription = null,
                                     tint = tintColor,

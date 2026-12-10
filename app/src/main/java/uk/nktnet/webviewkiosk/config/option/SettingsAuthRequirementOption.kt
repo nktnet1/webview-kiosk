@@ -6,7 +6,7 @@ enum class SettingsAuthRequirementOption(val label: String) {
     REQUIRE("Require");
 
     fun requiresReauthenticationToChangeTo(
-        next: SettingsAuthRequirementOption
+        next: SettingsAuthRequirementOption,
     ): Boolean = this == REQUIRE && next == OFF
 
     companion object {

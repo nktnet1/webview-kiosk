@@ -61,7 +61,7 @@ class AdvancedScriptletTest {
             listOf(
                 FilterSource(source, true),
                 FilterSource(
-                    "sub.site.example#@#+js(trusted-rpnt, script, /advert/g, content, sedCount, 1)"
+                    "sub.site.example#@#+js(trusted-rpnt, script, /advert/g, content, sedCount, 1)",
                 ),
             )
         val file = File(folder.root, "rules.bin")
@@ -106,13 +106,13 @@ class AdvancedScriptletTest {
             ScriptletParser.parse(
                 "+js(trusted-rpnt, script, advert, ${"x".repeat(1024)})",
                 true,
-            )
+            ),
         )
         assertNull(
             ScriptletParser.parse(
                 "+js(set, flag, ${"x".repeat(1024)})",
                 true,
-            )
+            ),
         )
     }
 

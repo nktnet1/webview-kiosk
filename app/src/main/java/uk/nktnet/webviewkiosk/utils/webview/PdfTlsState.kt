@@ -115,7 +115,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
 
         val platformTrust =
             TrustManagerFactory.getInstance(
-                    TrustManagerFactory.getDefaultAlgorithm()
+                    TrustManagerFactory.getDefaultAlgorithm(),
                 )
                 .apply {
                     init(null as KeyStore?)

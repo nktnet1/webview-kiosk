@@ -241,7 +241,7 @@ fun KioskControlPanel(
                     }
                 }
                 false
-            }
+            },
         ) {
             if (tapsLeft in 1..5) {
                 val [boxWidth, boxHeight, boxAlignment] =
@@ -266,9 +266,9 @@ fun KioskControlPanel(
                         .fillMaxHeight(boxHeight)
                         .align(boxAlignment)
                         .background(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
                         )
-                        .border(2.dp, MaterialTheme.colorScheme.primary)
+                        .border(2.dp, MaterialTheme.colorScheme.primary),
                 )
             }
         }
@@ -307,7 +307,7 @@ fun KioskControlPanel(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_back_24
+                                            R.drawable.baseline_arrow_back_24,
                                         ),
                                     contentDescription =
                                         stringResource(R.string.ui_back),
@@ -340,7 +340,7 @@ fun KioskControlPanel(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_forward_24
+                                            R.drawable.baseline_arrow_forward_24,
                                         ),
                                     contentDescription =
                                         stringResource(R.string.ui_forward),
@@ -556,7 +556,7 @@ fun KioskControlPanel(
             ) {
                 val scrollState = rememberScrollState()
                 Column(
-                    modifier = Modifier.padding(16.dp).verticalScroll(scrollState)
+                    modifier = Modifier.padding(16.dp).verticalScroll(scrollState),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -573,7 +573,7 @@ fun KioskControlPanel(
                                             1f
                                         } else {
                                             0.5f
-                                        }
+                                        },
                                 ),
                         )
                         IconButton(
@@ -692,7 +692,7 @@ fun KioskControlPanel(
                             onClick = { showDialog = false },
                             colors =
                                 ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
+                                    contentColor = MaterialTheme.colorScheme.error,
                                 ),
                         ) {
                             Text(

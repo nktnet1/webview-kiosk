@@ -158,7 +158,7 @@ internal class HomeAssistantMqttSession(
     }
 
     private suspend fun CoroutineScope.cleanUpObsoleteTopics(
-        cleanups: MutableMap<String, Job>
+        cleanups: MutableMap<String, Job>,
     ) {
         cleanups.values.removeAll { it.isCompleted }
         val topics = registry.topics(brokerKey, ::active) ?: return
@@ -351,7 +351,7 @@ internal class HomeAssistantMqttSession(
                     current.copy(isDeviceInteractive = false)
                 is OutboundVolumeChangedEvent ->
                     current.copy(
-                        mediaVolumePercentage = event.data.mediaVolumePercentage
+                        mediaVolumePercentage = event.data.mediaVolumePercentage,
                     )
                 else -> return
             }
@@ -398,7 +398,7 @@ internal class HomeAssistantMqttSession(
         if (
             topic !in
                 (HomeAssistantDiscovery.requestNames.keys + "error").map(
-                    ha::responseTopic
+                    ha::responseTopic,
                 )
         ) {
             return false
@@ -408,7 +408,7 @@ internal class HomeAssistantMqttSession(
         }
         val encoded =
             OutboundResponseJsonParser.encodeToJsonElement<OutboundResponseMessage>(
-                    response
+                    response,
                 )
                 .jsonObject
         val data =

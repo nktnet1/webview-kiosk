@@ -63,7 +63,7 @@ fun handleGeolocationRequest(
                             R.string.ui_location_permission_not_available,
                             origin,
                             context.getString(R.string.app_name),
-                        )
+                        ),
                     )
                     .setPositiveButton(context.getString(R.string.ui_close)) { _, _
                         ->
@@ -114,7 +114,7 @@ fun handleGeolocationRequest(
                     context.getString(
                         R.string.ui_value_is_requesting_access_to_your_location,
                         origin,
-                    )
+                    ),
                 )
                 .setView(layout)
                 .setPositiveButton(context.getString(R.string.ui_allow)) { _, _ ->

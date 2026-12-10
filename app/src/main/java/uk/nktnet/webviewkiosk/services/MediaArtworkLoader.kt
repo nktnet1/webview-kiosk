@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
  * Loads small, public HTTPS thumbnails; never sends WebView cookies or credentials.
  */
 internal class MediaArtworkLoader(
-    private val retrieveArtwork: (String) -> Bitmap? = Companion::retrieve
+    private val retrieveArtwork: (String) -> Bitmap? = Companion::retrieve,
 ) {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())

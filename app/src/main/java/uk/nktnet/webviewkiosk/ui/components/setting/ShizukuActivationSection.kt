@@ -97,7 +97,7 @@ internal fun ShizukuActivationSection(
             text = {
                 Column(
                     Modifier.heightIn(max = 400.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(rememberScrollState()),
                 ) {
                     Text(stringResource(R.string.ui_shizuku_activation_info))
                     Spacer(Modifier.height(12.dp))
@@ -126,7 +126,7 @@ internal fun ShizukuActivationSection(
                                             R.string.about_app_profile_owner
                                         } else {
                                             R.string.about_app_device_owner
-                                        }
+                                        },
                                     ),
                                     modifier = Modifier.padding(start = 8.dp),
                                 )
@@ -156,7 +156,7 @@ internal fun ShizukuActivationSection(
                                     color = MaterialTheme.colorScheme.primary,
                                     trackColor =
                                         MaterialTheme.colorScheme.primary.copy(
-                                            alpha = 0.15f
+                                            alpha = 0.15f,
                                         ),
                                 )
                                 Text(
@@ -229,8 +229,8 @@ internal fun ShizukuActivationSection(
                             R.string.ui_shizuku_profile_owner_failed
                         } else {
                             R.string.ui_shizuku_device_owner_failed
-                        }
-                    )
+                        },
+                    ),
                 )
             },
             text = {
@@ -270,18 +270,20 @@ internal fun ShizukuActivationSection(
                         TextButton(
                             colors =
                                 ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.tertiary
+                                    contentColor =
+                                        MaterialTheme.colorScheme.tertiary,
                                 ),
                             onClick = {
                                 scope.launch {
                                     clipboard.setClipEntry(
                                         ClipData.newPlainText(
                                                 context.getString(
-                                                    R.string.ui_activate_with_shizuku
+                                                    R.string
+                                                        .ui_activate_with_shizuku,
                                                 ),
                                                 diagnostics,
                                             )
-                                            .toClipEntry()
+                                            .toClipEntry(),
                                     )
                                 }
                             },
@@ -310,7 +312,12 @@ private fun ActivationStacktrace(diagnostics: String) {
             modifier =
                 Modifier.fillMaxWidth()
                     .verticalScroll(scroll)
-                    .padding(start = 12.dp, top = 12.dp, end = 24.dp, bottom = 12.dp)
+                    .padding(
+                        start = 12.dp,
+                        top = 12.dp,
+                        end = 24.dp,
+                        bottom = 12.dp,
+                    ),
         ) {
             Text(
                 diagnostics,
@@ -325,7 +332,7 @@ private fun ActivationStacktrace(diagnostics: String) {
                     .padding(horizontal = 4.dp, vertical = 8.dp)
                     .width(4.dp)
                     .fillMaxHeight()
-                    .testTag("shizuku-activation-scrollbar")
+                    .testTag("shizuku-activation-scrollbar"),
             ) {
                 val viewport = scroll.viewportSize
                 val maximum = scroll.maxValue

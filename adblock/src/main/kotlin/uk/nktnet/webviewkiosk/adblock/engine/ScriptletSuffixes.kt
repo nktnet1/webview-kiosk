@@ -5,8 +5,8 @@ internal object ScriptletSuffixes {
     val serialized: String by lazy {
         checkNotNull(
                 javaClass.getResourceAsStream(
-                    "/adblock/publicsuffix-serialized.json"
-                )
+                    "/adblock/publicsuffix-serialized.json",
+                ),
             )
             .bufferedReader()
             .use { it.readText() }

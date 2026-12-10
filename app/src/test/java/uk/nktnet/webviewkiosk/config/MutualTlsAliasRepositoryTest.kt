@@ -143,7 +143,7 @@ class MutualTlsAliasRepositoryTest {
         worker.drain()
         assertTrue(initial.await())
         database.openHelper.writableDatabase.execSQL(
-            "CREATE TRIGGER reject_clear BEFORE DELETE ON mutual_tls_aliases BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+            "CREATE TRIGGER reject_clear BEFORE DELETE ON mutual_tls_aliases BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
         )
         val clear = repository.clear()
         val lookup = repository.lookup(site, repository.revision)

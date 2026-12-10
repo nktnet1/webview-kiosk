@@ -220,7 +220,7 @@ internal class HistoryRepository(
                     index = index,
                     count = index + 1,
                     firstWhenUnselected = null,
-                )
+                ),
             ) {
                 if (current == null) {
                     deleteAll()
@@ -394,7 +394,7 @@ internal class HistoryRepository(
                                     current = row,
                                     index = index,
                                     firstWhenUnselected = null,
-                                )
+                                ),
                             ) {}
                             // Observers can cancel a selection or supersede it
                             // while its cursor is being published. Restore the
@@ -512,7 +512,7 @@ internal class HistoryRepository(
                                     index = newIndex,
                                     count = snapshot.count - 1,
                                     firstWhenUnselected = first,
-                                )
+                                ),
                             ) {
                                 delete(row.position)
                             }

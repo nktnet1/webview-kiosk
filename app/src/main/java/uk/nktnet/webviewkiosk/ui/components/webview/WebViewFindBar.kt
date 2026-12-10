@@ -141,8 +141,8 @@ fun WebViewFindBar(
                                     MaterialTheme.typography.bodyMedium.copy(
                                         color =
                                             MaterialTheme.colorScheme.onSurface.copy(
-                                                alpha = 0.6f
-                                            )
+                                                alpha = 0.6f,
+                                            ),
                                     ),
                             )
                         }
@@ -175,9 +175,9 @@ fun WebViewFindBar(
                                                         1f
                                                     } else {
                                                         0.5f
-                                                    }
+                                                    },
                                             )
-                                        }
+                                        },
                                 ),
                             modifier = Modifier.padding(start = 4.dp),
                         )

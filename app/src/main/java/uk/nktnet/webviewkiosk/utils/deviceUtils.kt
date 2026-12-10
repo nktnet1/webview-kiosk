@@ -231,7 +231,8 @@ fun getAppInfo(context: Context): SystemAppInfo {
         canLockDevice = capabilities.lockDevice,
         lockState =
             LockStateType.fromActivityManager(
-                context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                context.getSystemService(Context.ACTIVITY_SERVICE)
+                    as ActivityManager,
             ),
         isLockTaskPermitted = dpm.isLockTaskPermitted(packageName),
         dhizukuPermissionGranted = dhizukuPermissionGranted,

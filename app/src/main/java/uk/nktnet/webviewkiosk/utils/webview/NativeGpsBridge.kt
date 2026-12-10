@@ -237,7 +237,7 @@ internal class NativeGpsBridge(
             runCatching {
                 if (
                     WebViewFeature.isFeatureSupported(
-                        WebViewFeature.DOCUMENT_START_SCRIPT
+                        WebViewFeature.DOCUMENT_START_SCRIPT,
                     )
                 ) {
                     script?.remove()
@@ -246,7 +246,7 @@ internal class NativeGpsBridge(
             runCatching {
                 if (
                     WebViewFeature.isFeatureSupported(
-                        WebViewFeature.WEB_MESSAGE_LISTENER
+                        WebViewFeature.WEB_MESSAGE_LISTENER,
                     )
                 ) {
                     WebViewCompat.removeWebMessageListener(webView, NAME)
@@ -262,7 +262,7 @@ internal class NativeGpsBridge(
         private fun postToDocument(reply: JavaScriptReplyProxy, message: String) {
             if (
                 WebViewFeature.isFeatureSupported(
-                    WebViewFeature.WEB_MESSAGE_LISTENER
+                    WebViewFeature.WEB_MESSAGE_LISTENER,
                 )
             ) {
                 reply.postMessage(message)
@@ -279,12 +279,12 @@ internal class NativeGpsBridge(
             return runCatching {
                 if (
                     WebViewFeature.isFeatureSupported(
-                        WebViewFeature.DOCUMENT_START_SCRIPT
+                        WebViewFeature.DOCUMENT_START_SCRIPT,
                     )
                 ) {
                     if (
                         WebViewFeature.isFeatureSupported(
-                            WebViewFeature.WEB_MESSAGE_LISTENER
+                            WebViewFeature.WEB_MESSAGE_LISTENER,
                         )
                     ) {
                         val bridge = NativeGpsBridge(webView, userSettings)

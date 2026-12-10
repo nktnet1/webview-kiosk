@@ -10,7 +10,7 @@ import java.net.URISyntaxException
 fun isDataSchemeUrl(url: String): Boolean {
     val dataUrlRegex =
         Regex(
-            """^data:(?:[a-zA-Z0-9!#$&.+\-^_]+/[a-zA-Z0-9!#$&.+\-^_]+)?(?:;base64)?,.*"""
+            """^data:(?:[a-zA-Z0-9!#$&.+\-^_]+/[a-zA-Z0-9!#$&.+\-^_]+)?(?:;base64)?,.*""",
         )
     return url.startsWith("data:") && dataUrlRegex.matches(url)
 }

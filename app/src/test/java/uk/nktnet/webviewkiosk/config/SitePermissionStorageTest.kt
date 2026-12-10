@@ -160,22 +160,22 @@ class SitePermissionStorageTest {
         context.openOrCreateDatabase(DB_NAME, Context.MODE_PRIVATE, null).use { old
             ->
             old.execSQL(
-                "CREATE TABLE `history_entries` (`position` INTEGER NOT NULL, `id` TEXT NOT NULL, `url` TEXT NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`position`))"
+                "CREATE TABLE `history_entries` (`position` INTEGER NOT NULL, `id` TEXT NOT NULL, `url` TEXT NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`position`))",
             )
             old.execSQL(
-                "CREATE TABLE `history_state` (`singleton` INTEGER NOT NULL, `currentPosition` INTEGER, `currentIndex` INTEGER NOT NULL, `count` INTEGER NOT NULL, PRIMARY KEY(`singleton`))"
+                "CREATE TABLE `history_state` (`singleton` INTEGER NOT NULL, `currentPosition` INTEGER, `currentIndex` INTEGER NOT NULL, `count` INTEGER NOT NULL, PRIMARY KEY(`singleton`))",
             )
             old.execSQL(
-                "CREATE TABLE room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)"
+                "CREATE TABLE room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
             )
             old.execSQL(
-                "INSERT INTO room_master_table VALUES(42, '7f6087b68ed44548b2c4399e60695d45')"
+                "INSERT INTO room_master_table VALUES(42, '7f6087b68ed44548b2c4399e60695d45')",
             )
             old.execSQL(
-                "INSERT INTO history_entries VALUES(3, 'first', 'https://example.com/first', 101)"
+                "INSERT INTO history_entries VALUES(3, 'first', 'https://example.com/first', 101)",
             )
             old.execSQL(
-                "INSERT INTO history_entries VALUES(8, 'second', 'https://example.com/second', 102)"
+                "INSERT INTO history_entries VALUES(8, 'second', 'https://example.com/second', 102)",
             )
             old.execSQL("INSERT INTO history_state VALUES(0, 8, 1, 2)")
             old.version = 1

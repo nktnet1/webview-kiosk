@@ -28,8 +28,8 @@ class WebViewCompatibilityTest {
             listOf(
                 $$"||site.example/blocked$all\n" +
                     $$"@@||site.example/blocked/safe$all\n" +
-                    $$"||site.example/disabled$all\n||site.example/disabled$all,badfilter"
-            )
+                    $$"||site.example/disabled$all\n||site.example/disabled$all,badfilter",
+            ),
         )
         for (type in
             listOf(
@@ -80,7 +80,7 @@ class WebViewCompatibilityTest {
                 "",
                 "document",
                 "GET",
-            )
+            ),
         )
         for (option in
             listOf(
@@ -98,7 +98,12 @@ class WebViewCompatibilityTest {
         }
         engine.replace(listOf($$"||site.example/blocked$all,~document"))
         assertFalse(
-            engine.shouldBlock("https://site.example/blocked", "", "document", "GET")
+            engine.shouldBlock(
+                "https://site.example/blocked",
+                "",
+                "document",
+                "GET",
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -106,7 +111,7 @@ class WebViewCompatibilityTest {
                 "https://other.example/",
                 "script",
                 "GET",
-            )
+            ),
         )
     }
 
@@ -167,8 +172,8 @@ class WebViewCompatibilityTest {
             listOf(
                 (0 until 17_000).joinToString("\n") {
                     "site$it.example##+js(set, marker, false)"
-                }
-            )
+                },
+            ),
         )
         assertEquals(1, engine.scriptlets("https://site16999.example/").size)
         assertTrue(engine.scriptlets("https://unrelated.example/").isEmpty())
@@ -178,8 +183,8 @@ class WebViewCompatibilityTest {
             listOf(
                 (0 until 1100).joinToString("\n") {
                     "site.example##+js(set, marker$it, false)"
-                }
-            )
+                },
+            ),
         )
         assertEquals(1024, engine.scriptlets("https://site.example/").size)
     }
@@ -243,8 +248,8 @@ class WebViewCompatibilityTest {
         assertNotNull(
             ScriptletParser.parse(
                 "+js(jsonl-edit-fetch-response, ..ads, propsToMatch, url:/api, " +
-                    "jsonExtract, ^data: (.*)$)"
-            )
+                    "jsonExtract, ^data: (.*)$)",
+            ),
         )
         val instruction = ScriptletParser.parse("+js(json-edit, ..ads)")!!
         val tampered = instruction.arguments.toMutableList().apply { this[1] = "[]" }
@@ -270,8 +275,8 @@ class WebViewCompatibilityTest {
                     KotlinFilterEngine().apply {
                         replace(
                             listOf(
-                                "site.example##+js($name, ..ads, propsToMatch, url:/api)"
-                            )
+                                "site.example##+js($name, ..ads, propsToMatch, url:/api)",
+                            ),
                         )
                     }
                 File(output, "$name.js").writeText(one.scriptletInjection()!!.source)
@@ -287,20 +292,20 @@ class WebViewCompatibilityTest {
                 "||ads.example^\n" +
                     $$"||context.example^$third-party\n" +
                     $$"||scoped.example^$domain=publisher.example\n" +
-                    $$"@@||ads.example/login$domain=publisher.example"
-            )
+                    $$"@@||ads.example/login$domain=publisher.example",
+            ),
         )
         assertTrue(
-            engine.shouldBlock("https://ads.example/track", "", "script", "GET")
+            engine.shouldBlock("https://ads.example/track", "", "script", "GET"),
         )
         assertFalse(
-            engine.shouldBlock("https://ads.example/login", "", "script", "GET")
+            engine.shouldBlock("https://ads.example/login", "", "script", "GET"),
         )
         assertFalse(
-            engine.shouldBlock("https://context.example/", "", "script", "GET")
+            engine.shouldBlock("https://context.example/", "", "script", "GET"),
         )
         assertFalse(
-            engine.shouldBlock("https://scoped.example/", "", "script", "GET")
+            engine.shouldBlock("https://scoped.example/", "", "script", "GET"),
         )
         assertTrue(
             engine.shouldBlock(
@@ -308,7 +313,7 @@ class WebViewCompatibilityTest {
                 "https://publisher.example/",
                 "script",
                 "GET",
-            )
+            ),
         )
     }
 
@@ -389,8 +394,8 @@ class WebViewCompatibilityTest {
             )
             assertNotNull(
                 javaClass.getResourceAsStream(
-                    "/adblock/ubo/${expected.resourcePath}"
-                )
+                    "/adblock/ubo/${expected.resourcePath}",
+                ),
             )
         }
     }
@@ -405,8 +410,8 @@ class WebViewCompatibilityTest {
                         $$"banner-token$image\n@@/api-ad$xhr,domain=safe.site.example\n" +
                         $$"||cdn.example/redirect$redirect=noop.js\n" +
                         $$"@@||cdn.example/redirect$redirect-rule\n" +
-                        $$"||cdn.example^$removeparam=track"
-                )
+                        $$"||cdn.example^$removeparam=track",
+                ),
             )
         val cache = CompiledFilterCache(File(folder.root, "index.bin"))
         val key = cache.key(listOf("index test"))

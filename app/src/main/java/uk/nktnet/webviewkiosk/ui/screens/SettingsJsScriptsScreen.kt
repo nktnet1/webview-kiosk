@@ -35,7 +35,7 @@ fun SettingsJsScriptsScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -44,7 +44,7 @@ fun SettingsJsScriptsScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         ) {
             ApplyAppThemeSetting()
             ApplyDesktopViewportWidthSetting()

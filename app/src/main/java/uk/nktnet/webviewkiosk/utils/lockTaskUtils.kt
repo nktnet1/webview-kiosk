@@ -122,7 +122,7 @@ fun launchAndroid6KioskTask(
             addCategory(Intent.CATEGORY_LAUNCHER)
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
             )
             putExtra(Constants.INTENT_HOME_LAUNCH, fromHome)
             putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, lockRequested)
@@ -139,7 +139,7 @@ fun launchAndroid6KioskTask(
                 activity.getSystemService(Context.ACTIVITY_SERVICE)
                     as ActivityManager
             @Suppress(
-                "DEPRECATION"
+                "DEPRECATION",
             ) // RecentTaskInfo.taskId is not available on API 23.
             val routingTask =
                 activityManager.appTasks.firstOrNull {
@@ -171,7 +171,7 @@ private fun logAndroid6LockAction(activity: Activity, action: String) {
 
 @RequiresApi(Build.VERSION_CODES.M)
 private fun prepareAndroid6LockTask(
-    activity: Activity
+    activity: Activity,
 ): Android6LockTaskPreparation {
     val isDeviceOwner =
         try {
@@ -208,7 +208,7 @@ private fun prepareAndroid6LockTask(
         ToastManager.show(
             activity,
             activity.getString(
-                R.string.ui_failed_to_lock_app_is_not_permitted_for_lock_task_mode
+                R.string.ui_failed_to_lock_app_is_not_permitted_for_lock_task_mode,
             ),
         )
         return Android6LockTaskPreparation.FAILED
@@ -265,7 +265,7 @@ fun tryLockTask(activity: Activity?): Boolean {
                 activity,
                 activity.getString(
                     R.string
-                        .ui_failed_to_lock_app_is_not_permitted_for_lock_task_mode
+                        .ui_failed_to_lock_app_is_not_permitted_for_lock_task_mode,
                 ),
             )
             return false
@@ -335,7 +335,7 @@ fun tryUnlockTask(activity: Activity?): Boolean {
                 try {
                     val savedPackages =
                         DeviceOwnerManager.DPM.getLockTaskPackages(
-                            DeviceOwnerManager.DAR
+                            DeviceOwnerManager.DAR,
                         )
                     val savedFeatures =
                         if (
@@ -343,7 +343,7 @@ fun tryUnlockTask(activity: Activity?): Boolean {
                                 capabilities.lockTaskFeatures
                         ) {
                             DeviceOwnerManager.DPM.getLockTaskFeatures(
-                                DeviceOwnerManager.DAR
+                                DeviceOwnerManager.DAR,
                             )
                         } else {
                             null

@@ -33,7 +33,7 @@ internal class Mqtt5LoopbackBroker(private val webSocket: Boolean) : Closeable {
                     add(COMMAND_TOPIC)
                     add(SETTINGS_TOPIC)
                     add(REQUEST_TOPIC)
-                }
+                },
             )
     }
 
@@ -80,7 +80,7 @@ internal class Mqtt5LoopbackBroker(private val webSocket: Boolean) : Closeable {
                             .copyOfRange(0, 6)
                             .toString(Charsets.ISO_8859_1)
                             .contains("MQTT") &&
-                        connect.second[6] == 5.toByte()
+                        connect.second[6] == 5.toByte(),
                 ) {
                     "Expected MQTT 5 CONNECT"
                 }
@@ -112,7 +112,7 @@ internal class Mqtt5LoopbackBroker(private val webSocket: Boolean) : Closeable {
                                     0x00,
                                 ) +
                                     ByteArray(
-                                        filters.size
+                                        filters.size,
                                     ) // granted QoS 0 for each filter
                             send(socket, mqttPacket(0x90, ack))
                             if (
@@ -157,7 +157,7 @@ internal class Mqtt5LoopbackBroker(private val webSocket: Boolean) : Closeable {
                                 }
                                 check(
                                     json.getJSONObject("data").getString("url") ==
-                                        EXPECTED_URL
+                                        EXPECTED_URL,
                                 ) {
                                     "MQTT outbound event payload mismatch"
                                 }
@@ -277,7 +277,7 @@ internal class Mqtt5LoopbackBroker(private val webSocket: Boolean) : Closeable {
         val accept =
             Base64.encodeToString(
                 digest.digest(
-                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()
+                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(),
                 ),
                 Base64.NO_WRAP,
             )
@@ -287,7 +287,7 @@ internal class Mqtt5LoopbackBroker(private val webSocket: Boolean) : Closeable {
                 ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
                         "Connection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n" +
                         "Sec-WebSocket-Protocol: mqtt\r\n\r\n")
-                    .toByteArray(Charsets.US_ASCII)
+                    .toByteArray(Charsets.US_ASCII),
             )
         socket.getOutputStream().flush()
     }

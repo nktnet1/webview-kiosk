@@ -89,7 +89,7 @@ fun CustomAuthPasswordSetting() {
                 ToastManager.show(
                     context,
                     context.getString(
-                        R.string.ui_this_setting_is_managed_by_your_it_admin
+                        R.string.ui_this_setting_is_managed_by_your_it_admin,
                     ),
                 )
             } else {
@@ -101,7 +101,7 @@ fun CustomAuthPasswordSetting() {
 
         if (
             !userSettings.requiresReauthenticationToChangeCustomAuthPassword(
-                password
+                password,
             )
         ) {
             apply()
@@ -238,7 +238,7 @@ fun CustomAuthPasswordSetting() {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_clear_24
+                                            R.drawable.baseline_clear_24,
                                         ),
                                     contentDescription =
                                         stringResource(R.string.ui_clear),
@@ -315,7 +315,7 @@ fun CustomAuthPasswordSetting() {
                         showConfirmationDialog = false
                         pendingCommit = null
                         passwordMismatch = false
-                    }
+                    },
                 ) {
                     Text(stringResource(R.string.ui_cancel))
                 }
@@ -340,9 +340,9 @@ fun CustomAuthPasswordSetting() {
                 Text(
                     normaliseInfoText(
                         stringResource(
-                            R.string.ui_remove_custom_password_confirmation
-                        )
-                    )
+                            R.string.ui_remove_custom_password_confirmation,
+                        ),
+                    ),
                 )
             },
             confirmButton = {
@@ -350,7 +350,7 @@ fun CustomAuthPasswordSetting() {
                     enabled = pendingVerification.value == null,
                     colors =
                         ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
+                            contentColor = MaterialTheme.colorScheme.error,
                         ),
                     onClick = {
                         applyPasswordChange("", pendingRemoveCommit) {
@@ -368,7 +368,7 @@ fun CustomAuthPasswordSetting() {
                         cancelVerification()
                         showRemovePasswordDialog = false
                         pendingRemoveCommit = null
-                    }
+                    },
                 ) {
                     Text(stringResource(R.string.ui_cancel))
                 }

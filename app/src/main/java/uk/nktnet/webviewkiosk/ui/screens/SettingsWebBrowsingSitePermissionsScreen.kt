@@ -23,7 +23,7 @@ fun SettingsWebBrowsingSitePermissionsScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,

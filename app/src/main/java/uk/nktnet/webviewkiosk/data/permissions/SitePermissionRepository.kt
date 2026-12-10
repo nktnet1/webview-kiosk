@@ -37,7 +37,10 @@ internal class SitePermissionRepository(
     private val storage by lazy {
         SitePermissionStorage(databaseFactory()).apply {
             initialise(
-                context.getSharedPreferences("system_settings", Context.MODE_PRIVATE)
+                context.getSharedPreferences(
+                    "system_settings",
+                    Context.MODE_PRIVATE,
+                ),
             )
         }
     }
@@ -83,7 +86,7 @@ internal class SitePermissionRepository(
                                 emptySet()
                             } else {
                                 grants
-                            }
+                            },
                         )
                     }
                 }
@@ -97,7 +100,7 @@ internal class SitePermissionRepository(
             val grants = execute { all() }
             result.complete(
                 grants?.let { SitePermissionListState.Ready(it) }
-                    ?: SitePermissionListState.Unavailable
+                    ?: SitePermissionListState.Unavailable,
             )
         }
         return result
@@ -108,7 +111,7 @@ internal class SitePermissionRepository(
     fun observe(): Flow<SitePermissionListState> = changes.map { readAll().await() }
 
     private fun mutate(
-        operation: SitePermissionStorage.() -> Unit
+        operation: SitePermissionStorage.() -> Unit,
     ): Deferred<Boolean> =
         CompletableDeferred<Boolean>().also {
             enqueueMutation(it, operation)
@@ -171,7 +174,7 @@ internal class SitePermissionRepository(
                             ToastManager.show(
                                 app,
                                 app.getString(
-                                    R.string.ui_site_permission_storage_unavailable
+                                    R.string.ui_site_permission_storage_unavailable,
                                 ),
                             )
                         },

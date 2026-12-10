@@ -66,7 +66,7 @@ class SuggestedFilterListDownloaderTest {
                         .body(content.toResponseBody(mime.toMediaType()))
                         .build()
                 }
-                .build()
+                .build(),
         )
 
     @Test
@@ -92,7 +92,7 @@ class SuggestedFilterListDownloaderTest {
         assertTrue(
             downloading.any {
                 it.bytesRead in 1 until content.toByteArray().size.toLong()
-            }
+            },
         )
         assertEquals(
             content.toByteArray().size.toLong(),
@@ -107,7 +107,7 @@ class SuggestedFilterListDownloaderTest {
         val call =
             OkHttpClient()
                 .newCall(
-                    Request.Builder().url("https://example.org/list.txt").build()
+                    Request.Builder().url("https://example.org/list.txt").build(),
                 )
         cancellation.register(call)
         cancellation.cancel()
@@ -180,7 +180,7 @@ class SuggestedFilterListDownloaderTest {
                             .body("||ads.example^".toResponseBody())
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         assertThrows(CancellationException::class.java) {
             client.downloadDefaults(store, requested, cancellation) { progress ->
@@ -215,7 +215,7 @@ class SuggestedFilterListDownloaderTest {
                             .body("||ads.example^".toResponseBody())
                             .build()
                     }
-                    .build()
+                    .build(),
             )
 
         assertThrows(CancellationException::class.java) {
@@ -269,7 +269,7 @@ class SuggestedFilterListDownloaderTest {
                             .body(body)
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         val progress = mutableListOf<FilterListDownloadProgress>()
         client.downloadUrl("https://example.org/list.txt", "Custom", store) {
@@ -307,22 +307,22 @@ class SuggestedFilterListDownloaderTest {
                                     503
                                 } else {
                                     200
-                                }
+                                },
                             )
                             .message(
                                 if (fail) {
                                     "Unavailable"
                                 } else {
                                     "OK"
-                                }
+                                },
                             )
                             .body(
                                 "||ads.example^"
-                                    .toResponseBody("text/plain".toMediaType())
+                                    .toResponseBody("text/plain".toMediaType()),
                             )
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         val progress = mutableListOf<FilterListBatchProgress>()
         val result = client.downloadDefaults(store, requested) { progress += it }
@@ -374,11 +374,11 @@ class SuggestedFilterListDownloaderTest {
                             .message("OK")
                             .body(
                                 "||new.example^"
-                                    .toResponseBody("text/plain".toMediaType())
+                                    .toResponseBody("text/plain".toMediaType()),
                             )
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         val progress = mutableListOf<FilterListBatchProgress>()
         val result =
@@ -532,7 +532,7 @@ class SuggestedFilterListDownloaderTest {
                             .body(body.toResponseBody("text/plain".toMediaType()))
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         val progress = mutableListOf<FilterListDownloadProgress>()
         client.download(ublock, store) { progress += it }
@@ -545,7 +545,7 @@ class SuggestedFilterListDownloaderTest {
         assertEquals(FilterListDownloadStage.SAVING, progress.last().stage)
         assertEquals(4, requested.size)
         assertTrue(
-            requested.all { it.startsWith("https://ublockorigin.github.io/") }
+            requested.all { it.startsWith("https://ublockorigin.github.io/") },
         )
         assertFalse(requested.any { it.endsWith("safari.txt") })
         val saved = store.enabledTexts().single()
@@ -592,11 +592,11 @@ class SuggestedFilterListDownloaderTest {
                                 .code(status)
                                 .message("test")
                                 .body(
-                                    body.toResponseBody("text/plain".toMediaType())
+                                    body.toResponseBody("text/plain".toMediaType()),
                                 )
                                 .build()
                         }
-                        .build()
+                        .build(),
                 )
             assertThrows(Exception::class.java) { client.refresh(saved, store) }
             assertEquals(originals, store.enabledTexts())
@@ -716,11 +716,11 @@ class SuggestedFilterListDownloaderTest {
                             .message("OK")
                             .body(
                                 "||ads.example^"
-                                    .toResponseBody("text/plain".toMediaType())
+                                    .toResponseBody("text/plain".toMediaType()),
                             )
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         val result = client.downloadDefaults(store)
         assertEquals(8, result.updated)
@@ -758,11 +758,11 @@ class SuggestedFilterListDownloaderTest {
                             .message("OK")
                             .body(
                                 "||ads.example^"
-                                    .toResponseBody("text/plain".toMediaType())
+                                    .toResponseBody("text/plain".toMediaType()),
                             )
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         val first = client.downloadDefaults(store)
         assertEquals(8, first.updated)
@@ -969,14 +969,14 @@ class SuggestedFilterListDownloaderTest {
     fun errorsAndHtmlDoNotImportOrActivateLists() {
         assertTrue(
             runCatching { downloader(status = 503).download(preset, store) }
-                .exceptionOrNull() is IOException
+                .exceptionOrNull() is IOException,
         )
         assertTrue(
             runCatching {
                 downloader(content = "<html>error</html>", mime = "text/html")
                     .download(preset, store)
             }
-                .exceptionOrNull() is IOException
+                .exceptionOrNull() is IOException,
         )
         assertTrue(store.list().isEmpty())
         assertTrue(store.enabledTexts().isEmpty())
@@ -1016,7 +1016,7 @@ class SuggestedFilterListDownloaderTest {
                             .body(oversizedBody)
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         val error =
             assertThrows(IOException::class.java) { client.download(preset, store) }
@@ -1217,11 +1217,11 @@ class SuggestedFilterListDownloaderTest {
                             .message("ok")
                             .body(
                                 "||new.example^"
-                                    .toResponseBody("text/plain".toMediaType())
+                                    .toResponseBody("text/plain".toMediaType()),
                             )
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         client.editUrl(original, "Rename only", original.sourceUrl!!, store)
         assertEquals(0, calls.get())
@@ -1259,7 +1259,7 @@ class SuggestedFilterListDownloaderTest {
                             .body("error".toResponseBody())
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         assertThrows(IOException::class.java) {
             client.editUrl(original, "Other", "https://example.org/new.txt", store)
@@ -1299,7 +1299,7 @@ class SuggestedFilterListDownloaderTest {
                                     200
                                 } else {
                                     500
-                                }
+                                },
                             )
                             .message("test")
                             .body(
@@ -1308,11 +1308,11 @@ class SuggestedFilterListDownloaderTest {
                                     } else {
                                         "error"
                                     })
-                                    .toResponseBody()
+                                    .toResponseBody(),
                             )
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         currentTime = 2_000L
         val result = client.refreshAll(store)
@@ -1368,7 +1368,7 @@ class SuggestedFilterListDownloaderTest {
                             .body("||updated.example^".toResponseBody())
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         currentTime = 2_000L
 
@@ -1433,7 +1433,7 @@ class SuggestedFilterListDownloaderTest {
                             .body("||updated.example^".toResponseBody())
                             .build()
                     }
-                    .build()
+                    .build(),
             )
         currentTime = 2_000L
 

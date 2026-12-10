@@ -52,7 +52,7 @@ fun RequireAuthWrapper(
         remember(context) {
             mutableStateOf(
                 userSettings.settingsAuthRequirement ==
-                    SettingsAuthRequirementOption.REQUIRE
+                    SettingsAuthRequirementOption.REQUIRE,
             )
         }
     // Reading SharedPreferences is not observable by Compose. Without a listener,
@@ -176,7 +176,7 @@ private fun RequireAuthentication(
         val currentResult = AuthenticationManager.promptResults.value
         if (
             lifecycleOwner.lifecycle.currentState.isAtLeast(
-                Lifecycle.State.STARTED
+                Lifecycle.State.STARTED,
             ) &&
                 !AuthenticationManager.hasValidSession() &&
                 (currentResult ==
@@ -203,7 +203,7 @@ private fun RequireAuthentication(
                 onAuthenticated()
             } else {
                 LoadingIndicator(
-                    stringResource(R.string.ui_waiting_for_authentication)
+                    stringResource(R.string.ui_waiting_for_authentication),
                 )
             }
         }

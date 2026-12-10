@@ -31,8 +31,8 @@ class AdditionalScriptletTest {
         engine.replace(
             listOf(
                 "usaa.com##+js(set-cookie, GPC, 1, , dontOverwrite, 1, reload, 1)\n" +
-                    "usaa.com#@#+js(set-cookie, GPC, 1, /, reload, 1, dontOverwrite, 1)"
-            )
+                    "usaa.com#@#+js(set-cookie, GPC, 1, /, reload, 1, dontOverwrite, 1)",
+            ),
         )
         assertTrue(engine.scriptlets("https://usaa.com/").isEmpty())
         for (tail in
@@ -50,7 +50,7 @@ class AdditionalScriptletTest {
             )
         }
         assertNull(
-            ScriptletParser.parse("+js(set-cookie, GPC, unsafe-value, , reload, 1)")
+            ScriptletParser.parse("+js(set-cookie, GPC, unsafe-value, , reload, 1)"),
         )
     }
 
@@ -129,7 +129,7 @@ class AdditionalScriptletTest {
         }
         assertEquals(
             ScriptletParser.parse(
-                "+js(freeze-element-property, innerHTML, .ads, ads)"
+                "+js(freeze-element-property, innerHTML, .ads, ads)",
             ),
             ScriptletParser.parse("+js(prevent-innerHTML, .ads, ads)"),
         )
@@ -146,8 +146,8 @@ class AdditionalScriptletTest {
             listOf(
                 "site.example##+js(nano-stb)\n" +
                     "site.example##+js(adjust-setTimeout, , , )\n" +
-                    "sub.site.example#@#+js(nano-setTimeout-booster)"
-            )
+                    "sub.site.example#@#+js(nano-setTimeout-booster)",
+            ),
         )
         assertEquals(1, engine.scriptlets("https://site.example").size)
         assertTrue(engine.scriptlets("https://sub.site.example").isEmpty())
@@ -178,13 +178,13 @@ class AdditionalScriptletTest {
             assertNull(ScriptletParser.parse("+js($alias, arbitrary)"))
         }
         assertNull(
-            ScriptletParser.validated(ScriptletType.RESOURCE, listOf("../../x.js"))
+            ScriptletParser.validated(ScriptletType.RESOURCE, listOf("../../x.js")),
         )
         val engine = KotlinFilterEngine()
         engine.replace(
             listOf(
-                "site.example##+js(nofab)\nsite.example##+js(fuckadblock.js-3.2.0)"
-            )
+                "site.example##+js(nofab)\nsite.example##+js(fuckadblock.js-3.2.0)",
+            ),
         )
         assertEquals(1, engine.scriptlets("https://site.example").size)
         val source = engine.scriptletInjection()!!.source
@@ -235,7 +235,7 @@ class AdditionalScriptletTest {
         val rules =
             listOf(
                 examples.values.joinToString("\n") { "site.example##+js($it)" } +
-                    "\nsite.example##+js(nofab)"
+                    "\nsite.example##+js(nofab)",
             )
         val first = KotlinFilterEngine(file)
         first.replace(rules)

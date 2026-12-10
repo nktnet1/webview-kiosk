@@ -36,7 +36,7 @@ internal class CompiledFilterCache(
                     1.toByte()
                 } else {
                     0.toByte()
-                }
+                },
             )
             val bytes = text.toByteArray(Charsets.UTF_8)
             length(bytes.size)
@@ -157,7 +157,7 @@ internal class CompiledFilterCache(
                             }
                         require(
                             removeParam == null ||
-                                response == null && !redirectOnly && hide == 0
+                                response == null && !redirectOnly && hide == 0,
                         )
                         val identity =
                             NetworkIdentity(
@@ -209,7 +209,7 @@ internal class CompiledFilterCache(
                                             FilterParser.procedure(
                                                 selector,
                                                 domains,
-                                            ) == rule.procedure
+                                            ) == rule.procedure,
                                     )
                                 }
                         }
@@ -220,8 +220,8 @@ internal class CompiledFilterCache(
                                 minOf(
                                     ScriptletIndex.MAX_RULES,
                                     total - skipped - networkCount - cosmetics.size,
-                                )
-                            )
+                                ),
+                            ),
                         ) {
                             val scope = strings.scope()
                             require(scope.included.none { ':' in it })
@@ -245,12 +245,12 @@ internal class CompiledFilterCache(
                                         require(
                                             ScriptletScopes.pattern(host) &&
                                                 (path == null ||
-                                                    ScriptletScopes.pattern(path))
+                                                    ScriptletScopes.pattern(path)),
                                         )
                                     } else {
                                         require(
                                             normalizedHost(host) == host &&
-                                                ':' !in host
+                                                ':' !in host,
                                         )
                                         require(path == null || path.startsWith('/'))
                                     }
@@ -267,7 +267,7 @@ internal class CompiledFilterCache(
                                 exception ||
                                     scope.included.isNotEmpty() ||
                                     scope.includedEntities.isNotEmpty() ||
-                                    targets.any { !it.excluded }
+                                    targets.any { !it.excluded },
                             )
                             val instruction =
                                 if (input.readBoolean()) {
@@ -282,8 +282,8 @@ internal class CompiledFilterCache(
                                                     CookieScriptlets.MAX_ARGUMENTS
                                                 } else {
                                                     8
-                                                }
-                                            )
+                                                },
+                                            ),
                                         ) {
                                             strings.read()
                                         }
@@ -292,7 +292,7 @@ internal class CompiledFilterCache(
                                             type,
                                             args,
                                             allowTrusted || exception,
-                                        )
+                                        ),
                                     )
                                 } else {
                                     require(exception)
@@ -383,7 +383,10 @@ internal class CompiledFilterCache(
                     }
                     require(
                         total >=
-                            networkCount + cosmetics.size + scriptlets.size + skipped
+                            networkCount +
+                                cosmetics.size +
+                                scriptlets.size +
+                                skipped,
                     )
                     val restored =
                         CompiledRuleSet(
@@ -409,7 +412,7 @@ internal class CompiledFilterCache(
                             "PAGE_BUCKETS=${elapsed(networkBucketsDoneAt, pageBucketsDoneAt)}ms " +
                             "FOOTER=${elapsed(pageBucketsDoneAt, restoredAt)}ms " +
                             "records=${networkCount + cosmetics.size + scriptlets.size} " +
-                            "strings=${strings.size} bytes=$size"
+                            "strings=${strings.size} bytes=$size",
                     )
                     restored
                 }
@@ -439,7 +442,7 @@ internal class CompiledFilterCache(
                 val output =
                     DataOutputStream(
                         CheckedOutputStream(fileOutput, checksum)
-                            .buffered(BUFFER_SIZE)
+                            .buffered(BUFFER_SIZE),
                     )
                 output.writeInt(MAGIC)
                 output.writeInt(VERSION)
@@ -490,7 +493,7 @@ internal class CompiledFilterCache(
                                 16
                             } else {
                                 0
-                            })
+                            }),
                     )
                     strings.write(pattern.hostIndex.orEmpty())
                     strings.scope(conditions.domains)
@@ -502,7 +505,7 @@ internal class CompiledFilterCache(
                             null -> -1
                             false -> 0
                             true -> 1
-                        }
+                        },
                     )
                     strings.set(conditions.methods)
                     strings.set(conditions.excludedMethods)
@@ -514,7 +517,7 @@ internal class CompiledFilterCache(
                             0
                         } else {
                             redirect.ordinal + 1
-                        }
+                        },
                     )
                     output.writeBoolean(redirectOnly)
                     output.writeBoolean(removeParam != null)
@@ -706,7 +709,7 @@ internal class CompiledFilterCache(
             if (index < 0) {
                 val slot = index.inv()
                 require(
-                    values.size == MAX_INTERNED_STRINGS && slot in values.indices
+                    values.size == MAX_INTERNED_STRINGS && slot in values.indices,
                 )
                 return input.readString().also { values[slot] = it }
             }

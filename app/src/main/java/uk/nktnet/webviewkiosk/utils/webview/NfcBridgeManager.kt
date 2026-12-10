@@ -268,11 +268,11 @@ object NfcBridgeManager {
         val recordsJson =
             root.optJSONArray("records")
                 ?: throw IllegalArgumentException(
-                    "NDEF message must include records"
+                    "NDEF message must include records",
                 )
         if (recordsJson.length() == 0) {
             throw IllegalArgumentException(
-                "NDEF message must include at least one record"
+                "NDEF message must include at least one record",
             )
         }
 
@@ -281,7 +281,7 @@ object NfcBridgeManager {
                 val record =
                     recordsJson.optJSONObject(index)
                         ?: throw IllegalArgumentException(
-                            "Record at index $index must be an object"
+                            "Record at index $index must be an object",
                         )
                 parseNdefRecordFromJson(record)
             }
@@ -355,7 +355,7 @@ object NfcBridgeManager {
                     }
                 if (uri.isBlank()) {
                     throw IllegalArgumentException(
-                        "URI record must include a non-empty uri"
+                        "URI record must include a non-empty uri",
                     )
                 }
                 NdefRecord.createUri(uri)

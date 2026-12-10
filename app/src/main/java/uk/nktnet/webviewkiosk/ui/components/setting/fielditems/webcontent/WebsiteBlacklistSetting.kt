@@ -25,7 +25,7 @@ fun WebsiteBlacklistSetting() {
         validator = { validateMultilineRegex(it) },
         validationMessage =
             stringResource(
-                R.string.ui_some_lines_contain_invalid_regular_expressions
+                R.string.ui_some_lines_contain_invalid_regular_expressions,
             ),
         onSave = { userSettings.websiteBlacklist = it },
     )

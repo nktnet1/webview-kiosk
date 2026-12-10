@@ -225,7 +225,7 @@ fun WebviewScreen(navController: NavController) {
     var retryAfterLocalNetworkPermission by remember { mutableStateOf(false) }
     val localNetworkPermissionLauncher =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
+            ActivityResultContracts.RequestPermission(),
         ) { isGranted ->
             localNetworkPermissionRequestInFlight = false
             if (isGranted && !LockStateSingleton.isLocked.value) {
@@ -341,7 +341,7 @@ fun WebviewScreen(navController: NavController) {
                         ) {
                             localNetworkPermissionRequestInFlight = true
                             localNetworkPermissionLauncher.launch(
-                                Manifest.permission.ACCESS_LOCAL_NETWORK
+                                Manifest.permission.ACCESS_LOCAL_NETWORK,
                             )
                         }
                     },
@@ -774,7 +774,7 @@ fun WebviewScreen(navController: NavController) {
                             addView(
                                 webView.apply {
                                     customLoadUrl(initialUrl)
-                                }
+                                },
                             )
                         }
                     },
@@ -787,7 +787,7 @@ fun WebviewScreen(navController: NavController) {
         modifier =
             Modifier.fillMaxSize()
                 .windowInsetsPadding(userSettings.webViewInset.toWindowInsets())
-                .imePaddingCompat()
+                .imePaddingCompat(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (
@@ -828,7 +828,7 @@ fun WebviewScreen(navController: NavController) {
                                     Alignment.TopStart
                                 } else {
                                     Alignment.BottomStart
-                                }
+                                },
                             ),
                     )
                 }
@@ -997,7 +997,7 @@ fun WebviewScreen(navController: NavController) {
                             context,
                             context.getString(
                                 R.string
-                                    .ui_received_invalid_mqtt_command_see_debug_logs_in_mqtt_s
+                                    .ui_received_invalid_mqtt_command_see_debug_logs_in_mqtt_s,
                             ),
                         )
                     }

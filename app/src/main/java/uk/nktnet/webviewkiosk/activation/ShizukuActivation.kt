@@ -77,11 +77,11 @@ private object PlatformShizukuAccess : ShizukuAccess {
         Shizuku.shouldShowRequestPermissionRationale()
 
     override fun addPermissionListener(
-        listener: Shizuku.OnRequestPermissionResultListener
+        listener: Shizuku.OnRequestPermissionResultListener,
     ) = Shizuku.addRequestPermissionResultListener(listener)
 
     override fun removePermissionListener(
-        listener: Shizuku.OnRequestPermissionResultListener
+        listener: Shizuku.OnRequestPermissionResultListener,
     ) {
         Shizuku.removeRequestPermissionResultListener(listener)
     }
@@ -137,7 +137,7 @@ internal object ShizukuActivation {
                         as DevicePolicyManager
                 checkActivation(
                     !dpm.isDeviceOwnerApp(context.packageName) &&
-                        !dpm.isProfileOwnerApp(context.packageName)
+                        !dpm.isProfileOwnerApp(context.packageName),
                 ) {
                     "This app already has native ownership. Check Device Policies " +
                         "before trying to activate another role."
@@ -197,8 +197,8 @@ internal object ShizukuActivation {
                     continuation.resumeWithException(
                         ActivationException(
                             "Shizuku permission was denied. Allow this app in " +
-                                "Shizuku, then try again."
-                        )
+                                "Shizuku, then try again.",
+                        ),
                     )
                 }
             }
@@ -208,8 +208,8 @@ internal object ShizukuActivation {
                 ?.takeIf { it.isActive }
                 ?.resumeWithException(
                     ActivationException(
-                        "Shizuku disconnected. Open Shizuku, restart its service, then try again."
-                    )
+                        "Shizuku disconnected. Open Shizuku, restart its service, then try again.",
+                    ),
                 )
         }
         try {
@@ -235,7 +235,7 @@ internal object ShizukuActivation {
     ): ActivationResult {
         val args =
             Shizuku.UserServiceArgs(
-                    ComponentName(context, ActivationService::class.java)
+                    ComponentName(context, ActivationService::class.java),
                 )
                 .tag("owner-activation")
                 .daemon(false)
@@ -257,8 +257,8 @@ internal object ShizukuActivation {
                             continuation.resumeWithException(
                                 ActivationException(
                                     "Could not connect to Shizuku. Open Shizuku, " +
-                                        "restart its service, then try again."
-                                )
+                                        "restart its service, then try again.",
+                                ),
                             )
                         }
                     }
@@ -270,8 +270,8 @@ internal object ShizukuActivation {
                         ?.resumeWithException(
                             ActivationException(
                                 "Shizuku disconnected. Open Shizuku, restart " +
-                                    "its service, then try again."
-                            )
+                                    "its service, then try again.",
+                            ),
                         )
                 }
             }
@@ -302,8 +302,8 @@ internal object ShizukuActivation {
                             } else {
                                 activationFailure(
                                         IllegalStateException(
-                                            bundle?.getString("output").orEmpty()
-                                        )
+                                            bundle?.getString("output").orEmpty(),
+                                        ),
                                     )
                                     .output
                             },

@@ -104,7 +104,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -112,12 +112,12 @@ fun SettingsMoreActionsScreen(navController: NavController) {
         )
         SettingDivider()
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxSize()
+            modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxSize(),
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
             SectionHeader(
-                stringResource(R.string.settings_more_action_section_quick_access)
+                stringResource(R.string.settings_more_action_section_quick_access),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -199,7 +199,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
             SectionHeader(
-                stringResource(R.string.settings_more_action_section_tools)
+                stringResource(R.string.settings_more_action_section_tools),
             )
 
             Row(
@@ -222,7 +222,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
             SectionHeader(
-                stringResource(R.string.settings_more_action_section_manage)
+                stringResource(R.string.settings_more_action_section_manage),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -250,7 +250,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     modifier = Modifier.weight(1f),
                 ) {
                     navController.navigate(
-                        Screen.SettingsWebBrowsingSitePermissions.route
+                        Screen.SettingsWebBrowsingSitePermissions.route,
                     )
                 }
                 ActionButton(
@@ -263,7 +263,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
             SectionHeader(
-                stringResource(R.string.settings_more_action_section_clear)
+                stringResource(R.string.settings_more_action_section_clear),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -278,7 +278,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     ToastManager.show(
                         context,
                         context.getString(
-                            R.string.settings_more_action_toast_cookies_cleared
+                            R.string.settings_more_action_toast_cookies_cleared,
                         ),
                     )
                 }
@@ -290,7 +290,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     ToastManager.show(
                         context,
                         context.getString(
-                            R.string.settings_more_action_toast_cache_cleared
+                            R.string.settings_more_action_toast_cache_cleared,
                         ),
                     )
                 }
@@ -308,7 +308,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     ToastManager.show(
                         context,
                         context.getString(
-                            R.string.settings_more_action_toast_form_data_cleared
+                            R.string.settings_more_action_toast_form_data_cleared,
                         ),
                     )
                 }
@@ -324,7 +324,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                                 context,
                                 context.getString(
                                     R.string
-                                        .settings_more_action_toast_history_cleared
+                                        .settings_more_action_toast_history_cleared,
                                 ),
                             )
                         } catch (error: CancellationException) {
@@ -349,7 +349,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                         context,
                         context.getString(
                             R.string
-                                .settings_more_action_toast_ssl_preferences_cleared
+                                .settings_more_action_toast_ssl_preferences_cleared,
                         ),
                     )
                 }
@@ -361,7 +361,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     ToastManager.show(
                         context,
                         context.getString(
-                            R.string.settings_more_action_toast_web_storage_cleared
+                            R.string.settings_more_action_toast_web_storage_cleared,
                         ),
                     )
                 }
@@ -407,7 +407,7 @@ private fun ActionButton(
                         context,
                         SettingsSearchResultKind.ACTION,
                         labelRes,
-                    )
+                    ),
                 )
                 .padding(vertical = 2.dp),
         contentPadding = PaddingValues(vertical = 4.dp, horizontal = 8.dp),

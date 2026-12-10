@@ -419,7 +419,7 @@ internal class ContentBlockingService(
                                         File(
                                             context.applicationContext.cacheDir,
                                             "content-blocking/compiled-rules.bin",
-                                        )
+                                        ),
                                 ),
                                 Executors.newSingleThreadExecutor { task ->
                                     Thread(task, "content-blocking-loader").apply {

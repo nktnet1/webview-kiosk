@@ -116,7 +116,7 @@ fun openPackage(
             ToastManager.show(
                 context,
                 context.getString(
-                    R.string.ui_cannot_launch_apps_while_screen_pinned
+                    R.string.ui_cannot_launch_apps_while_screen_pinned,
                 ),
             )
             return
@@ -165,7 +165,7 @@ fun openPackage(
                 context,
                 context.getString(
                     R.string
-                        .ui_error_lock_task_feature_home_under_device_owner_is_req
+                        .ui_error_lock_task_feature_home_under_device_owner_is_req,
                 ),
             )
             return
@@ -192,7 +192,7 @@ fun openPackage(
                     Intent(
                         context,
                         LockTaskService::class.java,
-                    )
+                    ),
                 )
             }
             launchIntent.addFlags(intentFlags)

@@ -65,7 +65,7 @@ fun UnifiedPushInstanceSetting() {
                     it,
                     mapOf(
                         UnifiedPushVariableName.APP_INSTANCE_ID.name to
-                            systemSettings.appInstanceId
+                            systemSettings.appInstanceId,
                     ),
                 )
             }
@@ -82,7 +82,7 @@ fun UnifiedPushInstanceSetting() {
                             v,
                             mapOf(
                                 UnifiedPushVariableName.APP_INSTANCE_ID.name to
-                                    systemSettings.appInstanceId
+                                    systemSettings.appInstanceId,
                             ),
                         ),
                     )

@@ -23,7 +23,7 @@ internal interface MutualTlsAliasDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun put(row: MutualTlsAliasRow)
 
     @Query(
-        "DELETE FROM mutual_tls_aliases WHERE siteKey = :siteKey AND alias = :alias"
+        "DELETE FROM mutual_tls_aliases WHERE siteKey = :siteKey AND alias = :alias",
     )
     fun deleteIfMatching(siteKey: String, alias: String)
 

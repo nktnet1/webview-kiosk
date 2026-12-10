@@ -46,7 +46,7 @@ class PageIndexCacheTest {
                         "##+js(set, regexMarker, false)",
                     "~site.example,~publisher.*,~child.example,~regex1.example#@#+js()",
                 )
-                .joinToString("\n")
+                .joinToString("\n"),
         )
 
     private val urls =
@@ -110,7 +110,7 @@ class PageIndexCacheTest {
         }
         val selectors = warm.cosmeticSelectors(urls[0], classes, ids)
         assertTrue(
-            selectors.containsAll(listOf(".specific", ".generic", "#generic-id"))
+            selectors.containsAll(listOf(".specific", ".generic", "#generic-id")),
         )
         assertFalse("[data-safe]" in selectors)
         assertFalse(".specific" in warm.cosmeticSelectors(urls[1], classes, ids))

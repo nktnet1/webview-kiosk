@@ -36,7 +36,7 @@ class InboundSettingsMessageTest {
                     "futureField": true
                 }
                 """
-                    .trimIndent()
+                    .trimIndent(),
             )
 
         assertFalse(message.showToast)
@@ -55,7 +55,7 @@ class InboundSettingsMessageTest {
     fun rejectsNonObjectSettingsPayloads() {
         assertThrows(SerializationException::class.java) {
             BaseJson.decodeFromString<InboundSettingsMessage>(
-                """{"data":{"settings":[]}}"""
+                """{"data":{"settings":[]}}""",
             )
         }
     }

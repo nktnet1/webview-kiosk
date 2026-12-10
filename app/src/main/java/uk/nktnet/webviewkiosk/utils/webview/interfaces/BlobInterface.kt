@@ -360,7 +360,7 @@ class BlobInterface(private val context: Context) {
 
         val downloads =
             Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS
+                Environment.DIRECTORY_DOWNLOADS,
             )
         if (!downloads.exists() && !downloads.mkdirs()) {
             throw IOException("Unable to create Downloads directory")

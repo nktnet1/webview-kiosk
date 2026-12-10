@@ -14,7 +14,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 
 private class ForegroundScreenStateReceiver(
-    private val onScreenStateChanged: () -> Unit
+    private val onScreenStateChanged: () -> Unit,
 ) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {

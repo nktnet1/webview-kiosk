@@ -1762,7 +1762,7 @@ class UserSettings(val context: Context) {
      * Settings auth.
      */
     fun requiresReauthenticationToChangeCustomAuthPassword(
-        nextPassword: String
+        nextPassword: String,
     ): Boolean {
         if (
             settingsAuthRequirement != SettingsAuthRequirementOption.REQUIRE ||
@@ -1804,7 +1804,7 @@ class UserSettings(val context: Context) {
                             )
                         } else {
                             text
-                        }
+                        },
                     )
                 (!isRestricted(UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT) &&
                     settingsAuthRequirement.requiresReauthenticationToChangeTo(
@@ -1812,15 +1812,15 @@ class UserSettings(val context: Context) {
                             json.optString(
                                 UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT,
                                 settingsAuthRequirement.name,
-                            )
-                        )
+                            ),
+                        ),
                     )) ||
                     (json.has(UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD) &&
                         requiresReauthenticationToChangeCustomAuthPassword(
                             json.optString(
                                 UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD,
                                 customAuthPassword,
-                            )
+                            ),
                         ))
             } catch (_: Exception) {
                 // Invalid input cannot change credentials because import fails.
@@ -1925,7 +1925,7 @@ class UserSettings(val context: Context) {
                         UserSettingsKeys.WebBrowsing
                             .OVERRIDE_URL_LOADING_BLOCK_ACTION,
                         overrideUrlLoadingBlockAction.name,
-                    )
+                    ),
                 )
             json
                 .optJSONArray(UserSettingsKeys.WebBrowsing.ADDRESS_BAR_ACTIONS)
@@ -1938,11 +1938,11 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_REGION,
                         kioskControlPanelRegion.name,
-                    )
+                    ),
                 )
             json
                 .optJSONArray(
-                    UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_ACTIONS
+                    UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_ACTIONS,
                 )
                 ?.let { arr ->
                     kioskControlPanelActions =
@@ -1958,7 +1958,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.WebBrowsing.SEARCH_SUGGESTION_ENGINE,
                         searchSuggestionEngine.name,
-                    )
+                    ),
                 )
 
             enableJavaScript =
@@ -1986,14 +1986,14 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.WebEngine.CACHE_MODE,
                         cacheMode.name,
-                    )
+                    ),
                 )
             layoutAlgorithm =
                 LayoutAlgorithmOption.fromString(
                     json.optString(
                         UserSettingsKeys.WebEngine.LAYOUT_ALGORITHM,
                         layoutAlgorithm.algorithm.name,
-                    )
+                    ),
                 )
             userAgent =
                 json.optString(UserSettingsKeys.WebEngine.USER_AGENT, userAgent)
@@ -2058,21 +2058,21 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
                         sslErrorMode.name,
-                    )
+                    ),
                 )
             mixedContentMode =
                 MixedContentModeOption.fromString(
                     json.optString(
                         UserSettingsKeys.WebEngine.MIXED_CONTENT_MODE,
                         mixedContentMode.name,
-                    )
+                    ),
                 )
             overScrollMode =
                 OverScrollModeOption.fromString(
                     json.optString(
                         UserSettingsKeys.WebEngine.OVER_SCROLL_MODE,
                         overScrollMode.name,
-                    )
+                    ),
                 )
             requestFocusOnPageStart =
                 json.optBoolean(
@@ -2114,7 +2114,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.WebLifecycle.REFRESH_ON_NETWORK_AVAILABLE,
                         refreshOnNetworkAvailable.name,
-                    )
+                    ),
                 )
             refreshOnLoadingErrorIntervalSeconds =
                 json.optInt(
@@ -2131,28 +2131,28 @@ class UserSettings(val context: Context) {
 
             theme =
                 ThemeOption.fromString(
-                    json.optString(UserSettingsKeys.Appearance.THEME, theme.name)
+                    json.optString(UserSettingsKeys.Appearance.THEME, theme.name),
                 )
             floatingToolbarMode =
                 FloatingToolbarModeOption.fromString(
                     json.optString(
                         UserSettingsKeys.Appearance.FLOATING_TOOLBAR_MODE,
                         floatingToolbarMode.name,
-                    )
+                    ),
                 )
             webViewInset =
                 WebViewInsetOption.fromString(
                     json.optString(
                         UserSettingsKeys.Appearance.WEBVIEW_INSET,
                         webViewInset.name,
-                    )
+                    ),
                 )
             immersiveMode =
                 ImmersiveModeOption.fromString(
                     json.optString(
                         UserSettingsKeys.Appearance.IMMERSIVE_MODE,
                         immersiveMode.name,
-                    )
+                    ),
                 )
             blockedMessage =
                 json.optString(
@@ -2169,21 +2169,21 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Appearance.ADDRESS_BAR_MODE,
                         addressBarMode.name,
-                    )
+                    ),
                 )
             addressBarSize =
                 AddressBarSizeOption.fromString(
                     json.optString(
                         UserSettingsKeys.Appearance.ADDRESS_BAR_SIZE,
                         addressBarSize.name,
-                    )
+                    ),
                 )
             addressBarPosition =
                 AddressBarPositionOption.fromString(
                     json.optString(
                         UserSettingsKeys.Appearance.ADDRESS_BAR_POSITION,
                         addressBarPosition.name,
-                    )
+                    ),
                 )
             showLoadingProgressBar =
                 json.optBoolean(
@@ -2198,7 +2198,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Device.DEVICE_ROTATION,
                         rotation.name,
-                    )
+                    ),
                 )
             brightness = json.optInt(UserSettingsKeys.Device.BRIGHTNESS, brightness)
             allowCamera =
@@ -2229,7 +2229,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Device.BACK_BUTTON_HOLD_ACTION,
                         backButtonHoldAction.name,
-                    )
+                    ),
                 )
             customUnlockShortcut =
                 json.optString(
@@ -2246,14 +2246,14 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT,
                         settingsAuthRequirement.name,
-                    )
+                    ),
                 )
             unlockAuthRequirement =
                 UnlockAuthRequirementOption.fromString(
                     json.optString(
                         UserSettingsKeys.Device.UNLOCK_AUTH_REQUIREMENT,
                         unlockAuthRequirement.name,
-                    )
+                    ),
                 )
             blockScreenCapture =
                 json.optBoolean(
@@ -2459,7 +2459,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Mqtt.Topics.Publish.Event.QOS,
                         mqttPublishEventQos.name,
-                    )
+                    ),
                 )
             mqttPublishEventRetain =
                 json.optBoolean(
@@ -2476,7 +2476,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Mqtt.Topics.Publish.Response.QOS,
                         mqttPublishResponseQos.name,
-                    )
+                    ),
                 )
             mqttPublishResponseRetain =
                 json.optBoolean(
@@ -2493,7 +2493,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Mqtt.Topics.Subscribe.Command.QOS,
                         mqttSubscribeCommandQos.name,
-                    )
+                    ),
                 )
             mqttSubscribeCommandRetainHandling =
                 MqttRetainHandlingOption.fromString(
@@ -2501,7 +2501,7 @@ class UserSettings(val context: Context) {
                         UserSettingsKeys.Mqtt.Topics.Subscribe.Command
                             .RETAIN_HANDLING,
                         mqttSubscribeCommandRetainHandling.name,
-                    )
+                    ),
                 )
             mqttSubscribeCommandRetainAsPublished =
                 json.optBoolean(
@@ -2519,7 +2519,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Mqtt.Topics.Subscribe.Settings.QOS,
                         mqttSubscribeSettingsQos.name,
-                    )
+                    ),
                 )
             mqttSubscribeSettingsRetainHandling =
                 MqttRetainHandlingOption.fromString(
@@ -2527,7 +2527,7 @@ class UserSettings(val context: Context) {
                         UserSettingsKeys.Mqtt.Topics.Subscribe.Settings
                             .RETAIN_HANDLING,
                         mqttSubscribeSettingsRetainHandling.name,
-                    )
+                    ),
                 )
             mqttSubscribeSettingsRetainAsPublished =
                 json.optBoolean(
@@ -2545,7 +2545,7 @@ class UserSettings(val context: Context) {
                     json.optString(
                         UserSettingsKeys.Mqtt.Topics.Subscribe.Request.QOS,
                         mqttSubscribeRequestQos.name,
-                    )
+                    ),
                 )
             mqttSubscribeRequestRetainHandling =
                 MqttRetainHandlingOption.fromString(
@@ -2553,7 +2553,7 @@ class UserSettings(val context: Context) {
                         UserSettingsKeys.Mqtt.Topics.Subscribe.Request
                             .RETAIN_HANDLING,
                         mqttSubscribeRequestRetainHandling.name,
-                    )
+                    ),
                 )
             mqttSubscribeRequestRetainAsPublished =
                 json.optBoolean(
@@ -2565,7 +2565,7 @@ class UserSettings(val context: Context) {
                 json.optString(UserSettingsKeys.Mqtt.Will.TOPIC, mqttWillTopic)
             mqttWillQos =
                 MqttQosOption.fromString(
-                    json.optString(UserSettingsKeys.Mqtt.Will.QOS, mqttWillQos.name)
+                    json.optString(UserSettingsKeys.Mqtt.Will.QOS, mqttWillQos.name),
                 )
             mqttWillPayload =
                 json.optString(UserSettingsKeys.Mqtt.Will.PAYLOAD, mqttWillPayload)

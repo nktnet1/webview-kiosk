@@ -63,13 +63,13 @@ fun BasicAuthDialog(authRequest: HttpAuthRequest?, onDismiss: () -> Unit) {
                         stringResource(
                             R.string.ui_host_value,
                             authRequest.host.orEmpty(),
-                        )
+                        ),
                     )
                     Text(
                         stringResource(
                             R.string.ui_realm_value,
                             authRequest.realm.orEmpty(),
-                        )
+                        ),
                     )
                     OutlinedTextField(
                         value = username,
@@ -101,7 +101,7 @@ fun BasicAuthDialog(authRequest: HttpAuthRequest?, onDismiss: () -> Unit) {
                                                 R.drawable.outline_visibility_24
                                             } else {
                                                 R.drawable.outline_visibility_off_24
-                                            }
+                                            },
                                         ),
                                     contentDescription =
                                         if (showPassword) {
@@ -118,7 +118,7 @@ fun BasicAuthDialog(authRequest: HttpAuthRequest?, onDismiss: () -> Unit) {
                             KeyboardActions(
                                 onDone = {
                                     completeAuthentication(submit = true)
-                                }
+                                },
                             ),
                         modifier = Modifier.padding(top = 4.dp),
                     )

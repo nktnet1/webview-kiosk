@@ -90,7 +90,7 @@ class FilterListStoreTest {
         assertNull(
             timed
                 .updateFile(file.id, "Edited", "||edited.example^".byteInputStream())
-                .lastRefreshedAt
+                .lastRefreshedAt,
         )
         assertNull(timed.cloneList(file.id).lastRefreshedAt)
     }
@@ -355,7 +355,7 @@ class FilterListStoreTest {
         assertFalse(
             RuntimeEnvironment.getApplication()
                 .getSharedPreferences("content_blocking_lists", 0)
-                .contains("imports")
+                .contains("imports"),
         )
     }
 
@@ -444,7 +444,7 @@ class FilterListStoreTest {
         assertFalse(
             RuntimeEnvironment.getApplication()
                 .getSharedPreferences("content_blocking_lists", 0)
-                .contains("imports")
+                .contains("imports"),
         )
     }
 
@@ -626,7 +626,7 @@ class FilterListStoreTest {
                         body,
                     )
                 }
-                    .isFailure
+                    .isFailure,
             )
             assertEquals(listOf("||old.example^"), store.enabledTexts())
         }

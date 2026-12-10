@@ -27,7 +27,7 @@ fun AppCard(
         modifier =
             Modifier.fillMaxWidth()
                 .padding(vertical = 4.dp)
-                .clickable(onClick = onClick)
+                .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),

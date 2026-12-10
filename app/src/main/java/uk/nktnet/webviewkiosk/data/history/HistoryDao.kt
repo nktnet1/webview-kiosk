@@ -48,28 +48,28 @@ internal interface HistoryDao {
     @Query(
         "SELECT " +
             PREVIEW_COLUMNS +
-            " FROM history_entries WHERE position = :position"
+            " FROM history_entries WHERE position = :position",
     )
     fun atPosition(position: Long): HistoryPreview?
 
     @Query(
         "SELECT " +
             PREVIEW_COLUMNS +
-            " FROM history_entries ORDER BY position LIMIT :limit OFFSET :offset"
+            " FROM history_entries ORDER BY position LIMIT :limit OFFSET :offset",
     )
     fun page(offset: Int, limit: Int): List<HistoryPreview>
 
     @Query(
         "SELECT " +
             PREVIEW_COLUMNS +
-            " FROM history_entries WHERE position < :position ORDER BY position DESC LIMIT 1"
+            " FROM history_entries WHERE position < :position ORDER BY position DESC LIMIT 1",
     )
     fun previous(position: Long): HistoryPreview?
 
     @Query(
         "SELECT " +
             PREVIEW_COLUMNS +
-            " FROM history_entries WHERE position > :position ORDER BY position LIMIT 1"
+            " FROM history_entries WHERE position > :position ORDER BY position LIMIT 1",
     )
     fun next(position: Long): HistoryPreview?
 

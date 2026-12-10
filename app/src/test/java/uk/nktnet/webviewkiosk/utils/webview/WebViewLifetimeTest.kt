@@ -43,10 +43,10 @@ class WebViewLifetimeTest {
         var clientDisposals = 0
 
         assertTrue(
-            lifetime.release(view, rendererGone = false) { clientDisposals++ }
+            lifetime.release(view, rendererGone = false) { clientDisposals++ },
         )
         assertFalse(
-            lifetime.release(view, rendererGone = false) { clientDisposals++ }
+            lifetime.release(view, rendererGone = false) { clientDisposals++ },
         )
         assertEquals(1, clientDisposals)
         assertEquals(1, view.stops)
@@ -84,7 +84,7 @@ class WebViewLifetimeTest {
 
         assertTrue(lifetime.release(view, rendererGone = true) { clientDisposals++ })
         assertFalse(
-            lifetime.release(view, rendererGone = false) { clientDisposals++ }
+            lifetime.release(view, rendererGone = false) { clientDisposals++ },
         )
         assertEquals(1, clientDisposals)
         assertEquals(0, view.stops)

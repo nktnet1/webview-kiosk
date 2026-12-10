@@ -114,7 +114,7 @@ class MainActivityWebViewRefreshTest {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context)
             .grantPermissions(
-                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
             )
         context
             .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
@@ -130,7 +130,7 @@ class MainActivityWebViewRefreshTest {
         // startup.
         // The real asynchronous completion/failure contract is tested separately.
         WebViewStartup.setGateForTests(
-            WebViewStartupGate(beginStartup = { complete -> complete() })
+            WebViewStartupGate(beginStartup = { complete -> complete() }),
         )
         UserSettings(context).apply {
             homeUrl = "about:blank"
@@ -381,7 +381,7 @@ class MainActivityWebViewRefreshTest {
         }
         assertTrue(
             copyNode.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() ==
-                true
+                true,
         )
         frames()
         val clipboard =
@@ -396,7 +396,7 @@ class MainActivityWebViewRefreshTest {
         }
         assertTrue(
             preview.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() ==
-                true
+                true,
         )
         frames()
         nodes.clear()
@@ -404,13 +404,13 @@ class MainActivityWebViewRefreshTest {
         assertTrue(
             nodes.any {
                 it.config.getOrNull(SemanticsProperties.EditableText)?.text == ""
-            }
+            },
         )
         assertTrue(
             nodes.none {
                 it.config.getOrNull(SemanticsProperties.EditableText)?.text ==
                     longUrl
-            }
+            },
         )
     }
 
@@ -484,7 +484,7 @@ class MainActivityWebViewRefreshTest {
             if (current is ViewRootForTest) {
                 nodes +=
                     current.semanticsOwner.getAllSemanticsNodes(
-                        mergingEnabled = true
+                        mergingEnabled = true,
                     )
             }
             if (current is ViewGroup) {
@@ -510,7 +510,7 @@ class MainActivityWebViewRefreshTest {
         }
         assertTrue(
             search.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() ==
-                true
+                true,
         )
         frames()
 
@@ -643,7 +643,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest(redirect, redirect = true),
-            )
+            ),
         )
         frames()
         assertTrue(hasLoadingIcon())
@@ -669,7 +669,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://example.invalid/iframe", mainFrame = false),
-            )
+            ),
         )
         frames()
         assertFalse(hasLoadingIcon())
@@ -689,7 +689,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("$current#section"),
-            )
+            ),
         )
         frames()
         assertFalse(hasLoadingIcon())
@@ -701,7 +701,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://blocked.example/no-navigation"),
-            )
+            ),
         )
         frames()
         assertFalse(hasLoadingIcon())
@@ -747,7 +747,7 @@ class MainActivityWebViewRefreshTest {
 
         val requestFocus =
             requireNotNull(
-                addressBarField().config.getOrNull(SemanticsActions.RequestFocus)
+                addressBarField().config.getOrNull(SemanticsActions.RequestFocus),
             )
         assertTrue(requestFocus.action?.invoke() == true)
         frames()
@@ -756,10 +756,10 @@ class MainActivityWebViewRefreshTest {
         // Submit the same local address rather than the initial home URL.
         val setText =
             requireNotNull(
-                addressBarField().config.getOrNull(SemanticsActions.SetText)
+                addressBarField().config.getOrNull(SemanticsActions.SetText),
             )
         assertTrue(
-            setText.action?.invoke(AnnotatedString("192.168.4.163:3000")) == true
+            setText.action?.invoke(AnnotatedString("192.168.4.163:3000")) == true,
         )
         frames()
 
@@ -768,7 +768,7 @@ class MainActivityWebViewRefreshTest {
         val search = findAddressBarIcon(searchDescription)
         assertTrue(
             search.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() ==
-                true
+                true,
         )
         frames()
         assertEquals(url, shadowOf(webView).lastLoadedUrl)
@@ -1112,7 +1112,7 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Suppress(
-        "DEPRECATION"
+        "DEPRECATION",
     ) // Control power state and broadcast delivery separately.
     private fun screenBroadcast(action: String) {
         val power = activity.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -1216,26 +1216,26 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://blocked.example/", redirect = true),
-            )
+            ),
         )
         assertBlockedDocument(webView, "https://blocked.example/")
         assertFalse(
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://blocked.example/safe", redirect = true),
-            )
+            ),
         )
         assertFalse(
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://blocked.example/frame", mainFrame = false),
-            )
+            ),
         )
         assertFalse(
             client.shouldOverrideUrlLoading(
                 webView,
                 "https://blocked.example/legacy",
-            )
+            ),
         )
         val legacy = "https://blocked.example/legacy"
         assertEquals(
@@ -1251,7 +1251,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldInterceptRequest(
                 webView,
                 documentRequest(legacy, mainFrame = false),
-            )
+            ),
         )
     }
 
@@ -1276,14 +1276,14 @@ class MainActivityWebViewRefreshTest {
             response.data
                 .bufferedReader()
                 .use { it.readText() }
-                .contains("URL matches a content blocking filter")
+                .contains("URL matches a content blocking filter"),
         )
         assertNull(client.shouldInterceptRequest(webView, documentRequest(url)))
         assertNull(
             client.shouldInterceptRequest(
                 webView,
                 documentRequest(url, mainFrame = false, method = "POST"),
-            )
+            ),
         )
     }
 
@@ -1299,7 +1299,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://blocked.example/"),
-            )
+            ),
         )
         assertEquals(before, shadowOf(webView).lastLoadDataWithBaseURL)
         ContentBlockingService.get(activity).setEnabled(false)
@@ -1309,7 +1309,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://blocked.example/next"),
-            )
+            ),
         )
     }
 
@@ -1328,7 +1328,7 @@ class MainActivityWebViewRefreshTest {
     @Test
     fun parameterRemovalCleansAppLoadsAndRetainsHeadersExceptionsAndDisable() {
         documentRules(
-            $$"*$removeparam=track\n@@||site.example/safe$removeparam=track"
+            $$"*$removeparam=track\n@@||site.example/safe$removeparam=track",
         )
         val webView = webView()
         val headers = mapOf("X-Test" to "kept")
@@ -1363,7 +1363,7 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest(url, redirect = true, headers = headers),
-            )
+            ),
         )
         assertEquals("https://site.example/?keep=2", shadowOf(webView).lastLoadedUrl)
         assertEquals(headers, shadowOf(webView).lastAdditionalHttpHeaders)
@@ -1371,20 +1371,20 @@ class MainActivityWebViewRefreshTest {
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest(url, mainFrame = false),
-            )
+            ),
         )
         assertFalse(
             client.shouldOverrideUrlLoading(
                 webView,
                 documentRequest(url, method = "POST"),
-            )
+            ),
         )
         assertFalse(client.shouldOverrideUrlLoading(webView, url))
         assertNull(
             client.shouldInterceptRequest(
                 webView,
                 documentRequest(url, method = "POST"),
-            )
+            ),
         )
         assertEquals("https://site.example/?keep=2", shadowOf(webView).lastLoadedUrl)
     }
@@ -1394,7 +1394,7 @@ class MainActivityWebViewRefreshTest {
         documentRules(
             $$"*$removeparam=track\n" +
                 $$"||blocked.example/?track=$doc\n" +
-                $$"|https://cleaned.example/|$doc"
+                $$"|https://cleaned.example/|$doc",
         )
         val webView = webView()
         webView.loadUrl("https://blocked.example/?track=1")
@@ -1405,7 +1405,7 @@ class MainActivityWebViewRefreshTest {
             webView.webViewClient.shouldOverrideUrlLoading(
                 webView,
                 documentRequest("https://blocked.example/?track=2"),
-            )
+            ),
         )
         assertBlockedDocument(webView, "https://blocked.example/?track=2")
     }
@@ -1448,7 +1448,7 @@ class MainActivityWebViewRefreshTest {
             shadowOf(webView())
                 .lastLoadDataWithBaseURL
                 .data
-                .contains("Access Blocked")
+                .contains("Access Blocked"),
         )
     }
 
@@ -1555,7 +1555,7 @@ class MainActivityWebViewRefreshTest {
         val oldChrome = before.webChromeClient
         val currentUrl = "https://example.invalid/new-session"
         activityController.newIntent(
-            Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl))
+            Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)),
         )
         frames()
         val after = webView()
@@ -1602,7 +1602,7 @@ class MainActivityWebViewRefreshTest {
             resetOnInactivitySeconds = Constants.MIN_INACTIVITY_TIMEOUT_SECONDS
         }
         activityController.newIntent(
-            Intent(Intent.ACTION_VIEW, Uri.parse(privateUrl))
+            Intent(Intent.ACTION_VIEW, Uri.parse(privateUrl)),
         )
         frames()
         val webView = webView()
@@ -1628,7 +1628,7 @@ class MainActivityWebViewRefreshTest {
             lastInteraction.value =
                 System.currentTimeMillis() -
                     TimeUnit.SECONDS.toMillis(
-                        Constants.MIN_INACTIVITY_TIMEOUT_SECONDS.toLong()
+                        Constants.MIN_INACTIVITY_TIMEOUT_SECONDS.toLong(),
                     )
             frames()
             shadowOf(Looper.getMainLooper())
@@ -1706,7 +1706,7 @@ class MainActivityWebViewRefreshTest {
                 webView.webViewClient.shouldOverrideUrlLoading(
                     webView,
                     "https://example.invalid/new-link",
-                )
+                ),
             )
             pending
         }
@@ -1743,7 +1743,7 @@ class MainActivityWebViewRefreshTest {
     fun recreatingActivityRemountsItsWebViewAndRetainsNavigationState() {
         val before = webView()
         activityController.newIntent(
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/restore"))
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/restore")),
         )
         frames()
         val loaded = webView()
@@ -1865,7 +1865,7 @@ class MainActivityWebViewRefreshTest {
         requireNotNull(findAddressBarIconOrNull(description))
 
     private fun findAddressBarIconOrNull(
-        description: String
+        description: String,
     ): androidx.compose.ui.semantics.SemanticsNode? {
         fun findIcon(view: View): androidx.compose.ui.semantics.SemanticsNode? {
             if (view is ViewRootForTest) {

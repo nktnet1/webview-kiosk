@@ -45,7 +45,7 @@ class MediaNotificationIconTest {
                                         namespace,
                                         "fillAlpha",
                                         1f,
-                                    )
+                                    ),
                             )
                         }
                         parser.next()

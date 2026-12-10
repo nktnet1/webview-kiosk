@@ -276,7 +276,7 @@ class MutualTlsSelectionTest {
 
     private fun rejectAliasWrites() {
         database.openHelper.writableDatabase.execSQL(
-            "CREATE TRIGGER reject_remember BEFORE INSERT ON mutual_tls_aliases BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+            "CREATE TRIGGER reject_remember BEFORE INSERT ON mutual_tls_aliases BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
         )
     }
 }

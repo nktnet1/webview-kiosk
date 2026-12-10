@@ -12,7 +12,7 @@ internal data class SitePermissionRow(val origin: String, val resource: String)
 @Dao
 internal interface SitePermissionDao {
     @Query(
-        "SELECT resource FROM site_permissions WHERE origin = :origin ORDER BY resource"
+        "SELECT resource FROM site_permissions WHERE origin = :origin ORDER BY resource",
     )
     fun resources(origin: String): List<String>
 
@@ -23,7 +23,7 @@ internal interface SitePermissionDao {
     fun insert(rows: List<SitePermissionRow>)
 
     @Query(
-        "DELETE FROM site_permissions WHERE origin = :origin AND resource = :resource"
+        "DELETE FROM site_permissions WHERE origin = :origin AND resource = :resource",
     )
     fun delete(origin: String, resource: String)
 

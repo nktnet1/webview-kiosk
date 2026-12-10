@@ -12,13 +12,13 @@ class NavigationUrlTest {
             sameNavigationUrl(
                 "https://example.com/path/",
                 "https://example.com/path",
-            )
+            ),
         )
         assertTrue(
             sameNavigationUrl(
                 "https://example.com/path/?q=ok",
                 "https://example.com/path?q=ok",
-            )
+            ),
         )
         assertEquals(
             "https://example.com/path?q=ok",

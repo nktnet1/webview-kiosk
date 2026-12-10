@@ -75,8 +75,8 @@ class MqttHomeAssistantSettingsTest {
             restored.importJson(
                 JSONObject()
                     .put(UserSettingsKeys.Mqtt.HomeAssistant.ENABLED, false)
-                    .toString()
-            )
+                    .toString(),
+            ),
         )
         assertFalse(restored.mqttHomeAssistantEnabled)
     }
@@ -94,7 +94,7 @@ class MqttHomeAssistantSettingsTest {
                     putString(prefixKey, "managed/discovery")
                     putString(nameKey, "Managed kiosk")
                     putString(statusKey, "managed/ha-status")
-                }
+                },
             )
 
         settings.importJson(
@@ -102,7 +102,7 @@ class MqttHomeAssistantSettingsTest {
                 .put(enabledKey, false)
                 .put(prefixKey, "local")
                 .put(nameKey, "Local")
-                .toString()
+                .toString(),
         )
 
         assertTrue(settings.mqttHomeAssistantEnabled)

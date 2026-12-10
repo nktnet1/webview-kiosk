@@ -102,7 +102,7 @@ class ManagementSettingsUiTest {
         // Android grants the app's declared signature permission to its UID.
         shadowOf(context)
             .grantPermissions(
-                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
             )
         ViewRootForTest.onViewCreatedCallback = { roots += it }
         controller =
@@ -156,7 +156,7 @@ class ManagementSettingsUiTest {
         assertTrue(refreshed)
         assertText(message(R.string.ui_shizuku_profile_owner_failed))
         assertText(
-            "java.lang.IllegalStateException: existing owner\n at android.app.admin.DevicePolicyManager.run(DPM.java:42)"
+            "java.lang.IllegalStateException: existing owner\n at android.app.admin.DevicePolicyManager.run(DPM.java:42)",
         )
         assertNoText("Show details")
         assertNoText("Hide details")
@@ -164,7 +164,7 @@ class ManagementSettingsUiTest {
             nodes().any {
                 it.config.getOrNull(SemanticsProperties.TestTag) ==
                     "shizuku-activation-scrollbar"
-            }
+            },
         )
         assertTextColor(message(R.string.ui_copy), lightColorScheme().tertiary)
         assertTextColor(message(R.string.ui_close), lightColorScheme().primary)
@@ -239,7 +239,7 @@ class ManagementSettingsUiTest {
             nodes().any {
                 it.config.getOrNull(SemanticsProperties.TestTag) ==
                     "shizuku-activation-scrollbar"
-            }
+            },
         )
         val scroller =
             nodes().single {
@@ -250,7 +250,7 @@ class ManagementSettingsUiTest {
         assertTrue(range.maxValue() > 0f)
         val initialScroll = range.value()
         assertTrue(
-            scroller.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 240f)
+            scroller.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 240f),
         )
         frames()
         assertTrue(range.value() > initialScroll)
@@ -393,7 +393,7 @@ class ManagementSettingsUiTest {
             click(message(R.string.ui_activate_with_shizuku))
             click(message(R.string.ui_shizuku_activate))
             assertText(
-                "Shizuku is unavailable. Install a compatible manager if needed."
+                "Shizuku is unavailable. Install a compatible manager if needed.",
             )
             click(message(R.string.ui_close))
             installShizuku()
@@ -478,14 +478,14 @@ class ManagementSettingsUiTest {
                     message(R.string.about_app_profile_owner)
                 } else {
                     message(R.string.about_app_device_owner)
-                }
+                },
             )
             assertText(
                 if (mode == DeviceOwnerMode.Dhizuku) {
                     message(R.string.ui_dhizuku)
                 } else {
                     message(R.string.ui_management_native)
-                }
+                },
             )
             assertText(message(R.string.ui_management_full_user))
             assertText(message(R.string.ui_management_lock_task_available))
@@ -655,7 +655,7 @@ class ManagementSettingsUiTest {
                         UserSettingsKeys.Device.Owner.LockTaskFeature.HOME,
                         false,
                     )
-                }
+                },
             )
     }
 
@@ -674,7 +674,7 @@ class ManagementSettingsUiTest {
                             packageName = shizukuPackageName
                             flags = ApplicationInfo.FLAG_INSTALLED
                         }
-                }
+                },
             )
         shadowOf(controller.get().packageManager)
             .addPermissionInfo(
@@ -682,7 +682,7 @@ class ManagementSettingsUiTest {
                     name = ShizukuProvider.PERMISSION
                     packageName = shizukuPackageName
                     protectionLevel = PermissionInfo.PROTECTION_NORMAL
-                }
+                },
             )
     }
 
@@ -690,7 +690,9 @@ class ManagementSettingsUiTest {
         assertNoText(message(R.string.ui_save))
         assertText(message(R.string.ui_close))
         assertTrue(
-            nodes().any { it.config.getOrNull(SemanticsProperties.Disabled) != null }
+            nodes().any {
+                it.config.getOrNull(SemanticsProperties.Disabled) != null
+            },
         )
     }
 
@@ -712,7 +714,7 @@ class ManagementSettingsUiTest {
             assertTrue(
                 node.config[SemanticsActions.GetTextLayoutResult]
                     .action!!
-                    .invoke(results)
+                    .invoke(results),
             )
             assertEquals(value, expected, results.single().layoutInput.style.color)
         }

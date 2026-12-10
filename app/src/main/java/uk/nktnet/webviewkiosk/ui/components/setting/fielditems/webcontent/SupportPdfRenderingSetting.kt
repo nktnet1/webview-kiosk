@@ -126,7 +126,7 @@ fun SupportPdfRenderingSetting() {
                                     stringResource(R.string.ui_downloading_pdf_js)
                                 } else {
                                     stringResource(
-                                        R.string.ui_download_pdf_js_assets
+                                        R.string.ui_download_pdf_js_assets,
                                     )
                                 },
                             textAlign = TextAlign.Center,
@@ -137,7 +137,7 @@ fun SupportPdfRenderingSetting() {
                         text =
                             stringResource(
                                 R.string
-                                    .ui_pdf_rendering_cannot_be_used_until_pdf_js_assets_are_d
+                                    .ui_pdf_rendering_cannot_be_used_until_pdf_js_assets_are_d,
                             ),
                         modifier = Modifier.padding(top = 6.dp),
                         color = MaterialTheme.colorScheme.error,

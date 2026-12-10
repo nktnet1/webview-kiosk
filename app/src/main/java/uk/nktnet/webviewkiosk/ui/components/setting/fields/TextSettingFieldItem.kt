@@ -165,7 +165,7 @@ fun TextSettingFieldItem(
                                     KeyboardType.Password
                                 } else {
                                     KeyboardType.Text
-                                }
+                                },
                         ),
                     onValueChange = {
                         draftValue = it
@@ -214,7 +214,7 @@ fun TextSettingFieldItem(
                                     Icon(
                                         painter =
                                             painterResource(
-                                                R.drawable.baseline_clear_24
+                                                R.drawable.baseline_clear_24,
                                             ),
                                         contentDescription =
                                             stringResource(R.string.ui_clear),
@@ -260,12 +260,12 @@ fun TextSettingFieldItem(
                                     draftValue = pasteData
                                     draftError = !validator(pasteData)
                                 }
-                            }
+                            },
                         ) {
                             Icon(
                                 painter =
                                     painterResource(
-                                        R.drawable.outline_content_paste_24
+                                        R.drawable.outline_content_paste_24,
                                     ),
                                 contentDescription =
                                     stringResource(R.string.ui_paste),

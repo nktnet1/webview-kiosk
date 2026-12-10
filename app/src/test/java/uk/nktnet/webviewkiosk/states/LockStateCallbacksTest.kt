@@ -107,7 +107,7 @@ class LockStateCallbacksTest {
                     ActivityManager.LOCK_TASK_MODE_NONE
                 } else {
                     ActivityManager.LOCK_TASK_MODE_LOCKED
-                }
+                },
             )
             shadow.afterRead = {
                 shadow.setLockTaskModeState(nextState)

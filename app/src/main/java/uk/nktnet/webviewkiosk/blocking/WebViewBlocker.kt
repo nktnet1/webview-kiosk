@@ -24,7 +24,7 @@ internal object WebViewBlocker {
                     WebViewBlocker::class
                         .java
                         .getResourceAsStream(
-                            "/adblock/ubo/${response.resourcePath}"
+                            "/adblock/ubo/${response.resourcePath}",
                         )!!
                         .use { it.readBytes() }
                 }

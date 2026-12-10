@@ -95,7 +95,7 @@ internal object ResponseScriptlets {
                                     "propsToMatch" ->
                                         optionValue.isNotEmpty() &&
                                             !ScriptletParser.requestMatch(
-                                                optionValue
+                                                optionValue,
                                             )
                                     "stackToMatch" ->
                                         !ScriptletParser.pattern(optionValue)

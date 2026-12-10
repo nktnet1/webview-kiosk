@@ -69,7 +69,7 @@ class SettingsAboutScreenTest {
         val activity = controller.get()
         shadowOf(activity.getSystemService(DevicePolicyManager::class.java))
             .setProfileOwner(
-                ComponentName(activity, WebviewKioskAdminReceiver::class.java)
+                ComponentName(activity, WebviewKioskAdminReceiver::class.java),
             )
         shadowOf(activity.getSystemService(ActivityManager::class.java))
             .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_PINNED)
@@ -152,17 +152,17 @@ class SettingsAboutScreenTest {
         }
         assertTrue(
             node(message(R.string.about_device_android_version)).positionInRoot.y >
-                deviceTop
+                deviceTop,
         )
     }
 
     @Test
     fun managementValuesAreReadableWithoutChangingTheRemoteApi() {
         assertFalse(
-            nodes().any { "ProfileOwner" in text(it) || "FullUser" in text(it) }
+            nodes().any { "ProfileOwner" in text(it) || "FullUser" in text(it) },
         )
         assertTrue(
-            nodes().any { message(R.string.ui_management_full_user) in text(it) }
+            nodes().any { message(R.string.ui_management_full_user) in text(it) },
         )
         assertEquals(
             3,

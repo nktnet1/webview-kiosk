@@ -84,7 +84,7 @@ class CookieScriptletTest {
         assertEquals(
             ScriptletParser.parse("+js(set-cookie, consent, true)"),
             ScriptletParser.parse(
-                "+js(set-cookie, consent, true, /, dontOverwrite, 0, reload, 0)"
+                "+js(set-cookie, consent, true, /, dontOverwrite, 0, reload, 0)",
             ),
         )
     }
@@ -101,7 +101,7 @@ class CookieScriptletTest {
         val exception =
             FilterSource(
                 "safe.site.example#@#+js(trusted-set-cookie, token, abc=, 1year, /, " +
-                    "dontOverwrite, 1, reload, 1, domain, .site.example)"
+                    "dontOverwrite, 1, reload, 1, domain, .site.example)",
             )
         val first = KotlinFilterEngine(file)
         first.replaceSources(listOf(source, exception)) {}
@@ -157,13 +157,13 @@ class CookieScriptletTest {
             ScriptletParser.parse(
                 $$"+js(trusted-set-cookie, token, $now$-$currentDate$-$currentISODate$, 1day)",
                 true,
-            )
+            ),
         )
         assertNull(ScriptletParser.parse("+js(set-cookie, token, arbitrary)"))
         assertNull(
             ScriptletParser.parse(
-                "+js(set-cookie, token, true, , domain, example.com)"
-            )
+                "+js(set-cookie, token, true, , domain, example.com)",
+            ),
         )
     }
 }

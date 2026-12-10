@@ -30,7 +30,7 @@ fun KioskControlPanelRegionSetting() {
         },
         validationMessage =
             stringResource(
-                R.string.ui_the_kiosk_control_panel_needs_a_way_to_open_you_cannot
+                R.string.ui_the_kiosk_control_panel_needs_a_way_to_open_you_cannot,
             ),
         itemText = {
             if (

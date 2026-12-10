@@ -205,7 +205,9 @@ class ClientCertificateInstallerTest {
         installer.openPicker()
         assertEquals(
             listOf(
-                context.getString(R.string.ui_unable_to_open_certificate_file_picker)
+                context.getString(
+                    R.string.ui_unable_to_open_certificate_file_picker,
+                ),
             ),
             messages,
         )

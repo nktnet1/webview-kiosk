@@ -127,7 +127,7 @@ internal object JsonEditing {
             require(parser.text.startsWith(";$", parser.position))
             parser.position++
             guards.add(
-                JsonArray(listOf(JsonArray(path), bounds.first, bounds.second))
+                JsonArray(listOf(JsonArray(path), bounds.first, bounds.second)),
             )
             path = parser.path(0)
             require(path.isNotEmpty() || parser.position > 0)
@@ -178,7 +178,7 @@ internal object JsonEditing {
                                 "execScript",
                                 "setTimeout",
                                 "setInterval",
-                            )
+                            ),
                 )
             }
             if (operator == "repl") {
@@ -186,24 +186,24 @@ internal object JsonEditing {
                 require(
                     json.keys.all {
                         it in setOf("regex", "pattern", "flags", "replacement")
-                    }
+                    },
                 )
                 require(
                     json["replacement"] is JsonPrimitive &&
-                        (json["replacement"] as JsonPrimitive).isString
+                        (json["replacement"] as JsonPrimitive).isString,
                 )
                 val pattern = json["regex"] as? JsonPrimitive
                 val literal = json["pattern"] as? JsonPrimitive
                 val flags = (json["flags"] as? JsonPrimitive)?.content.orEmpty()
                 require(pattern?.isString == true || literal?.isString == true)
                 require(
-                    flags.all { it in "gims" } && flags.toSet().size == flags.length
+                    flags.all { it in "gims" } && flags.toSet().size == flags.length,
                 )
                 require(
                     pattern == null ||
                         AdvancedScriptlets.replacementPattern(
-                            "/${pattern.content}/$flags"
-                        )
+                            "/${pattern.content}/$flags",
+                        ),
                 )
             }
             mutation = JsonArray(listOf(JsonPrimitive(operator), json))
@@ -215,7 +215,7 @@ internal object JsonEditing {
                     JsonArray(guards),
                     mutation,
                     JsonPrimitive(parser.extensions),
-                )
+                ),
             )
             .toString()
     }
@@ -264,7 +264,7 @@ internal object JsonEditing {
             require(end > position)
             val raw = text.substring(position + 1, end)
             require(
-                Regex("[0-9]{1,7}|[0-9]{1,7},[0-9]{0,7}|,[0-9]{1,7}").matches(raw)
+                Regex("[0-9]{1,7}|[0-9]{1,7},[0-9]{0,7}|,[0-9]{1,7}").matches(raw),
             )
             val minimum = raw.substringBefore(',').toIntOrNull() ?: 0
             val maximum =
@@ -305,7 +305,7 @@ internal object JsonEditing {
                         mapOf(
                             "regex" to JsonPrimitive(source),
                             "flags" to JsonPrimitive(flags),
-                        )
+                        ),
                     )
                 }
             }
@@ -348,7 +348,9 @@ internal object JsonEditing {
             }
             val match =
                 requireNotNull(
-                    names.find(text, position)?.takeIf { it.range.first == position }
+                    names.find(text, position)?.takeIf {
+                        it.range.first == position
+                    },
                 )
             position += match.value.length
             require(match.value !in forbidden)
@@ -393,7 +395,7 @@ internal object JsonEditing {
                             JsonNull
                         }
                     return JsonObject(
-                        mapOf("slice" to JsonArray(listOf(first, last, step)))
+                        mapOf("slice" to JsonArray(listOf(first, last, step))),
                     )
                 }
                 position = start
@@ -481,10 +483,10 @@ internal object JsonEditing {
                                 "!"
                             } else {
                                 "()"
-                            }
+                            },
                         ),
                         nested,
-                    )
+                    ),
                 )
             }
             val start = position
@@ -520,7 +522,7 @@ internal object JsonEditing {
                     JsonPrimitive(operator),
                     value,
                     JsonPrimitive(root),
-                )
+                ),
             )
         }
 
@@ -573,8 +575,8 @@ internal object JsonEditing {
                             JsonPrimitive(recursive),
                             JsonArray(selectors),
                             filter,
-                        )
-                    )
+                        ),
+                    ),
                 )
             }
             return output

@@ -27,7 +27,7 @@ internal data class MqttDiscoveryRegistration(
                 parentColumns = ["brokerKey", "topic"],
                 childColumns = ["brokerKey", "topic"],
                 onDelete = ForeignKey.CASCADE,
-            )
+            ),
         ],
 )
 internal data class MqttDiscoveryComponent(
@@ -40,17 +40,17 @@ internal data class MqttDiscoveryComponent(
 @Dao
 internal interface MqttDiscoveryDao {
     @Query(
-        "SELECT topic FROM mqtt_discovery_registrations WHERE brokerKey = :brokerKey ORDER BY topic"
+        "SELECT topic FROM mqtt_discovery_registrations WHERE brokerKey = :brokerKey ORDER BY topic",
     )
     fun topics(brokerKey: String): List<String>
 
     @Query(
-        "SELECT * FROM mqtt_discovery_registrations WHERE brokerKey = :brokerKey AND topic = :topic"
+        "SELECT * FROM mqtt_discovery_registrations WHERE brokerKey = :brokerKey AND topic = :topic",
     )
     fun registration(brokerKey: String, topic: String): MqttDiscoveryRegistration?
 
     @Query(
-        "SELECT * FROM mqtt_discovery_components WHERE brokerKey = :brokerKey AND topic = :topic ORDER BY componentId"
+        "SELECT * FROM mqtt_discovery_components WHERE brokerKey = :brokerKey AND topic = :topic ORDER BY componentId",
     )
     fun components(brokerKey: String, topic: String): List<MqttDiscoveryComponent>
 
@@ -58,19 +58,19 @@ internal interface MqttDiscoveryDao {
     fun register(row: MqttDiscoveryRegistration)
 
     @Query(
-        "UPDATE mqtt_discovery_registrations SET catalogKnown = :known WHERE brokerKey = :brokerKey AND topic = :topic"
+        "UPDATE mqtt_discovery_registrations SET catalogKnown = :known WHERE brokerKey = :brokerKey AND topic = :topic",
     )
     fun setCatalogKnown(brokerKey: String, topic: String, known: Boolean)
 
     @Insert fun insertComponents(rows: List<MqttDiscoveryComponent>)
 
     @Query(
-        "DELETE FROM mqtt_discovery_components WHERE brokerKey = :brokerKey AND topic = :topic"
+        "DELETE FROM mqtt_discovery_components WHERE brokerKey = :brokerKey AND topic = :topic",
     )
     fun deleteComponents(brokerKey: String, topic: String)
 
     @Query(
-        "DELETE FROM mqtt_discovery_registrations WHERE brokerKey = :brokerKey AND topic = :topic"
+        "DELETE FROM mqtt_discovery_registrations WHERE brokerKey = :brokerKey AND topic = :topic",
     )
     fun deleteRegistration(brokerKey: String, topic: String)
 }

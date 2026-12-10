@@ -29,7 +29,7 @@ class CompiledFilterCacheTest {
             listOf(
                 $$"||ads.example^$script,domain=site.example\n" +
                     "site.example##.advert\n" +
-                    "site.example##+js(json-prune-fetch-response, ads)"
+                    "site.example##+js(json-prune-fetch-response, ads)",
             )
         KotlinFilterEngine(file).replace(lists)
         val restored = KotlinFilterEngine(file)
@@ -134,7 +134,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -142,7 +142,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -150,7 +150,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "script",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -158,7 +158,7 @@ class CompiledFilterCacheTest {
                 "https://safe.site.example/",
                 "script",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -166,7 +166,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "script",
                 "POST",
-            )
+            ),
         )
         assertEquals(
             listOf(".sponsor"),
@@ -195,7 +195,7 @@ class CompiledFilterCacheTest {
                     $$"*$image,from=publisher.*,denyallow=trusted.example\n" +
                     "publisher.*##.ad:has-text(Sponsored)\n" +
                     "publisher.*#@#.ad:has-text(Sponsored)\n" +
-                    "publisher.*##.banner:remove()"
+                    "publisher.*##.banner:remove()",
             )
         val file = File(folder.root, "advanced.bin")
         val cache = CompiledFilterCache(file)
@@ -240,7 +240,7 @@ class CompiledFilterCacheTest {
                     $$"*$script,redirect-rule=noopjs,domain=site.example\n" +
                     "site.example##.ad:style(height: 1px !important)\n" +
                     "site.example##a:remove-attr(href)\n" +
-                    "site.example##.sponsor:upward(.container > div)"
+                    "site.example##.sponsor:upward(.container > div)",
             )
         val file = File(folder.root, "rules.bin")
         val original = KotlinFilterEngine(file).also { it.replace(lists) }
@@ -278,7 +278,7 @@ class CompiledFilterCacheTest {
         val file = File(folder.root, "compiled.bin")
         val cache = CompiledFilterCache(file)
         assertFalse(
-            cache.key(listOf("ab", "c")).contentEquals(cache.key(listOf("a", "bc")))
+            cache.key(listOf("ab", "c")).contentEquals(cache.key(listOf("a", "bc"))),
         )
         val engine = KotlinFilterEngine(file)
         engine.replace(listOf("||old.example^", "@@||old.example^"))
@@ -291,7 +291,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -299,7 +299,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         // Dropping a disabled exception list must also invalidate the previous
         // snapshot.
@@ -310,7 +310,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
     }
 
@@ -347,7 +347,7 @@ class CompiledFilterCacheTest {
                     "https://site.example/",
                     "other",
                     "GET",
-                )
+                ),
             )
             assertNotNull(cache.read(cache.key(lists)))
         }
@@ -418,7 +418,7 @@ class CompiledFilterCacheTest {
                         .map {
                             "publisher$it.${"x".repeat(55)}.${"y".repeat(55)}.example"
                         }
-                        .toSet()
+                        .toSet(),
             )
         val unique =
             (0..17_000).map { CosmeticRule(".unique-$it", DomainScope.ANY, false) }
@@ -468,7 +468,7 @@ class CompiledFilterCacheTest {
                     "." + "x".repeat(CacheStringWriter.MAX_LENGTH),
                     DomainScope.ANY,
                     exception = false,
-                )
+                ),
             )
 
         // Cache serialization is optional and must not reject the compiled rules.
@@ -517,7 +517,7 @@ class CompiledFilterCacheTest {
                                 2
                             } else {
                                 1
-                            }
+                            },
                 )
             }
         }
@@ -553,7 +553,7 @@ class CompiledFilterCacheTest {
         file.writeBytes(
             intact.copyOf().apply {
                 this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte()
-            }
+            },
         )
         assertNull(cache.read(key, onTimings = restoreTimings::add))
 
@@ -605,7 +605,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "image",
                 "GET",
-            )
+            ),
         )
         assertEquals(
             original.cosmeticSelectors(
@@ -667,7 +667,7 @@ class CompiledFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
     }
 }

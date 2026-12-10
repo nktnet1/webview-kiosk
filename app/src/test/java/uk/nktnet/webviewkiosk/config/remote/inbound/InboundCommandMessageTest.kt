@@ -27,7 +27,7 @@ class InboundCommandMessageTest {
                     "futureField": true
                 }
                 """
-                    .trimIndent()
+                    .trimIndent(),
             )
 
         assertTrue(command is InboundGoToUrlCommand)
@@ -50,7 +50,7 @@ class InboundCommandMessageTest {
                     "command": "refresh",
                 }
                 """
-                    .trimIndent()
+                    .trimIndent(),
             )
 
         assertTrue(command is InboundRefreshCommand)
@@ -72,7 +72,7 @@ class InboundCommandMessageTest {
             )) {
             assertThrows(SerializationException::class.java) {
                 InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                    payload
+                    payload,
                 )
             }
         }
@@ -82,7 +82,7 @@ class InboundCommandMessageTest {
     fun setVolumeCarriesTheRequestedPercentage() {
         val command =
             InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                """{"command":"set_volume","data":{"volume":40},"wakeScreen":true}"""
+                """{"command":"set_volume","data":{"volume":40},"wakeScreen":true}""",
             )
 
         assertTrue(command is InboundSetVolumeCommand)
@@ -96,14 +96,14 @@ class InboundCommandMessageTest {
     fun notifyDefaultsAndPriorityAliasesRemainCompatible() {
         val defaultCommand =
             InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                """{"command":"notify"}"""
+                """{"command":"notify"}""",
             ) as InboundNotifyCommand
         assertEquals(InboundNotifyCommand.NotifyData(), defaultCommand.data)
 
         for (priority in listOf("HIGH", "high", "High", "1")) {
             val command =
                 InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                    """{"command":"notify","data":{"priority":"$priority"}}"""
+                    """{"command":"notify","data":{"priority":"$priority"}}""",
                 ) as InboundNotifyCommand
             assertEquals(
                 priority,
@@ -133,7 +133,7 @@ class InboundCommandMessageTest {
         assertEquals(
             original,
             InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                encoded
+                encoded,
             ),
         )
     }

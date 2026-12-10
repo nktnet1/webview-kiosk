@@ -56,7 +56,7 @@ internal data class ParameterRemoval(val text: String) {
                 val input = name + "=" + decodeValue(rawValue)
                 if (
                     !budget.consume(
-                        (input.length + 1) * maxOf(1, expression.programSize() / 4)
+                        (input.length + 1) * maxOf(1, expression.programSize() / 4),
                     )
                 ) {
                     return false

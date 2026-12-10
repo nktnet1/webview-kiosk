@@ -24,7 +24,7 @@ object SearchSuggestionEngine {
         mapOf(
             SearchSuggestionEngineOption.GOOGLE to
                 SearchEngineInterface(
-                    "https://suggestqueries.google.com/complete/search?client=firefox&q="
+                    "https://suggestqueries.google.com/complete/search?client=firefox&q=",
                 ) { response ->
                     val jsonArray = JSONArray(response)
                     val suggestionsArray = jsonArray.getJSONArray(1)
@@ -41,7 +41,7 @@ object SearchSuggestionEngine {
                 },
             SearchSuggestionEngineOption.YAHOO to
                 SearchEngineInterface(
-                    "https://api.search.yahoo.com/sugg/gossip/gossip-in-ura?output=sd1&command="
+                    "https://api.search.yahoo.com/sugg/gossip/gossip-in-ura?output=sd1&command=",
                 ) { response ->
                     val jsonObject = org.json.JSONObject(response)
                     val suggestionsArray = jsonObject.getJSONArray("r")
@@ -57,7 +57,7 @@ object SearchSuggestionEngine {
         return httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException(
-                    "Search suggestion request failed with HTTP ${response.code}"
+                    "Search suggestion request failed with HTTP ${response.code}",
                 )
             }
             response.body.string()

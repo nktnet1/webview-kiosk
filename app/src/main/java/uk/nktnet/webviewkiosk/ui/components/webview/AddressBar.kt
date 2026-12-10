@@ -211,7 +211,7 @@ fun AddressBar(
                         context.getString(R.string.ui_page_url),
                         currentUrl,
                     )
-                    .toClipEntry()
+                    .toClipEntry(),
             )
         }
     }
@@ -239,8 +239,8 @@ fun AddressBar(
                         TextRange(
                             start = 0,
                             end = urlBarText.text.length,
-                        )
-                )
+                        ),
+                ),
             )
         }
     }
@@ -292,12 +292,12 @@ fun AddressBar(
                                     modifier = Modifier.padding(start = 8.dp),
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_back_24
+                                            R.drawable.baseline_arrow_back_24,
                                         ),
                                     contentDescription =
                                         stringResource(
                                             WebviewControlActionOption.BACK
-                                                .displayLabelRes
+                                                .displayLabelRes,
                                         ),
                                 )
                             }
@@ -319,12 +319,12 @@ fun AddressBar(
                                     modifier = Modifier.padding(end = 8.dp),
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_forward_24
+                                            R.drawable.baseline_arrow_forward_24,
                                         ),
                                     contentDescription =
                                         stringResource(
                                             WebviewControlActionOption.FORWARD
-                                                .displayLabelRes
+                                                .displayLabelRes,
                                         ),
                                 )
                             }
@@ -531,7 +531,7 @@ fun AddressBar(
                     modifier =
                         Modifier.weight(1f).fillMaxHeight().clickable(
                             onClickLabel =
-                                stringResource(R.string.ui_enter_a_replacement_url)
+                                stringResource(R.string.ui_enter_a_replacement_url),
                         ) {
                             pastedOversizedUrl = false
                             replacingOversizedUrl = true
@@ -612,7 +612,7 @@ fun AddressBar(
                             if (urlBarText.text.isNotBlank()) {
                                 submitSearch()
                             }
-                        }
+                        },
                     ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox = { innerTextField ->
@@ -623,7 +623,7 @@ fun AddressBar(
                                 .border(
                                     1.dp,
                                     MaterialTheme.colorScheme.onSurface.copy(
-                                        alpha = 0.5f
+                                        alpha = 0.5f,
                                     ),
                                     RoundedCornerShape(50),
                                 )
@@ -641,12 +641,12 @@ fun AddressBar(
                                             oversizedUrl && pastedOversizedUrl ->
                                                 stringResource(
                                                     R.string
-                                                        .ui_long_url_ready_press_search
+                                                        .ui_long_url_ready_press_search,
                                                 )
                                             oversizedUrl ->
                                                 stringResource(
                                                     R.string
-                                                        .ui_enter_a_replacement_url
+                                                        .ui_enter_a_replacement_url,
                                                 )
                                             else ->
                                                 stringResource(R.string.ui_search)
@@ -720,7 +720,7 @@ fun AddressBar(
             Box(
                 modifier =
                     Modifier.padding(2.dp)
-                        .offset(x = userSettings.addressBarSize.paddingDp / 4)
+                        .offset(x = userSettings.addressBarSize.paddingDp / 4),
             ) {
                 IconButton(
                     onClick = {

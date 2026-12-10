@@ -105,7 +105,7 @@ class MqttDiscoveryRepositoryTest {
         assertEquals(emptyList<String>(), repository.topics("broker") { true })
         withContext(Dispatchers.IO) {
             database.openHelper.writableDatabase.execSQL(
-                "CREATE TRIGGER reject_registration BEFORE INSERT ON mqtt_discovery_registrations BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+                "CREATE TRIGGER reject_registration BEFORE INSERT ON mqtt_discovery_registrations BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
             )
         }
         val failed = runCatching {
@@ -115,7 +115,7 @@ class MqttDiscoveryRepositoryTest {
         assertEquals(emptyList<String>(), repository.topics("broker") { true })
         withContext(Dispatchers.IO) {
             database.openHelper.writableDatabase.execSQL(
-                "DROP TRIGGER reject_registration"
+                "DROP TRIGGER reject_registration",
             )
         }
         repository.prepare("broker", "topic", current) { true }

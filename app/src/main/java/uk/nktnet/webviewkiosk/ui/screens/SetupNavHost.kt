@@ -55,7 +55,7 @@ internal fun SetupNavHost(
         remember(navController) {
             runCatching { navController.graph }.getOrNull()
                 ?: navController.createGraph(
-                    startDestination = Screen.WebView.route
+                    startDestination = Screen.WebView.route,
                 ) {
                     composable(Screen.WebView.route) { entry ->
                         WebViewRootDestination(entry, webViewContent)
@@ -84,14 +84,14 @@ internal fun SetupNavHost(
                                                 id = id,
                                                 onConsumed = {
                                                     entry.savedStateHandle.set<
-                                                        String?
+                                                        String?,
                                                     >(
                                                         SETTINGS_SEARCH_TARGET_KEY,
                                                         null,
                                                     )
                                                 },
                                             )
-                                        }
+                                        },
                                 ) {
                                     page.content(navController)
                                 }

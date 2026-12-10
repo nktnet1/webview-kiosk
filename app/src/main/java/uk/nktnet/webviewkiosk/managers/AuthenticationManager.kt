@@ -271,7 +271,7 @@ object AuthenticationManager {
                     if (onReauthenticated == null) {
                         _resultState.value =
                             AuthenticationResult.AuthenticationError(
-                                "Activity is null"
+                                "Activity is null",
                             )
                     }
                     return null
@@ -433,13 +433,13 @@ object AuthenticationManager {
                         super.onAuthenticationFailed()
                         if (pendingAuthentication === pending) {
                             pending.onVerificationFailed?.invoke(
-                                ReauthenticationFailure.ATTEMPT_FAILED
+                                ReauthenticationFailure.ATTEMPT_FAILED,
                             )
                         }
                     }
 
                     override fun onAuthenticationSucceeded(
-                        result: BiometricPrompt.AuthenticationResult
+                        result: BiometricPrompt.AuthenticationResult,
                     ) {
                         super.onAuthenticationSucceeded(result)
                         handleAuthSuccess(pending)

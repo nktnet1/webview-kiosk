@@ -411,7 +411,7 @@ class NativeGpsBridgeTest {
 
     @Test
     @SuppressLint(
-        "RequiresFeature"
+        "RequiresFeature",
     ) // Construct a binary message without a live WebView.
     fun malformedAndOversizedMessagesAreIgnored() {
         val previous = reply.messages.toList()
@@ -483,7 +483,7 @@ class NativeGpsBridgeTest {
     ) {
         bridge.receive(
             WebMessageCompat(
-                payload.put("type", type).put("token", sessionToken).toString()
+                payload.put("type", type).put("token", sessionToken).toString(),
             ),
             Uri.parse(origin),
             true,

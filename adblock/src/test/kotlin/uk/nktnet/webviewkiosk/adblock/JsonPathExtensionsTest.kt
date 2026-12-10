@@ -129,7 +129,7 @@ class JsonPathExtensionsTest {
             assertNull(query, JsonEditing.compile(query))
         }
         assertNull(
-            JsonEditing.compile("$[?" + "(".repeat(20) + "@" + ")".repeat(20) + "]")
+            JsonEditing.compile("$[?" + "(".repeat(20) + "@" + ")".repeat(20) + "]"),
         )
         for (method in
             listOf("eval", "Function", "execScript", "setTimeout", "setInterval")) {
@@ -152,7 +152,7 @@ class JsonPathExtensionsTest {
         assertEquals(original.scriptletInjection(), restored.scriptletInjection())
         val instruction = restored.scriptlets("https://site.example/").single()
         assertNull(
-            ScriptletParser.validated(instruction.type, instruction.arguments)
+            ScriptletParser.validated(instruction.type, instruction.arguments),
         )
         val tampered = instruction.arguments.toMutableList().apply { this[1] = "[]" }
         assertNull(ScriptletParser.validated(instruction.type, tampered, true))

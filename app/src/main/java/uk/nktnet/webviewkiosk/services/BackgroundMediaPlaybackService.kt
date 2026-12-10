@@ -77,7 +77,7 @@ class BackgroundMediaPlaybackService : Service() {
             MediaSession(this, TAG).apply {
                 setFlags(
                     MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
-                        MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+                        MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
                 )
                 setCallback(
                     object : MediaSession.Callback() {
@@ -149,7 +149,7 @@ class BackgroundMediaPlaybackService : Service() {
                                 ACTION_NEXT_UNAVAILABLE -> Unit
                             }
                         }
-                    }
+                    },
                 )
                 isActive = true
             }
@@ -292,7 +292,7 @@ class BackgroundMediaPlaybackService : Service() {
                 builder.addCustomAction(
                     ACTION_PREVIOUS_UNAVAILABLE,
                     getString(
-                        R.string.notification_background_media_previous_unavailable
+                        R.string.notification_background_media_previous_unavailable,
                     ),
                     R.drawable.media_previous_disabled,
                 )
@@ -301,7 +301,7 @@ class BackgroundMediaPlaybackService : Service() {
                 builder.addCustomAction(
                     ACTION_NEXT_UNAVAILABLE,
                     getString(
-                        R.string.notification_background_media_next_unavailable
+                        R.string.notification_background_media_next_unavailable,
                     ),
                     R.drawable.media_next_disabled,
                 )
@@ -336,7 +336,7 @@ class BackgroundMediaPlaybackService : Service() {
                         0f
                     },
                 )
-                .build()
+                .build(),
         )
     }
 
@@ -393,7 +393,7 @@ class BackgroundMediaPlaybackService : Service() {
             .setContentTitle(
                 info.title.ifBlank {
                     getString(R.string.notification_background_media_title)
-                }
+                },
             )
             .setContentText(
                 if (info.buffering) {
@@ -409,7 +409,7 @@ class BackgroundMediaPlaybackService : Service() {
                             getString(R.string.notification_background_media_paused)
                         }
                     }
-                }
+                },
             )
             .setContentIntent(openPendingIntent)
             .setDeleteIntent(actionIntent(ACTION_STOP, 5))
@@ -422,7 +422,7 @@ class BackgroundMediaPlaybackService : Service() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(
-                Notification.FOREGROUND_SERVICE_IMMEDIATE
+                Notification.FOREGROUND_SERVICE_IMMEDIATE,
             )
         }
         var nextIndex = 0

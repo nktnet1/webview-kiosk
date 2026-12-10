@@ -108,7 +108,7 @@ fun AllowNfcSetting() {
                 Text(
                     text =
                         stringResource(
-                            R.string.ui_nfc_is_not_supported_on_this_device
+                            R.string.ui_nfc_is_not_supported_on_this_device,
                         ),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelMedium,

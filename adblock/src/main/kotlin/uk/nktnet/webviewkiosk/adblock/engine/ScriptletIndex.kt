@@ -225,7 +225,7 @@ internal class ScriptletIndex(
         require(
             data.toByteArray().size.toLong() +
                 routes.toByteArray().size +
-                instructions.toByteArray().size <= MAX_ROUTING_BYTES
+                instructions.toByteArray().size <= MAX_ROUTING_BYTES,
         ) {
             "Scriptlet routing data exceeds 16 MiB"
         }

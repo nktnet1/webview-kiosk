@@ -57,7 +57,7 @@ internal object ResourceTypes {
                     "doc" -> "document"
                     "xhr" -> "xmlhttprequest"
                     else -> name
-                }
+                },
             )
             .takeIf { it >= 0 }
             ?.let { 1 shl it }
@@ -179,7 +179,7 @@ internal object FilterParser {
                         Branch(
                             branches.lastOrNull()?.enabled != false,
                             condition(line.removePrefix("!#if ")),
-                        )
+                        ),
                     )
                 }
 
@@ -232,7 +232,7 @@ internal object FilterParser {
                 line.startsWith("!#if ") -> {
                     val active = condition(line.removePrefix("!#if "))
                     branches.addLast(
-                        Branch(branches.lastOrNull()?.enabled != false, active)
+                        Branch(branches.lastOrNull()?.enabled != false, active),
                     )
                     return@forEachIndexed
                 }
@@ -473,8 +473,8 @@ internal object FilterParser {
                     exception = false,
                     important = false,
                     hide = 0,
-                )
-            )
+                ),
+            ),
         )
     }
 
@@ -516,7 +516,7 @@ internal object FilterParser {
                         FilterSkipReason.OTHER
                     } else {
                         FilterSkipReason.NETWORK
-                    }
+                    },
             )
         } catch (error: Invalid) {
             ParsedFilter.Invalid(error.message.orEmpty())
@@ -576,11 +576,11 @@ internal object FilterParser {
                             ScriptletParser.skipReason(
                                 selector,
                                 trusted || exception,
-                            )
+                            ),
                         )
                 }
             return ParsedFilter.Scriptlet(
-                ScriptletRule(instruction, scope, exception, targets)
+                ScriptletRule(instruction, scope, exception, targets),
             )
         }
         if (
@@ -612,7 +612,7 @@ internal object FilterParser {
                 null
             }
         return ParsedFilter.Cosmetic(
-            CosmeticRule(selector, scope, exception, action)
+            CosmeticRule(selector, scope, exception, action),
         )
     }
 
@@ -1261,7 +1261,7 @@ internal object FilterParser {
                                         !trusted
                                 ) {
                                     throw Unsupported(
-                                        FilterSkipReason.SCRIPTLET_TRUST
+                                        FilterSkipReason.SCRIPTLET_TRUST,
                                     )
                                 }
                                 BlockingResponse.entries.firstOrNull {
@@ -1399,7 +1399,7 @@ internal object FilterParser {
                     partialAll = "all" in optionNames,
                 ),
                 badfilter,
-            )
+            ),
         )
     }
 

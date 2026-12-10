@@ -54,7 +54,7 @@ fun MutualTlsSetting() {
         validator = ::validateMutualTls,
         validationMessage =
             stringResource(
-                R.string.ui_use_one_unique_host_port_keychain_alias_entry_per_line
+                R.string.ui_use_one_unique_host_port_keychain_alias_entry_per_line,
             ),
         descriptionFormatter = { value ->
             val count = parseMutualTlsRules(value)?.size ?: 0
@@ -104,7 +104,7 @@ fun MutualTlsSetting() {
                                 context,
                                 context.getString(
                                     R.string
-                                        .ui_unable_to_clear_client_certificate_preferences
+                                        .ui_unable_to_clear_client_certificate_preferences,
                                 ),
                             )
                         }
@@ -113,7 +113,7 @@ fun MutualTlsSetting() {
                     Text(
                         text =
                             stringResource(
-                                R.string.ui_clear_certificate_preferences
+                                R.string.ui_clear_certificate_preferences,
                             ),
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.labelMedium,
@@ -135,7 +135,7 @@ fun MutualTlsSetting() {
                                     context,
                                     context.getString(
                                         R.string
-                                            .ui_unable_to_open_certificate_file_picker
+                                            .ui_unable_to_open_certificate_file_picker,
                                     ),
                                 )
                             }
@@ -144,7 +144,7 @@ fun MutualTlsSetting() {
                                 context,
                                 context.getString(
                                     R.string
-                                        .ui_unable_to_open_certificate_file_picker
+                                        .ui_unable_to_open_certificate_file_picker,
                                 ),
                             )
                         }

@@ -45,7 +45,7 @@ fun SettingsWebBrowsingScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -54,7 +54,7 @@ fun SettingsWebBrowsingScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         ) {
             AllowRefreshSetting()
             AllowPullToRefreshSetting()
@@ -82,7 +82,7 @@ fun SettingsWebBrowsingScreen(navController: NavController) {
                     stringResource(R.string.settings_site_permissions_description),
                 onClick = {
                     navController.navigate(
-                        Screen.SettingsWebBrowsingSitePermissions.route
+                        Screen.SettingsWebBrowsingSitePermissions.route,
                     )
                 },
             )

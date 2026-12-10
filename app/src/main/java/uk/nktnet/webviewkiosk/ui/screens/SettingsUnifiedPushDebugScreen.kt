@@ -110,7 +110,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             SettingLabel(
@@ -143,7 +143,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                                     .border(
                                         1.dp,
                                         MaterialTheme.colorScheme.onSurface.copy(
-                                            alpha = 0.5f
+                                            alpha = 0.5f,
                                         ),
                                         MaterialTheme.shapes.small,
                                     )
@@ -186,7 +186,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_clear_24
+                                            R.drawable.baseline_clear_24,
                                         ),
                                     contentDescription =
                                         stringResource(R.string.ui_clear),
@@ -206,7 +206,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                             .border(
                                 1.dp,
                                 MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = 0.5f
+                                    alpha = 0.5f,
                                 ),
                                 MaterialTheme.shapes.small,
                             ),
@@ -258,7 +258,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                                                 context,
                                                 context.getString(
                                                     R.string
-                                                        .ui_click_and_hold_to_copy_message
+                                                        .ui_click_and_hold_to_copy_message,
                                                 ),
                                             )
                                         },
@@ -269,11 +269,11 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                                                             logEntry.tag,
                                                             logEntry.message,
                                                         )
-                                                        .toClipEntry()
+                                                        .toClipEntry(),
                                                 )
                                             }
                                         },
-                                    )
+                                    ),
                         ) {
                             Text(
                                 text =
@@ -284,7 +284,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                                     ),
                                 style =
                                     MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
                                     ),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )

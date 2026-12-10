@@ -46,7 +46,7 @@ fun AppSearchBar(
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             textStyle =
                 MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
                 ),
             modifier = Modifier.weight(1f).height(43.dp),
             decorationBox = { innerTextField ->
@@ -57,7 +57,7 @@ fun AppSearchBar(
                             .border(
                                 1.dp,
                                 MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = 0.5f
+                                    alpha = 0.5f,
                                 ),
                                 MaterialTheme.shapes.small,
                             )
@@ -84,7 +84,7 @@ fun AppSearchBar(
                                     MaterialTheme.typography.bodyMedium.copy(
                                         color =
                                             MaterialTheme.colorScheme.onSurface.copy(
-                                                alpha = 0.4f
+                                                alpha = 0.4f,
                                             ),
                                         fontStyle = FontStyle.Italic,
                                     ),

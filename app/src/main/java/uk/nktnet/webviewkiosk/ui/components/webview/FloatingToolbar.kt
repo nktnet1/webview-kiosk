@@ -132,13 +132,13 @@ fun FloatingToolbar(
                                     it in bounds.minX..bounds.maxX
                                 }
                                     ?: (bounds.maxX - marginPx).coerceAtLeast(
-                                        bounds.minX
+                                        bounds.minX,
                                     ),
                                 savedY.takeIf {
                                     it in bounds.minY..bounds.maxY
                                 }
                                     ?: (bounds.maxY - marginPx).coerceAtLeast(
-                                        bounds.minY
+                                        bounds.minY,
                                     ),
                                 bounds,
                             )
@@ -146,7 +146,7 @@ fun FloatingToolbar(
                         offsetY = newY
                         visible = true
                     }
-                }
+                },
     ) {
         if (isDragging) {
             Box(
@@ -155,11 +155,11 @@ fun FloatingToolbar(
                         .blur(16.dp)
                         .background(
                             MaterialTheme.colorScheme.inverseSurface.copy(
-                                alpha = 0.1f
-                            )
+                                alpha = 0.1f,
+                            ),
                         )
                         .zIndex(0f)
-                        .border(2.dp, primaryColor)
+                        .border(2.dp, primaryColor),
             )
         }
 
@@ -176,7 +176,7 @@ fun FloatingToolbar(
                             1f
                         } else {
                             0f
-                        }
+                        },
                     )
                     .size(buttonSizeDp)
                     .drawBehind {
@@ -219,7 +219,7 @@ fun FloatingToolbar(
                             systemSettings.menuOffsetX = offsetX
                             systemSettings.menuOffsetY = offsetY
                         }
-                    }
+                    },
         ) {
             IconButton(
                 onClick = { menuExpanded = true },
@@ -229,7 +229,7 @@ fun FloatingToolbar(
                     painter = painterResource(R.drawable.baseline_build_24),
                     contentDescription =
                         stringResource(
-                            R.string.floating_toolbar_icon_content_description
+                            R.string.floating_toolbar_icon_content_description,
                         ),
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(36.dp),

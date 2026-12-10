@@ -127,7 +127,7 @@ internal class NetworkRouting(
                         tokens
                             .getOrPut(
                                 pattern.indexToken
-                                    ?: requireNotNull(rule.removeParam?.indexToken)
+                                    ?: requireNotNull(rule.removeParam?.indexToken),
                             ) {
                                 mutableListOf()
                             }

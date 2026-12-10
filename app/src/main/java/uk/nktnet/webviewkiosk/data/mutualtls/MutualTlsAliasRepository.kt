@@ -186,7 +186,7 @@ internal class MutualTlsAliasRepository(
                                 app,
                                 app.getString(
                                     R.string
-                                        .ui_remembered_client_certificate_storage_unavailable
+                                        .ui_remembered_client_certificate_storage_unavailable,
                                 ),
                             )
                         },

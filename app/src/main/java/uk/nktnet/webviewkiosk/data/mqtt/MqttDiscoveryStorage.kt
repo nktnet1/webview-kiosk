@@ -20,7 +20,7 @@ internal fun mqttDiscoveryBrokerKey(config: MqttConfig): String =
                     config.webSocketServerPath,
                     config.appInstanceId,
                 )
-                .map(::JsonPrimitive)
+                .map(::JsonPrimitive),
         )
         .toString()
 
@@ -56,15 +56,15 @@ internal class MqttDiscoveryStorage(private val database: WebviewKioskDatabase) 
                                     ?.let { raw ->
                                         runCatching {
                                             Json.decodeFromString<
-                                                Map<String, String>
+                                                Map<String, String>,
                                             >(
-                                                raw
+                                                raw,
                                             )
                                         }
                                             .getOrNull()
                                     }
                             dao.register(
-                                MqttDiscoveryRegistration(brokerKey, topic, false)
+                                MqttDiscoveryRegistration(brokerKey, topic, false),
                             )
                             if (catalog != null) {
                                 replaceCatalog(brokerKey, topic, catalog)
@@ -154,7 +154,7 @@ internal class MqttDiscoveryStorage(private val database: WebviewKioskDatabase) 
         dao.insertComponents(
             components.map { [id, platform] ->
                 MqttDiscoveryComponent(brokerKey, topic, id, platform)
-            }
+            },
         )
         dao.setCatalogKnown(brokerKey, topic, true)
     }

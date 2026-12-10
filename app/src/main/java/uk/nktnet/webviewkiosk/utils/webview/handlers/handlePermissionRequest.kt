@@ -121,14 +121,14 @@ fun handlePermissionRequest(
             title = context.getString(R.string.ui_permission_blocked)
             message = buildString {
                 appendLine(
-                    context.getString(R.string.ui_permission_blocked_host, host)
+                    context.getString(R.string.ui_permission_blocked_host, host),
                 )
                 appendLine()
                 append(
                     context.getString(
                         R.string.ui_permission_list,
                         blockedPermissions.joinToString("\n|• ") { it.name },
-                    )
+                    ),
                 )
                 if (unhandledPermissions.isNotEmpty()) {
                     appendLine()
@@ -139,7 +139,7 @@ fun handlePermissionRequest(
                         context.getString(
                             R.string.ui_permission_list,
                             unhandledPermissions.joinToString("\n• "),
-                        )
+                        ),
                     )
                 }
                 appendLine()
@@ -148,21 +148,21 @@ fun handlePermissionRequest(
                     context.getString(
                         R.string.ui_permission_disabled_or_not_granted,
                         context.getString(R.string.app_name),
-                    )
+                    ),
                 )
             }
         } else {
             title = context.getString(R.string.ui_permission_request)
             message = buildString {
                 appendLine(
-                    context.getString(R.string.ui_permission_request_host, host)
+                    context.getString(R.string.ui_permission_request_host, host),
                 )
                 appendLine()
                 append(
                     context.getString(
                         R.string.ui_permission_list,
                         allowedPermissions.joinToString("\n|• ") { it.name },
-                    )
+                    ),
                 )
                 if (unhandledPermissions.isNotEmpty()) {
                     appendLine()
@@ -173,7 +173,7 @@ fun handlePermissionRequest(
                         context.getString(
                             R.string.ui_permission_list,
                             unhandledPermissions.joinToString("\n• "),
-                        )
+                        ),
                     )
                 }
             }
@@ -212,7 +212,7 @@ fun handlePermissionRequest(
                 .setPositiveButton(context.getString(R.string.ui_allow)) { _, _ ->
                     val granted =
                         respond(
-                            allowedPermissions.map { it.resource }.toTypedArray()
+                            allowedPermissions.map { it.resource }.toTypedArray(),
                         )
                     if (granted && checkBox.isChecked) {
                         systemSettings.sitePermissions.enqueueGrant(

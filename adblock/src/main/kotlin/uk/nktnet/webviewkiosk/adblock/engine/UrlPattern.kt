@@ -328,7 +328,7 @@ internal data class UrlPattern(
             // request.
             if (
                 !budget.consume(
-                    (url.length + 1) * maxOf(1, pattern.programSize() / 4)
+                    (url.length + 1) * maxOf(1, pattern.programSize() / 4),
                 )
             ) {
                 return false

@@ -36,7 +36,7 @@ fun rememberPermissionState(
         remember(context, permission) {
             mutableStateOf(
                 ContextCompat.checkSelfPermission(context, permission) ==
-                    PackageManager.PERMISSION_GRANTED
+                    PackageManager.PERMISSION_GRANTED,
             )
         }
     var shouldShowRationale by
@@ -47,13 +47,13 @@ fun rememberPermissionState(
                         it,
                         permission,
                     )
-                } ?: false
+                } ?: false,
             )
         }
 
     val launcher =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
+            ActivityResultContracts.RequestPermission(),
         ) { isGranted ->
             granted = isGranted
             shouldShowRationale =

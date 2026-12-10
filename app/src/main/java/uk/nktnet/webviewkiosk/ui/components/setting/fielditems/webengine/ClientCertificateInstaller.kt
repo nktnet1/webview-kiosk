@@ -65,7 +65,7 @@ internal class ClientCertificateInstaller(
             phase = Phase.IDLE
             if (result.resultCode == Activity.RESULT_OK) {
                 notify(
-                    appContext.getString(R.string.ui_client_certificate_installed)
+                    appContext.getString(R.string.ui_client_certificate_installed),
                 )
             }
         }
@@ -99,9 +99,9 @@ internal class ClientCertificateInstaller(
                                     .ui_unable_to_install_client_certificate_value,
                                 e.message
                                     ?: appContext.getString(
-                                        R.string.ui_unknown_error
+                                        R.string.ui_unknown_error,
                                     ),
-                            )
+                            ),
                         )
                     }
                 }
@@ -119,8 +119,8 @@ internal class ClientCertificateInstaller(
             phase = Phase.IDLE
             notify(
                 appContext.getString(
-                    R.string.ui_unable_to_open_certificate_file_picker
-                )
+                    R.string.ui_unable_to_open_certificate_file_picker,
+                ),
             )
         }
     }
@@ -158,7 +158,7 @@ internal fun readPkcs12File(context: Context, uri: Uri): ByteArray {
 
     require(reportedSize == null || reportedSize <= MAX_PKCS12_FILE_BYTES) {
         context.getString(
-            R.string.ui_client_certificate_file_exceeds_the_10_mib_limit
+            R.string.ui_client_certificate_file_exceeds_the_10_mib_limit,
         )
     }
 
@@ -166,7 +166,7 @@ internal fun readPkcs12File(context: Context, uri: Uri): ByteArray {
         val output =
             ByteArrayOutputStream(
                 reportedSize?.coerceAtMost(MAX_PKCS12_FILE_BYTES.toLong())?.toInt()
-                    ?: 8192
+                    ?: 8192,
             )
         val buffer = ByteArray(8192)
         var totalBytes = 0
@@ -180,7 +180,7 @@ internal fun readPkcs12File(context: Context, uri: Uri): ByteArray {
             totalBytes += bytesRead
             require(totalBytes <= MAX_PKCS12_FILE_BYTES) {
                 context.getString(
-                    R.string.ui_client_certificate_file_exceeds_the_10_mib_limit
+                    R.string.ui_client_certificate_file_exceeds_the_10_mib_limit,
                 )
             }
             output.write(buffer, 0, bytesRead)
@@ -189,6 +189,6 @@ internal fun readPkcs12File(context: Context, uri: Uri): ByteArray {
         output.toByteArray()
     }
         ?: error(
-            context.getString(R.string.ui_unable_to_open_selected_certificate_file)
+            context.getString(R.string.ui_unable_to_open_selected_certificate_file),
         )
 }

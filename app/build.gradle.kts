@@ -66,7 +66,7 @@ android {
                     files(
                         tasks.named("compile${testedVariant}Kotlin").map { task ->
                             task.outputs.files
-                        }
+                        },
                     ) + it.classpath
                 it.jvmArgs(
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
@@ -165,7 +165,7 @@ if (useEnvironmentReleaseSigning) {
                     throw GradleException(
                         "Missing release signing environment variables: " +
                             missing.joinToString(", ") +
-                            ". Gradle does not load .env automatically."
+                            ". Gradle does not load .env automatically.",
                     )
                 }
             }
@@ -250,7 +250,7 @@ afterEvaluate {
             dependencies.addAll(
                 modernRuntime.allDependencies
                     .filterNot { it is ProjectDependency && it.path == project.path }
-                    .map { it.copy() }
+                    .map { it.copy() },
             )
             attributes {
                 fun <T : Any> copyAttribute(key: Attribute<T>) {
@@ -266,8 +266,8 @@ afterEvaluate {
                 substitute(module("org.robolectric:robolectric"))
                     .using(
                         module(
-                            "org.robolectric:robolectric:$legacyRobolectricVersion"
-                        )
+                            "org.robolectric:robolectric:$legacyRobolectricVersion",
+                        ),
                     )
             }
         }

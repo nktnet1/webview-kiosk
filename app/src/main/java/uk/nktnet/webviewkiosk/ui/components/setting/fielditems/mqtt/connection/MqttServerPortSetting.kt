@@ -136,7 +136,7 @@ fun MqttServerPortSetting() {
                                     if (v.toIntOrNull() == port) {
                                         MenuDefaults.itemColors(
                                             textColor =
-                                                MaterialTheme.colorScheme.primary
+                                                MaterialTheme.colorScheme.primary,
                                         )
                                     } else {
                                         MenuDefaults.itemColors()
@@ -164,7 +164,7 @@ fun MqttServerPortSetting() {
                                 stringResource(
                                     R.string.ui_mqtt_websocket_port_warning,
                                     v,
-                                )
+                                ),
                             ),
                         color = MaterialTheme.colorScheme.tertiary,
                         style = MaterialTheme.typography.bodySmall,

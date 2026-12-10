@@ -62,7 +62,7 @@ internal object FilterCompiler {
                 parseSource(FilterSource(it), MAX_RULES - total).also { rules ->
                     total += rules.totalRules
                 }
-            }
+            },
         )
     }
 
@@ -487,7 +487,7 @@ internal class CompiledFilters(
                     "http" + url.substring(2)
                 } else {
                     url
-                }
+                },
             ) ?: return BlockingResponse.ALLOW
         if (ResourceTypes.request(type) == ResourceTypes.request("document")) {
             return documentResponse(target, method)

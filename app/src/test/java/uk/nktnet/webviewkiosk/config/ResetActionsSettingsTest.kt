@@ -84,7 +84,7 @@ class ResetActionsSettingsTest {
                 .put(
                     key,
                     JSONArray(
-                        listOf("CACHE", "UNKNOWN", "cache", "SSL_PREFERENCES")
+                        listOf("CACHE", "UNKNOWN", "cache", "SSL_PREFERENCES"),
                     ),
                 )
         assertTrue(settings.importJson(input.toString()))
@@ -124,7 +124,9 @@ class ResetActionsSettingsTest {
         settings.resetActions = listOf(ResetActionOption.CACHE)
         shadowOf(restrictions)
             .setApplicationRestrictions(
-                Bundle().apply { putStringArray(key, arrayOf("HISTORY", "COOKIES")) }
+                Bundle().apply {
+                    putStringArray(key, arrayOf("HISTORY", "COOKIES"))
+                },
             )
         assertTrue(settings.isRestricted(key))
         assertEquals(
@@ -133,7 +135,7 @@ class ResetActionsSettingsTest {
         )
         settings.resetActions = emptyList()
         assertTrue(
-            settings.importJson(JSONObject().put(key, JSONArray()).toString())
+            settings.importJson(JSONObject().put(key, JSONArray()).toString()),
         )
         assertEquals(2, settings.exportJson().getJSONArray(key).length())
 

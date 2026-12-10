@@ -175,7 +175,7 @@ internal class LoopbackMqttBroker : AutoCloseable {
                             DataInputStream(ByteArrayInputStream(connect.body))
                         check(
                             readString(body) == "MQTT" &&
-                                body.readUnsignedByte() == 5
+                                body.readUnsignedByte() == 5,
                         ) {
                             "The client did not use MQTT 5"
                         }
@@ -250,7 +250,7 @@ internal class LoopbackMqttBroker : AutoCloseable {
                                 8 -> {
                                     val packetId = packetBody.readUnsignedShort()
                                     packetBody.readFully(
-                                        ByteArray(readVariableInt(packetBody))
+                                        ByteArray(readVariableInt(packetBody)),
                                     )
                                     val topics = mutableListOf<String>()
                                     val grants = mutableListOf<Byte>()
@@ -258,7 +258,7 @@ internal class LoopbackMqttBroker : AutoCloseable {
                                         topics.add(readString(packetBody))
                                         grants.add(
                                             (packetBody.readUnsignedByte() and 3)
-                                                .toByte()
+                                                .toByte(),
                                         )
                                     }
                                     send(

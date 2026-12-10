@@ -37,7 +37,7 @@ class HomeAssistantDiscovery(
      * Explicitly remove obsolete components before announcing the current controls.
      */
     fun componentRemovalPayload(
-        removedComponents: Map<String, String> = emptyMap()
+        removedComponents: Map<String, String> = emptyMap(),
     ): JsonObject = buildJsonObject {
         put(
             "device",
@@ -415,7 +415,7 @@ class HomeAssistantDiscovery(
                                 "value_template",
                                 "{{ 'offline' if $absent or $managed.get($key, true) else 'online' }}",
                             )
-                        }
+                        },
                     )
                 },
             )

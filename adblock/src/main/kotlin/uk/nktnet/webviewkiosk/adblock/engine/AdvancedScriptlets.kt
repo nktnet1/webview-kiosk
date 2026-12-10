@@ -103,7 +103,7 @@ internal object AdvancedScriptlets {
                                         value.startsWith('"') &&
                                             value.endsWith('"') &&
                                             ScriptletParser.pattern(
-                                                value.drop(1).dropLast(1)
+                                                value.drop(1).dropLast(1),
                                             ) ||
                                         value.startsWith('/') &&
                                             ScriptletParser.pattern(value)
@@ -177,7 +177,7 @@ internal object AdvancedScriptlets {
         val flags = value.substring(end + 1)
         return flags.count { it == 'g' } <= 1 &&
             ScriptletParser.pattern(
-                value.substring(0, end + 1) + flags.replace("g", "")
+                value.substring(0, end + 1) + flags.replace("g", ""),
             )
     }
 

@@ -12,6 +12,7 @@ import org.robolectric.annotation.Implements
 class ShadowOsWithRename {
     companion object {
         // Robolectric invokes this implementation reflectively.
+        @Suppress("unused")
         @JvmStatic
         @Implementation
         fun rename(oldPath: String, newPath: String) {

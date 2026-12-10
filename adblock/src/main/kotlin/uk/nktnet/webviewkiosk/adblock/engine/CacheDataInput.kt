@@ -173,7 +173,7 @@ internal class CacheStringWriter(private val output: DataOutputStream) {
                 length or 0x8000
             } else {
                 length
-            }
+            },
         )
         if (wide) {
             for (index in value.indices) {

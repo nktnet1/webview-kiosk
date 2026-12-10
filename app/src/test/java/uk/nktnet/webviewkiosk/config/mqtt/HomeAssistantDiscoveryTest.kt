@@ -82,7 +82,7 @@ class HomeAssistantDiscoveryTest {
         assertTrue(
             components.values.none {
                 it.jsonObject.getValue("platform").jsonPrimitive.content == "notify"
-            }
+            },
         )
     }
 
@@ -199,7 +199,7 @@ class HomeAssistantDiscoveryTest {
                 .replace("value | int", "40")
         val command =
             InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                rendered
+                rendered,
             )
         assertTrue(command is InboundSetVolumeCommand)
         assertEquals(40, (command as InboundSetVolumeCommand).data.volume)
@@ -229,7 +229,7 @@ class HomeAssistantDiscoveryTest {
                 }
                 val command =
                     InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                        payload
+                        payload,
                     )
                 assertEquals(setOf("instance-a"), command.targetInstances)
                 assertEquals(

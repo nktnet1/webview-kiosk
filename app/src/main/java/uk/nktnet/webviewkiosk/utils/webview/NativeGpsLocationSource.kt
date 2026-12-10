@@ -156,7 +156,7 @@ internal class NativeGpsLocationSource(
                             put("coords", coords)
                             put("timestamp", location.time)
                             put("ageMs", (now - fixAt) / 1_000_000.0)
-                        }
+                        },
                     )
                 }
 

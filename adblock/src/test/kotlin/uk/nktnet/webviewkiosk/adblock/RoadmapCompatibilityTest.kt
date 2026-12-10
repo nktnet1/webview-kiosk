@@ -48,7 +48,7 @@ class RoadmapCompatibilityTest {
                     instruction.type,
                     instruction.arguments.toMutableList().also { it[1] = "[]" },
                     true,
-                )
+                ),
             )
         }
         val cases =
@@ -66,8 +66,8 @@ class RoadmapCompatibilityTest {
                             FilterSource(
                                 "site.example##+js(trusted-json-edit, `$query`)",
                                 true,
-                            )
-                        )
+                            ),
+                        ),
                     ) {}
                     val source = engine.scriptletInjection()!!.source
                     "[${uk.nktnet.webviewkiosk.adblock.engine.ScriptletIndex.json(query)}," +
@@ -131,10 +131,12 @@ class RoadmapCompatibilityTest {
             second.unsupportedRuleCount(),
         )
         assertNull(
-            ScriptletParser.parse("+js(edit-inbound-object, app.write, nope, $.ads)")
+            ScriptletParser.parse(
+                "+js(edit-inbound-object, app.write, nope, $.ads)",
+            ),
         )
         assertNull(
-            ScriptletParser.parse("+js(edit-this-object, app.next, $.ads, before)")
+            ScriptletParser.parse("+js(edit-this-object, app.next, $.ads, before)"),
         )
         export("objects.js", first.scriptletInjection()!!.source)
     }
@@ -215,8 +217,8 @@ class RoadmapCompatibilityTest {
                 $$"|wss://ads.example/socket|$websocket,domain=frame.example\n" +
                     $$"||beacon.example^$ping,third-party\n" +
                     $$"@@||beacon.example/safe$ping\n" +
-                    $$"||ws.example^$websocket,important"
-            )
+                    $$"||ws.example^$websocket,important",
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -224,7 +226,7 @@ class RoadmapCompatibilityTest {
                 "https://frame.example/",
                 "websocket",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -232,7 +234,7 @@ class RoadmapCompatibilityTest {
                 "https://frame.example/",
                 "websocket",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -240,7 +242,7 @@ class RoadmapCompatibilityTest {
                 "https://other.example/",
                 "websocket",
                 "GET",
-            )
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -248,7 +250,7 @@ class RoadmapCompatibilityTest {
                 "https://frame.example/",
                 "websocket",
                 "GET",
-            )
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -256,7 +258,7 @@ class RoadmapCompatibilityTest {
                 "https://frame.example/",
                 "ping",
                 "POST",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -264,7 +266,7 @@ class RoadmapCompatibilityTest {
                 "https://frame.example/",
                 "ping",
                 "POST",
-            )
+            ),
         )
     }
 
@@ -277,7 +279,7 @@ class RoadmapCompatibilityTest {
             assertEquals(1, inspectFilterList(script).unsupportedRules)
             assertEquals(1, inspectFilterList(redirect).unsupportedRules)
             engine.replaceSources(
-                listOf(FilterSource("$script\n$redirect", true))
+                listOf(FilterSource("$script\n$redirect", true)),
             ) {}
             assertEquals(
                 ScriptletType.TRUSTED_RESOURCE,

@@ -78,7 +78,7 @@ class HomeAssistantCatalogTest {
                 RestrictionEntry.TYPE_CHOICE -> {
                     assertEquals("select", platform)
                     assertTrue(
-                        setting.options.contains(exported.getString(setting.key))
+                        setting.options.contains(exported.getString(setting.key)),
                     )
                 }
                 RestrictionEntry.TYPE_STRING,
@@ -129,7 +129,7 @@ class HomeAssistantCatalogTest {
                     .jsonPrimitive
                     .content
             assertTrue(
-                availability.contains("$key not in value_json.get('managed', {})")
+                availability.contains("$key not in value_json.get('managed', {})"),
             )
             if (setting.isPassword) {
                 // Passwords are deliberately absent from the public settings map.
@@ -139,31 +139,31 @@ class HomeAssistantCatalogTest {
                 )
                 assertFalse(
                     availability.contains(
-                        "$key not in value_json.get('settings', {})"
-                    )
+                        "$key not in value_json.get('settings', {})",
+                    ),
                 )
             } else {
                 assertTrue(
                     availability.contains(
-                        "$key not in value_json.get('settings', {})"
-                    )
+                        "$key not in value_json.get('settings', {})",
+                    ),
                 )
                 assertTrue(
                     entity
                         .getValue("value_template")
                         .jsonPrimitive
                         .content
-                        .contains("value_json.get('settings', {}).get($key, ")
+                        .contains("value_json.get('settings', {}).get($key, "),
                 )
                 val attributes =
                     entity.getValue("json_attributes_template").jsonPrimitive.content
                 assertTrue(
-                    attributes.contains("value_json.get('settings', {}).get($key)")
+                    attributes.contains("value_json.get('settings', {}).get($key)"),
                 )
                 assertTrue(
                     attributes.contains(
-                        "value_json.get('managed', {}).get($key, false)"
-                    )
+                        "value_json.get('managed', {}).get($key, false)",
+                    ),
                 )
             }
         }
@@ -185,8 +185,8 @@ class HomeAssistantCatalogTest {
                         "set_volume" -> "media_volume"
                         else -> it
                     }
-                }
-            )
+                },
+            ),
         )
         assertTrue(components.containsKey("kiosk_lock"))
         assertTrue(components.keys.containsAll(requestNames))
@@ -225,8 +225,8 @@ class HomeAssistantCatalogTest {
             .forEach {
                 assertTrue(
                     settings.importJson(
-                        JSONObject().put(it.key, Int.MIN_VALUE).toString()
-                    )
+                        JSONObject().put(it.key, Int.MIN_VALUE).toString(),
+                    ),
                 )
                 assertEquals(
                     it.key,
@@ -235,8 +235,8 @@ class HomeAssistantCatalogTest {
                 )
                 assertTrue(
                     settings.importJson(
-                        JSONObject().put(it.key, Int.MAX_VALUE).toString()
-                    )
+                        JSONObject().put(it.key, Int.MAX_VALUE).toString(),
+                    ),
                 )
                 assertEquals(
                     it.key,

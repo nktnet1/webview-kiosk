@@ -48,10 +48,10 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
             object : Migration(1, 2) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL(
-                        "CREATE TABLE IF NOT EXISTS `site_permissions` (`origin` TEXT NOT NULL, `resource` TEXT NOT NULL, PRIMARY KEY(`origin`, `resource`))"
+                        "CREATE TABLE IF NOT EXISTS `site_permissions` (`origin` TEXT NOT NULL, `resource` TEXT NOT NULL, PRIMARY KEY(`origin`, `resource`))",
                     )
                     db.execSQL(
-                        "CREATE TABLE IF NOT EXISTS `legacy_imports` (`name` TEXT NOT NULL, PRIMARY KEY(`name`))"
+                        "CREATE TABLE IF NOT EXISTS `legacy_imports` (`name` TEXT NOT NULL, PRIMARY KEY(`name`))",
                     )
                 }
             }
@@ -60,7 +60,7 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
             object : Migration(2, 3) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL(
-                        "CREATE TABLE IF NOT EXISTS `mutual_tls_aliases` (`siteKey` TEXT NOT NULL, `alias` TEXT NOT NULL, PRIMARY KEY(`siteKey`))"
+                        "CREATE TABLE IF NOT EXISTS `mutual_tls_aliases` (`siteKey` TEXT NOT NULL, `alias` TEXT NOT NULL, PRIMARY KEY(`siteKey`))",
                     )
                 }
             }
@@ -69,10 +69,10 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
             object : Migration(3, 4) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL(
-                        "CREATE TABLE IF NOT EXISTS `mqtt_discovery_registrations` (`brokerKey` TEXT NOT NULL, `topic` TEXT NOT NULL, `catalogKnown` INTEGER NOT NULL, PRIMARY KEY(`brokerKey`, `topic`))"
+                        "CREATE TABLE IF NOT EXISTS `mqtt_discovery_registrations` (`brokerKey` TEXT NOT NULL, `topic` TEXT NOT NULL, `catalogKnown` INTEGER NOT NULL, PRIMARY KEY(`brokerKey`, `topic`))",
                     )
                     db.execSQL(
-                        "CREATE TABLE IF NOT EXISTS `mqtt_discovery_components` (`brokerKey` TEXT NOT NULL, `topic` TEXT NOT NULL, `componentId` TEXT NOT NULL, `platform` TEXT NOT NULL, PRIMARY KEY(`brokerKey`, `topic`, `componentId`), FOREIGN KEY(`brokerKey`, `topic`) REFERENCES `mqtt_discovery_registrations`(`brokerKey`, `topic`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                        "CREATE TABLE IF NOT EXISTS `mqtt_discovery_components` (`brokerKey` TEXT NOT NULL, `topic` TEXT NOT NULL, `componentId` TEXT NOT NULL, `platform` TEXT NOT NULL, PRIMARY KEY(`brokerKey`, `topic`, `componentId`), FOREIGN KEY(`brokerKey`, `topic`) REFERENCES `mqtt_discovery_registrations`(`brokerKey`, `topic`) ON UPDATE NO ACTION ON DELETE CASCADE )",
                     )
                 }
             }

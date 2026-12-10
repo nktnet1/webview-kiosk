@@ -70,7 +70,7 @@ fun <T : Enum<T>> EnumListSettingFieldItem(
         bodyContent = {
             Column(
                 modifier =
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             ) {
                 ReorderableColumn(
                     list = items,
@@ -92,7 +92,7 @@ fun <T : Enum<T>> EnumListSettingFieldItem(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.drag_indicator_24
+                                            R.drawable.drag_indicator_24,
                                         ),
                                     contentDescription =
                                         stringResource(R.string.ui_drag_handle),
@@ -113,7 +113,7 @@ fun <T : Enum<T>> EnumListSettingFieldItem(
                             onClick = { items = getDefault() },
                             colors =
                                 ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error
+                                    containerColor = MaterialTheme.colorScheme.error,
                                 ),
                         ) {
                             Text(stringResource(R.string.ui_reset))

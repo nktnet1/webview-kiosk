@@ -107,11 +107,11 @@ fun AllowLocationSetting() {
                         } else if (!permissionState.shouldShowRationale) {
                             if (requestFine) {
                                 stringResource(
-                                    R.string.ui_request_fine_location_permission
+                                    R.string.ui_request_fine_location_permission,
                                 )
                             } else {
                                 stringResource(
-                                    R.string.ui_request_coarse_location_permission
+                                    R.string.ui_request_coarse_location_permission,
                                 )
                             }
                         } else {

@@ -106,7 +106,7 @@ class MqttDiscoveryStorageTest {
         assertEquals(mapOf("old" to "sensor"), storage.catalog(otherBroker, topic))
         assertTrue(prefs.all.isEmpty())
         assertTrue(
-            database.legacyImportDao().imported(MqttDiscoveryStorage.LEGACY_PREFS)
+            database.legacyImportDao().imported(MqttDiscoveryStorage.LEGACY_PREFS),
         )
         database.close()
         openDatabase()
@@ -203,7 +203,7 @@ class MqttDiscoveryStorageTest {
         openDatabase()
         storage.initialise(prefs)
         database.openHelper.writableDatabase.execSQL(
-            "CREATE TRIGGER reject_component BEFORE INSERT ON mqtt_discovery_components WHEN NEW.componentId = 'reject' BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+            "CREATE TRIGGER reject_component BEFORE INSERT ON mqtt_discovery_components WHEN NEW.componentId = 'reject' BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
         )
         assertThrows(Exception::class.java) {
             storage.acknowledge(
@@ -220,35 +220,35 @@ class MqttDiscoveryStorageTest {
         context.openOrCreateDatabase(DB_NAME, Context.MODE_PRIVATE, null).use { old
             ->
             old.execSQL(
-                "CREATE TABLE `history_entries` (`position` INTEGER NOT NULL, `id` TEXT NOT NULL, `url` TEXT NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`position`))"
+                "CREATE TABLE `history_entries` (`position` INTEGER NOT NULL, `id` TEXT NOT NULL, `url` TEXT NOT NULL, `visitedAt` INTEGER NOT NULL, PRIMARY KEY(`position`))",
             )
             old.execSQL(
-                "CREATE TABLE `history_state` (`singleton` INTEGER NOT NULL, `currentPosition` INTEGER, `currentIndex` INTEGER NOT NULL, `count` INTEGER NOT NULL, PRIMARY KEY(`singleton`))"
+                "CREATE TABLE `history_state` (`singleton` INTEGER NOT NULL, `currentPosition` INTEGER, `currentIndex` INTEGER NOT NULL, `count` INTEGER NOT NULL, PRIMARY KEY(`singleton`))",
             )
             old.execSQL(
-                "CREATE TABLE `site_permissions` (`origin` TEXT NOT NULL, `resource` TEXT NOT NULL, PRIMARY KEY(`origin`, `resource`))"
+                "CREATE TABLE `site_permissions` (`origin` TEXT NOT NULL, `resource` TEXT NOT NULL, PRIMARY KEY(`origin`, `resource`))",
             )
             old.execSQL(
-                "CREATE TABLE `legacy_imports` (`name` TEXT NOT NULL, PRIMARY KEY(`name`))"
+                "CREATE TABLE `legacy_imports` (`name` TEXT NOT NULL, PRIMARY KEY(`name`))",
             )
             old.execSQL(
-                "CREATE TABLE `mutual_tls_aliases` (`siteKey` TEXT NOT NULL, `alias` TEXT NOT NULL, PRIMARY KEY(`siteKey`))"
+                "CREATE TABLE `mutual_tls_aliases` (`siteKey` TEXT NOT NULL, `alias` TEXT NOT NULL, PRIMARY KEY(`siteKey`))",
             )
             old.execSQL(
-                "CREATE TABLE room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)"
+                "CREATE TABLE room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
             )
             old.execSQL(
-                "INSERT INTO room_master_table VALUES(42, 'de325b4f2f46cfc93e39d544d5a6cc0e')"
+                "INSERT INTO room_master_table VALUES(42, 'de325b4f2f46cfc93e39d544d5a6cc0e')",
             )
             old.execSQL(
-                "INSERT INTO history_entries VALUES(8, 'saved', 'https://example.com', 102)"
+                "INSERT INTO history_entries VALUES(8, 'saved', 'https://example.com', 102)",
             )
             old.execSQL("INSERT INTO history_state VALUES(0, 8, 0, 1)")
             old.execSQL(
-                "INSERT INTO site_permissions VALUES('https://example.com', 'camera')"
+                "INSERT INTO site_permissions VALUES('https://example.com', 'camera')",
             )
             old.execSQL(
-                "INSERT INTO mutual_tls_aliases VALUES('example.com:443', 'work')"
+                "INSERT INTO mutual_tls_aliases VALUES('example.com:443', 'work')",
             )
             old.execSQL("INSERT INTO legacy_imports VALUES('site_permissions')")
             old.execSQL("INSERT INTO legacy_imports VALUES('mutual_tls_aliases')")

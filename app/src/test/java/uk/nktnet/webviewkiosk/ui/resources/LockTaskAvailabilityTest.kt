@@ -63,7 +63,7 @@ class LockTaskAvailabilityTest {
                 nativeOwner,
                 hasOwnerPermission = true,
                 policyAccess = true,
-            )
+            ),
         )
     }
 
@@ -123,7 +123,7 @@ class LockTaskAvailabilityTest {
                     nativeOwner.copy(userType = scope),
                     hasOwnerPermission = true,
                     policyAccess = true,
-                )
+                ),
             )
         }
     }

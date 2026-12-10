@@ -37,7 +37,7 @@ fun SettingLabel(
                 } else {
                     navigateToWebViewScreen(navController)
                 }
-            }
+            },
         ) {
             Icon(
                 painter = painterResource(R.drawable.baseline_exit_to_app_24),

@@ -70,7 +70,7 @@ class ScriptletTest {
         }
         val engine = KotlinFilterEngine()
         engine.replace(
-            listOf("site.example##+js(nowoif)\nsite.example##+js(nowoif, )")
+            listOf("site.example##+js(nowoif)\nsite.example##+js(nowoif, )"),
         )
         assertEquals(1, engine.scriptlets("https://site.example").size)
     }
@@ -81,14 +81,14 @@ class ScriptletTest {
         engine.replace(
             listOf(
                 "site.example,~safe.site.example##+js(set, ads, false)\n" +
-                    "site.example#@#ads\nsub.site.example#@#+js()"
-            )
+                    "site.example#@#ads\nsub.site.example#@#+js()",
+            ),
         )
         assertEquals(1, engine.scriptlets("https://site.example:8443/a").size)
         assertTrue(engine.scriptlets("https://safe.site.example/").isEmpty())
         assertTrue(engine.scriptlets("https://sub.site.example/").isEmpty())
         assertTrue(
-            engine.scriptlets("https://site.example.attacker.example/").isEmpty()
+            engine.scriptlets("https://site.example.attacker.example/").isEmpty(),
         )
         engine.replace(listOf("site.example##+js(nowoif)\n#@#+js()"))
         assertTrue(engine.scriptlets("https://site.example").isEmpty())
@@ -193,7 +193,7 @@ class ScriptletTest {
         val lists =
             listOf(
                 "site.example##+js(set, ads, false)\n" +
-                    "site.example##+js(aeld, load, ads)\nsub.site.example#@#+js()"
+                    "site.example##+js(aeld, load, ads)\nsub.site.example#@#+js()",
             )
         val first = KotlinFilterEngine(file)
         first.replace(lists)
@@ -228,8 +228,8 @@ class ScriptletTest {
             listOf(
                 (0..1040).joinToString("\n") {
                     "site.example##+js(set, p$it, false)"
-                }
-            )
+                },
+            ),
         )
         assertEquals(1024, engine.scriptlets("https://site.example").size)
         assertEquals(

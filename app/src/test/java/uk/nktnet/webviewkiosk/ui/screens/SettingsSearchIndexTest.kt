@@ -47,7 +47,7 @@ class SettingsSearchIndexTest {
         assertTrue(
             searchSettings(context, "Settings Auth Requirement").any {
                 it.settingKey == key
-            }
+            },
         )
         val deviceSettings =
             settingsPages.single { it.screen == Screen.SettingsDevice }.settings
@@ -87,7 +87,7 @@ class SettingsSearchIndexTest {
         assertTrue(searchSettings(context, " ").isEmpty())
         assertTrue(searchSettings(context, "---_.").isEmpty())
         assertTrue(
-            searchSettings(context, "unlikely-setting-query-123456").isEmpty()
+            searchSettings(context, "unlikely-setting-query-123456").isEmpty(),
         )
     }
 
@@ -118,7 +118,7 @@ class SettingsSearchIndexTest {
                                 R.string.settings_more_action_site_permissions,
                                 R.string.settings_more_action_device_owner,
                             )
-                }
+                },
             )
         }
         assertEquals(
@@ -175,22 +175,22 @@ class SettingsSearchIndexTest {
         assertTrue(
             searchSettings(context, "keep device awake").any {
                 it.settingKey == UserSettingsKeys.Device.KEEP_SCREEN_ON
-            }
+            },
         )
         assertTrue(
             searchSettings(context, "fullscreen").any {
                 it.settingKey == UserSettingsKeys.Appearance.IMMERSIVE_MODE
-            }
+            },
         )
         assertTrue(
             searchSettings(context, "allowlist").any {
                 it.settingKey == UserSettingsKeys.WebContent.WEBSITE_WHITELIST
-            }
+            },
         )
         assertTrue(
             searchSettings(context, "text autosizing").any {
                 it.settingKey == UserSettingsKeys.WebEngine.LAYOUT_ALGORITHM
-            }
+            },
         )
         // A description on a page must reveal that destination, not every field.
         val page = settingsPages.single { it.screen == Screen.SettingsMqttWill }
@@ -198,12 +198,12 @@ class SettingsSearchIndexTest {
         assertTrue(
             searchSettings(context, query).any {
                 it.route == page.route && it.kind == SettingsSearchResultKind.PAGE
-            }
+            },
         )
         assertTrue(
             searchSettings(context, "legacy file://").none {
                 it.kind == SettingsSearchResultKind.SETTING
-            }
+            },
         )
     }
 
@@ -248,12 +248,12 @@ class SettingsSearchIndexTest {
         assertTrue(
             searchSettings(context, "restore backup").any {
                 it.titleRes == R.string.ui_import
-            }
+            },
         )
         assertTrue(
             searchSettings(context, "back up configuration").any {
                 it.titleRes == R.string.ui_export
-            }
+            },
         )
         assertEquals(
             setOf(R.string.ui_import, R.string.ui_export),
@@ -317,7 +317,7 @@ class SettingsSearchIndexTest {
         )
         assertEquals(SettingsSearchResultKind.INFORMATION, results.first().kind)
         assertTrue(
-            results.drop(1).any { it.kind == SettingsSearchResultKind.SETTING }
+            results.drop(1).any { it.kind == SettingsSearchResultKind.SETTING },
         )
     }
 
@@ -363,7 +363,7 @@ class SettingsSearchIndexTest {
                     action to 700,
                     setting to 700,
                     settingWithSameRank to 700,
-                )
+                ),
             ),
         )
     }
@@ -397,7 +397,7 @@ class SettingsSearchIndexTest {
                     middle to 700,
                     strong to 800,
                     exactInformation to 1_000,
-                )
+                ),
             ),
         )
     }
@@ -511,7 +511,7 @@ class SettingsSearchIndexTest {
             assertTrue(
                 searchSettings(context, key).any {
                     it.settingKey == key && it.targetId == key
-                }
+                },
             )
         }
         val screens =

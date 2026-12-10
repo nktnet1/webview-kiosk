@@ -90,7 +90,7 @@ class ResponseScriptletTest {
     @Test
     fun slashContainingLiteralRequestPathsAreNotMistakenForRegexFlags() {
         assertNotNull(
-            ScriptletParser.parse("+js(no-xhr-if, /i/api/1.1/flow/viewer.json)")
+            ScriptletParser.parse("+js(no-xhr-if, /i/api/1.1/flow/viewer.json)"),
         )
         assertNotNull(ScriptletParser.parse("+js(no-fetch-if, /api/player/config)"))
     }
@@ -103,7 +103,7 @@ class ResponseScriptletTest {
             listOf(
                 FilterSource(text, true),
                 FilterSource(
-                    "sub.site.example#@#+js(no-xhr-if, url:ads method:GET, emptyObj)"
+                    "sub.site.example#@#+js(no-xhr-if, url:ads method:GET, emptyObj)",
                 ),
             )
         val original = KotlinFilterEngine(file)
@@ -132,7 +132,7 @@ class ResponseScriptletTest {
                 ScriptletParser.parse(
                     "+js(trusted-set-attr, main, $attribute, arbitrary text)",
                     trusted = true,
-                )
+                ),
             )
         }
     }

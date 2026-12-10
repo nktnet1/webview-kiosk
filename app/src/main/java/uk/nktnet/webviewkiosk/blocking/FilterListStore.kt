@@ -180,7 +180,7 @@ internal class FilterListStore(
         require(
             !trusted ||
                 type == FilterListType.PRESET &&
-                    sourceUrl in SuggestedFilterLists.trustedUrls
+                    sourceUrl in SuggestedFilterLists.trustedUrls,
         ) {
             "Only approved uBlock presets may be trusted"
         }
@@ -189,7 +189,7 @@ internal class FilterListStore(
         }
         require(
             type != FilterListType.PRESET ||
-                SuggestedFilterLists.all.any { it.url == sourceUrl }
+                SuggestedFilterLists.all.any { it.url == sourceUrl },
         ) {
             "Unknown preset filter list"
         }
@@ -198,7 +198,7 @@ internal class FilterListStore(
             type != FilterListType.PRESET ||
                 existing.none {
                     it.type == FilterListType.PRESET && it.sourceUrl == sourceUrl
-                }
+                },
         ) {
             "This preset has already been added"
         }
@@ -206,7 +206,7 @@ internal class FilterListStore(
             type != FilterListType.URL ||
                 existing.none {
                     it.type == FilterListType.URL && it.sourceUrl == sourceUrl
-                }
+                },
         ) {
             "A URL list with this address already exists"
         }
@@ -275,7 +275,7 @@ internal class FilterListStore(
                 } else {
                     it
                 }
-            }
+            },
         )
     }
 
@@ -358,7 +358,7 @@ internal class FilterListStore(
                     } else {
                         it
                     }
-                }
+                },
             )
             return updated
         }
@@ -386,7 +386,7 @@ internal class FilterListStore(
         require(
             !trusted ||
                 item.type == FilterListType.PRESET &&
-                    sourceUrl in SuggestedFilterLists.trustedUrls
+                    sourceUrl in SuggestedFilterLists.trustedUrls,
         ) {
             "Only approved uBlock presets may be trusted"
         }
@@ -418,7 +418,7 @@ internal class FilterListStore(
                     it.id != id &&
                         it.type == FilterListType.URL &&
                         it.sourceUrl == url
-                }
+                },
         ) {
             "A URL list with this address already exists"
         }
@@ -469,7 +469,7 @@ internal class FilterListStore(
                             } else {
                                 it
                             }
-                        }
+                        },
                     )
                 }
             } catch (e: Exception) {
@@ -477,8 +477,8 @@ internal class FilterListStore(
                 if (!backup.renameTo(destination)) {
                     e.addSuppressed(
                         IOException(
-                            "Unable to restore original list; backup retained at ${backup.name}"
-                        )
+                            "Unable to restore original list; backup retained at ${backup.name}",
+                        ),
                     )
                 }
                 throw e
@@ -587,7 +587,7 @@ internal class FilterListStore(
         require(
             ids.size == existing.size &&
                 ids.toSet().size == ids.size &&
-                ids.toSet() == existing.map { it.id }.toSet()
+                ids.toSet() == existing.map { it.id }.toSet(),
         ) {
             "Reordered lists must contain every saved list exactly once"
         }
@@ -626,7 +626,7 @@ internal class FilterListStore(
                 val file = fileFor(item.id)
                 if (!file.isFile || file.length() > MAX_LIST_BYTES) {
                     throw IOException(
-                        "Filter list ${item.name} is missing or too large"
+                        "Filter list ${item.name} is missing or too large",
                     )
                 }
                 FilterSource(file.readText(Charsets.UTF_8), item.trusted)
@@ -673,7 +673,7 @@ internal class FilterListStore(
     }
 
     @SuppressLint(
-        "UseKtx"
+        "UseKtx",
     ) // KTX edit discards commit()'s result; failed saves must be reported.
     private fun save(lists: List<ImportedFilterList>) {
         val array = JSONArray()

@@ -93,7 +93,7 @@ object RemoteInboundHandler {
                             context,
                             context.getString(
                                 R.string
-                                    .settings_more_action_toast_cache_clear_failed
+                                    .settings_more_action_toast_cache_clear_failed,
                             ),
                         )
                         Log.e(
@@ -128,7 +128,7 @@ object RemoteInboundHandler {
                         context,
                         context.getString(
                             R.string
-                                .ui_cannot_lock_device_without_device_owner_privileges
+                                .ui_cannot_lock_device_without_device_owner_privileges,
                         ),
                     )
                 }
@@ -144,7 +144,7 @@ object RemoteInboundHandler {
                         context,
                         context.getString(
                             R.string
-                                .ui_cannot_execute_notify_command_notifications_disabled_i
+                                .ui_cannot_execute_notify_command_notifications_disabled_i,
                         ),
                     )
                 }
@@ -153,13 +153,14 @@ object RemoteInboundHandler {
                 try {
                     if (setMediaVolumePercentage(context, command.data.volume)) {
                         MqttManager.publishVolumeChangedEvent(
-                            getMediaVolumePercentage(context)
+                            getMediaVolumePercentage(context),
                         )
                     } else {
                         ToastManager.show(
                             context,
                             context.getString(
-                                R.string.ui_cannot_change_media_volume_on_this_device
+                                R.string
+                                    .ui_cannot_change_media_volume_on_this_device,
                             ),
                         )
                     }
@@ -233,7 +234,7 @@ object RemoteInboundHandler {
                         correlationData = request.correlationData,
                         payloadStr = request.toString(),
                         error = e.message ?: "Failed to handle MQTT request.",
-                    )
+                    ),
                 )
             } catch (responseError: CancellationException) {
                 throw responseError
@@ -291,7 +292,7 @@ object RemoteInboundHandler {
                 ToastManager.show(
                     context,
                     context.getString(
-                        R.string.ui_mqtt_invalid_request_see_debug_logs
+                        R.string.ui_mqtt_invalid_request_see_debug_logs,
                     ),
                 )
                 MqttManager.publishErrorResponse(request)

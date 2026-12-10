@@ -155,7 +155,7 @@ fun <T : AppInfo> BaseAppListDialog(
                         ) {
                             Icon(
                                 painterResource(
-                                    R.drawable.keyboard_double_arrow_up_24
+                                    R.drawable.keyboard_double_arrow_up_24,
                                 ),
                                 stringResource(R.string.ui_scroll_to_top),
                             )
@@ -166,14 +166,14 @@ fun <T : AppInfo> BaseAppListDialog(
                             onClick = {
                                 scope.launch {
                                     listState.animateScrollToItem(
-                                        listState.layoutInfo.totalItemsCount - 1
+                                        listState.layoutInfo.totalItemsCount - 1,
                                     )
                                 }
                             },
                         ) {
                             Icon(
                                 painterResource(
-                                    R.drawable.keyboard_double_arrow_down_24
+                                    R.drawable.keyboard_double_arrow_down_24,
                                 ),
                                 stringResource(R.string.ui_scroll_to_bottom),
                             )

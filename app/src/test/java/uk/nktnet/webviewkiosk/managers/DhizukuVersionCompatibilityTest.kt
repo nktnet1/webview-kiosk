@@ -57,7 +57,7 @@ class DhizukuVersionCompatibilityTest {
         assertEquals(DeviceOwnerMode.Dhizuku, DeviceOwnerManager.status.value.mode)
         assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
         assertTrue(
-            DeviceOwnerManager.editLockTaskPackage(app, "existing.player", true)
+            DeviceOwnerManager.editLockTaskPackage(app, "existing.player", true),
         )
         assertTrue("existing.player" in DeviceOwnerManager.getLockTaskPackages(app))
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
@@ -82,7 +82,7 @@ class DhizukuVersionCompatibilityTest {
     fun nativeOwnershipStillTakesPrecedence() {
         shadowOf(dpm)
             .setDeviceOwner(
-                ComponentName(app, WebviewKioskAdminReceiver::class.java)
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
             )
         bridge.available = true
         bridge.initializations = 0

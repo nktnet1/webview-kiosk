@@ -71,7 +71,7 @@ class FilterListValidationTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -79,7 +79,7 @@ class FilterListValidationTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertEquals(1, engine.unsupportedRuleCount())
     }
@@ -97,7 +97,7 @@ class FilterListValidationTest {
     fun malformedImportReportsParserLinesAndLeavesNoFilesOrMetadata() {
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 3: empty redirection"
+                "Invalid filter syntax:\nLine 3: empty redirection",
             )
         val error =
             assertThrows(IllegalArgumentException::class.java) {
@@ -133,7 +133,7 @@ class FilterListValidationTest {
     fun whitespaceAndCommentOnlyErrorsArePreserved() {
         failure =
             IllegalArgumentException(
-                "Filter list has no rules (only comments or blank lines)"
+                "Filter list has no rules (only comments or blank lines)",
             )
         for (text in listOf(" \n\t", "! comment\n# comment\n")) {
             val error =
@@ -155,7 +155,7 @@ class FilterListValidationTest {
         val original = store.list().single()
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateFile(
@@ -215,7 +215,7 @@ class FilterListValidationTest {
         assertFalse(copy.enabled)
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateFile(
@@ -277,7 +277,7 @@ class FilterListValidationTest {
         File(directory, "${item.id}.txt").writeText(invalid)
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.cloneList(item.id)
@@ -294,7 +294,7 @@ class FilterListValidationTest {
             store.importFrom("Working", "||working.example^".byteInputStream())
         failure =
             IllegalStateException(
-                "Filter syntax validation is unavailable; no changes were saved"
+                "Filter syntax validation is unavailable; no changes were saved",
             )
         assertThrows(IllegalStateException::class.java) {
             store.updateFile(item.id, "Changed", "||new.example^".byteInputStream())
@@ -314,7 +314,7 @@ class FilterListValidationTest {
             )
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateUrl(
@@ -520,7 +520,7 @@ class FilterListValidationTest {
         failure =
             IllegalArgumentException(
                 "Filter list has no supported network rules. " +
-                    "Unsupported rules: 1. No changes were saved."
+                    "Unsupported rules: 1. No changes were saved.",
             )
         val error =
             assertThrows(IllegalArgumentException::class.java) {
@@ -541,7 +541,7 @@ class FilterListValidationTest {
         failure =
             IllegalArgumentException(
                 "Filter list has no supported network rules. " +
-                    "Unsupported rules: 1. No changes were saved."
+                    "Unsupported rules: 1. No changes were saved.",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateFile(

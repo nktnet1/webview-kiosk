@@ -250,16 +250,16 @@ object MqttManager {
                         require(
                             !config.homeAssistantEnabled ||
                                 HomeAssistantDiscovery.isValidPrefix(
-                                    config.homeAssistantDiscoveryPrefix
-                                )
+                                    config.homeAssistantDiscoveryPrefix,
+                                ),
                         ) {
                             "Invalid Home Assistant discovery prefix."
                         }
                         require(
                             config.homeAssistantEnabled ||
                                 isValidMqttPublishTopic(
-                                    mqttVariableReplacement(config.willTopic)
-                                )
+                                    mqttVariableReplacement(config.willTopic),
+                                ),
                         ) {
                             "Invalid MQTT will topic after variable replacement."
                         }
@@ -297,9 +297,9 @@ object MqttManager {
                                 } else {
                                     "/$path"
                                 }
-                            }
+                            },
                         )
-                        .build()
+                        .build(),
                 )
         }
 
@@ -344,14 +344,14 @@ object MqttManager {
                 .willPublish()
                 .topic(
                     ha?.availabilityTopic
-                        ?: mqttVariableReplacement(config.willTopic)
+                        ?: mqttVariableReplacement(config.willTopic),
                 )
                 .qos(
                     if (ha == null) {
                         config.willQos.toMqttQos()
                     } else {
                         MqttQosOption.AT_LEAST_ONCE.toMqttQos()
-                    }
+                    },
                 )
                 .retain(ha != null || config.willRetain)
                 .delayInterval(
@@ -359,7 +359,7 @@ object MqttManager {
                         config.willDelayInterval.toLong()
                     } else {
                         0L
-                    }
+                    },
                 )
                 .payloadFormatIndicator(Mqtt5PayloadFormatIndicator.UTF_8)
                 .contentType("text/plain")
@@ -369,7 +369,7 @@ object MqttManager {
                         } else {
                             "offline"
                         })
-                        .toByteArray(UTF_8)
+                        .toByteArray(UTF_8),
                 )
                 .userProperties()
                 .add("username", config.username)
@@ -472,7 +472,7 @@ object MqttManager {
                     val delayJob = scope.launch {
                         delay(
                             (Constants.MQTT_AUTO_RECONNECT_INTERVAL_SECONDS * 1_000L)
-                                .milliseconds
+                                .milliseconds,
                         )
                         reconnectDelay.complete(null)
                     }
@@ -566,7 +566,7 @@ object MqttManager {
                 onConnected?.invoke()
             } else {
                 onError?.invoke(
-                    "An MQTT connection or cancellation is already in progress."
+                    "An MQTT connection or cancellation is already in progress.",
                 )
             }
             return
@@ -663,10 +663,10 @@ object MqttManager {
             connection
                 .restrictions()
                 .requestProblemInformation(
-                    config.restrictionsRequestProblemInformation
+                    config.restrictionsRequestProblemInformation,
                 )
                 .requestResponseInformation(
-                    config.restrictionsRequestResponseInformation
+                    config.restrictionsRequestResponseInformation,
                 )
 
         if (config.restrictionsReceiveMaximum > 0) {
@@ -940,7 +940,7 @@ object MqttManager {
                 correlationData = settingsRequest.correlationData,
                 data =
                     OutboundSettingsResponse.SettingsResponseData(
-                        filterSettingsJson(settings, settingsRequest.data.settings)
+                        filterSettingsJson(settings, settingsRequest.data.settings),
                     ),
             )
         publishResponseMessage(
@@ -1049,7 +1049,7 @@ object MqttManager {
                 requestMessage.responseTopic.takeIf { !it.isNullOrEmpty() }
                     ?: config.publishResponseTopic,
                 mapOf(
-                    MqttVariableName.RESPONSE_TYPE.name to responseMessage.getType()
+                    MqttVariableName.RESPONSE_TYPE.name to responseMessage.getType(),
                 ),
             )
 
@@ -1304,7 +1304,7 @@ object MqttManager {
         try {
             val request =
                 InboundRequestJsonParser.decodeFromString<InboundRequestMessage>(
-                    payloadStr
+                    payloadStr,
                 )
 
             val targetInstances = request.targetInstances
@@ -1321,9 +1321,9 @@ object MqttManager {
                     } else {
                         val requestType =
                             InboundRequestJsonParser.encodeToJsonElement<
-                                    InboundRequestMessage
+                                    InboundRequestMessage,
                                 >(
-                                    request
+                                    request,
                                 )
                                 .jsonObject
                                 .getValue("requestType")
@@ -1392,7 +1392,7 @@ object MqttManager {
         try {
             val command =
                 InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                    payloadStr
+                    payloadStr,
                 )
             val targetInstances = command.targetInstances
             val targetUsernames = command.targetUsernames
@@ -1566,7 +1566,7 @@ object MqttManager {
             "User manually triggered cancellation request.",
         )
         disconnect(
-            OutboundDisconnectingEvent.DisconnectCause.USER_INITIATED_DISCONNECT
+            OutboundDisconnectingEvent.DisconnectCause.USER_INITIATED_DISCONNECT,
         )
         return true
     }
@@ -1631,7 +1631,7 @@ object MqttManager {
                 // disconnect would otherwise suppress the availability Last Will.
                 disconnect =
                     disconnect.reasonCode(
-                        Mqtt5DisconnectReasonCode.DISCONNECT_WITH_WILL_MESSAGE
+                        Mqtt5DisconnectReasonCode.DISCONNECT_WITH_WILL_MESSAGE,
                     )
             }
             @SuppressLint("NewApi")
@@ -1649,7 +1649,7 @@ object MqttManager {
                         } else {
                             throwable
                                 ?: IllegalStateException(
-                                    "MQTT disconnect completed while the client is still connected."
+                                    "MQTT disconnect completed while the client is still connected.",
                                 )
                         },
                     )

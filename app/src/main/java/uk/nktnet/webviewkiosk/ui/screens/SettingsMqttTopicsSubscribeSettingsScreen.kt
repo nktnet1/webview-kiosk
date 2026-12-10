@@ -33,19 +33,19 @@ fun SettingsMqttTopicsSubscribeSettingsScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
             label =
                 stringResource(
-                    R.string.settings_mqtt_topics_subscribe_settings_title
+                    R.string.settings_mqtt_topics_subscribe_settings_title,
                 ),
         )
         SettingDivider()
 
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
         ) {
             MqttControlButtons()
             HorizontalDivider(modifier = Modifier.padding(top = 8.dp))

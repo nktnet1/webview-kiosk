@@ -223,7 +223,7 @@ fun <T : Enum<T>> enumListPref(
                         List(jsonArray.length()) { idx ->
                                 jsonArray.getString(idx)
                             }
-                            .mapNotNull { itemFromString(it) }
+                            .mapNotNull { itemFromString(it) },
                     )
                     .toList()
             } catch (e: Exception) {

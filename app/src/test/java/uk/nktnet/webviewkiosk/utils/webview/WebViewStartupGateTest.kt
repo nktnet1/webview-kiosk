@@ -32,7 +32,7 @@ class WebViewStartupGateTest {
                 beginStartup = {
                     completions++
                     callback = it
-                }
+                },
             )
 
         repeat(4) { gate.start() }

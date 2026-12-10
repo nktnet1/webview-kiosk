@@ -87,7 +87,7 @@ fun SearchProviderUrlSetting() {
                 modifier =
                     Modifier.fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(top = 8.dp)
+                        .padding(top = 8.dp),
             ) {
                 searchProviders.chunked(2).forEach { rowProviders ->
                     Row(
@@ -126,7 +126,7 @@ fun SearchProviderUrlSetting() {
                                     ),
                                 elevation =
                                     ButtonDefaults.buttonElevation(
-                                        defaultElevation = 0.dp
+                                        defaultElevation = 0.dp,
                                     ),
                             ) {
                                 Text(

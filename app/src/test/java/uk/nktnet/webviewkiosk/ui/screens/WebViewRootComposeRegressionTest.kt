@@ -152,7 +152,7 @@ class WebViewRootComposeRegressionTest {
             assertFalse(
                 navController.currentBackStack.value.any { entry ->
                     entry.destination.route == Screen.Settings.route
-                }
+                },
             )
         }
         assertEquals(
@@ -180,7 +180,7 @@ class WebViewRootComposeRegressionTest {
             assertFalse(
                 navController.currentBackStack.value.any { entry ->
                     entry.destination.route == Screen.AdminRestrictionsChanged.route
-                }
+                },
             )
         }
         assertEquals(
@@ -200,7 +200,7 @@ class WebViewRootComposeRegressionTest {
         // Navigation Compose's predictive handler would lower this entry's
         // lifecycle to STARTED as soon as the gesture begins.
         activity.onBackPressedDispatcher.dispatchOnBackStarted(
-            BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT)
+            BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT),
         )
         frames()
         assertEquals(Lifecycle.State.RESUMED, settingsEntry.lifecycle.currentState)
@@ -217,7 +217,7 @@ class WebViewRootComposeRegressionTest {
         assertEquals(Lifecycle.State.RESUMED, noticeEntry.lifecycle.currentState)
 
         activity.onBackPressedDispatcher.dispatchOnBackStarted(
-            BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT)
+            BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT),
         )
         frames()
         assertEquals(Lifecycle.State.RESUMED, noticeEntry.lifecycle.currentState)

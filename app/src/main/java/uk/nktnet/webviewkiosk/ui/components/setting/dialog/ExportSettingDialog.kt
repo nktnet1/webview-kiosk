@@ -118,8 +118,8 @@ fun ExportSettingsDialog(
                         "text/plain"
                     } else {
                         "application/json"
-                    }
-                )
+                    },
+                ),
         ) { uri ->
             if (uri != null) {
                 scope.launch {
@@ -155,7 +155,7 @@ fun ExportSettingsDialog(
         ) {
             Column(
                 modifier =
-                    Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp)
+                    Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp),
             ) {
                 Text(
                     text = stringResource(R.string.ui_export_settings),
@@ -182,7 +182,7 @@ fun ExportSettingsDialog(
                     modifier =
                         Modifier.weight(1f)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
                         text =
@@ -199,7 +199,7 @@ fun ExportSettingsDialog(
                         text =
                             stringResource(
                                 R.string
-                                    .ui_preview_shortened_copy_or_save_the_file_to_view_all_se
+                                    .ui_preview_shortened_copy_or_save_the_file_to_view_all_se,
                             ),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 8.dp),
@@ -255,7 +255,7 @@ fun ExportSettingsDialog(
                         },
                         colors =
                             ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.tertiary
+                                contentColor = MaterialTheme.colorScheme.tertiary,
                             ),
                     ) {
                         Text(stringResource(R.string.ui_save_file))
@@ -266,7 +266,7 @@ fun ExportSettingsDialog(
                             onClick = onDismiss,
                             colors =
                                 ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
+                                    contentColor = MaterialTheme.colorScheme.error,
                                 ),
                         ) {
                             Text(stringResource(R.string.ui_cancel))
@@ -278,14 +278,14 @@ fun ExportSettingsDialog(
                                     val clipData =
                                         ClipData.newPlainText(
                                             context.getString(
-                                                R.string.ui_exported_data
+                                                R.string.ui_exported_data,
                                             ),
                                             textDisplay,
                                         )
                                     clipboard.setClipEntry(clipData.toClipEntry())
                                     onDismiss()
                                 }
-                            }
+                            },
                         ) {
                             Text(stringResource(R.string.ui_copy))
                         }

@@ -66,7 +66,7 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
                         entry.url,
                         entry.visitedAt,
                     )
-                }
+                },
             )
         }
         val index = requestedIndex.coerceIn(-1, count - 1)
@@ -75,7 +75,7 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
                 currentPosition = index.takeIf { it >= 0 }?.toLong(),
                 currentIndex = index,
                 count = count,
-            )
+            ),
         )
     }
 
@@ -106,7 +106,7 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
         val url =
             database.openHelper.readableDatabase
                 .compileStatement(
-                    "SELECT url FROM history_entries WHERE position = ?"
+                    "SELECT url FROM history_entries WHERE position = ?",
                 )
                 .use {
                     it.bindLong(1, preview.position)
@@ -139,7 +139,7 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
                     currentPosition = snapshot.current?.position,
                     currentIndex = snapshot.index,
                     count = snapshot.count,
-                )
+                ),
             )
         }
     }

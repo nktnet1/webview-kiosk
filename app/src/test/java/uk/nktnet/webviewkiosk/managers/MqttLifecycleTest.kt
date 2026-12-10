@@ -67,7 +67,7 @@ class MqttLifecycleTest {
                             calledClientMethods.add(method.name)
                         }
                         throw AssertionError(
-                            "Unexpected MQTT client operation: ${method.name}"
+                            "Unexpected MQTT client operation: ${method.name}",
                         )
                     }
                 }
@@ -91,7 +91,7 @@ class MqttLifecycleTest {
             field(name).set(manager, savedValue)
         }
         (field("pendingCancelConnect").get(manager) as AtomicBoolean).set(
-            savedPendingCancellation
+            savedPendingCancellation,
         )
     }
 

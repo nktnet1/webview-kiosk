@@ -102,7 +102,7 @@ object PdfJsManager {
                         if (!outputFile.isFile || outputFile.length() == 0L) {
                             if (outputFile.exists() && !outputFile.delete()) {
                                 throw IOException(
-                                    "Failed to replace ${outputFile.name}"
+                                    "Failed to replace ${outputFile.name}",
                                 )
                             }
                             downloadAsset(url, outputFile)

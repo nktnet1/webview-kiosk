@@ -66,7 +66,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                             R.string.ui_loading_site_permissions
                         } else {
                             R.string.ui_site_permission_storage_unavailable
-                        }
+                        },
                     ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -80,7 +80,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
             Text(
                 text =
                     stringResource(
-                        R.string.ui_no_site_permissions_have_been_granted
+                        R.string.ui_no_site_permissions_have_been_granted,
                     ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -120,7 +120,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                             onClick = {
                                 activeSite = origin
                                 menuExpanded = true
-                            }
+                            },
                         ) {
                             Icon(
                                 painter =
@@ -182,7 +182,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                         Text(
                             text =
                                 stringResource(
-                                    R.string.ui_all_permissions_will_be_removed
+                                    R.string.ui_all_permissions_will_be_removed,
                                 ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -201,16 +201,16 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = { tempResources = tempResources - res }
+                                onClick = { tempResources = tempResources - res },
                             ) {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_clear_24
+                                            R.drawable.baseline_clear_24,
                                         ),
                                     contentDescription =
                                         stringResource(
-                                            R.string.ui_remove_permission
+                                            R.string.ui_remove_permission,
                                         ),
                                     tint = MaterialTheme.colorScheme.error,
                                 )
@@ -229,7 +229,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                             )
                         }
                         showEditDialog = false
-                    }
+                    },
                 ) {
                     Text(stringResource(R.string.ui_save))
                 }
@@ -255,8 +255,8 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                 Text(
                     stringResource(
                         R.string
-                            .ui_are_you_sure_you_want_to_remove_all_permissions_for_th
-                    )
+                            .ui_are_you_sure_you_want_to_remove_all_permissions_for_th,
+                    ),
                 )
             },
             confirmButton = {
@@ -277,7 +277,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                             }
                         }
                         showDeleteDialog = false
-                    }
+                    },
                 ) {
                     Text(
                         text = stringResource(R.string.ui_delete),

@@ -199,7 +199,7 @@ class MqttServiceConnectionTest {
                 field(name).set(MqttManager, savedValue)
             }
             (field("pendingCancelConnect").get(MqttManager) as AtomicBoolean).set(
-                savedCancellation
+                savedCancellation,
             )
             ToastManager.cancel()
         }
@@ -217,7 +217,7 @@ class MqttServiceConnectionTest {
         assertNotNull(
             context
                 .getSystemService(NotificationManager::class.java)
-                .getNotificationChannel(CustomNotificationChannel.MqttService.ID)
+                .getNotificationChannel(CustomNotificationChannel.MqttService.ID),
         )
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
         assertEquals(
@@ -353,7 +353,7 @@ class MqttServiceConnectionTest {
         start()
         assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
         assertTrue(
-            MqttManager.debugLogHistory.any { it.tag == "configuration invalid" }
+            MqttManager.debugLogHistory.any { it.tag == "configuration invalid" },
         )
         settings.mqttWillTopic = "test/will"
 
@@ -516,7 +516,7 @@ class MqttServiceConnectionTest {
         assertTrue(
             MqttManager.debugLogHistory.any {
                 it.tag == "settings error" && it.messageId == "malformed"
-            }
+            },
         )
     }
 
@@ -574,7 +574,7 @@ class MqttServiceConnectionTest {
             context
                 .getSystemService(NotificationManager::class.java)
                 .activeNotifications
-                .none { it.id == CustomNotificationType.MQTT_SERVICE }
+                .none { it.id == CustomNotificationType.MQTT_SERVICE },
         )
     }
 
@@ -627,7 +627,7 @@ class MqttServiceConnectionTest {
             JSONObject(state.payload).getString("currentUrl"),
         )
         assertTrue(
-            awaitPublication(connection, ha.availabilityTopic, "online").retain
+            awaitPublication(connection, ha.availabilityTopic, "online").retain,
         )
 
         val will = requireNotNull(connection.will)
@@ -637,7 +637,7 @@ class MqttServiceConnectionTest {
         assertTrue(will.retain)
         assertNull(will.messageExpiryInterval)
         assertTrue(
-            connection.subscriptions.containsAll(ha.controlTopics + ha.birthTopic)
+            connection.subscriptions.containsAll(ha.controlTopics + ha.birthTopic),
         )
     }
 
@@ -695,7 +695,7 @@ class MqttServiceConnectionTest {
                     ha.configTopic,
                     savedCatalog + obsoleteComponents,
                 )
-            }
+            },
         )
 
         MqttManager.restart(context, DisconnectCause.USER_INITIATED_RESTART)
@@ -773,7 +773,7 @@ class MqttServiceConnectionTest {
         MqttManager.publishScreenOffEvent()
         assertFalse(
             JSONObject(awaitPublication(connection, ha.stateTopic).payload)
-                .getBoolean("isDeviceInteractive")
+                .getBoolean("isDeviceInteractive"),
         )
     }
 
@@ -783,7 +783,7 @@ class MqttServiceConnectionTest {
         val connection = connect()
         val config =
             (field("config").get(MqttManager) as MqttConfig).copy(
-                homeAssistantEnabled = true
+                homeAssistantEnabled = true,
             )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val initial = runBlocking {
@@ -813,14 +813,14 @@ class MqttServiceConnectionTest {
                     config.username,
                     config.appInstanceId,
                     OutboundUrlChangedEvent.UrlData(url),
-                )
+                ),
             )
             session.onEvent(
                 OutboundScreenOffEvent(
                     "screen",
                     config.username,
                     config.appInstanceId,
-                )
+                ),
             )
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, reads)
@@ -845,7 +845,7 @@ class MqttServiceConnectionTest {
         val connection = connect()
         val config =
             (field("config").get(MqttManager) as MqttConfig).copy(
-                homeAssistantEnabled = true
+                homeAssistantEnabled = true,
             )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val initial = runBlocking { getStatus(context) }
@@ -870,7 +870,7 @@ class MqttServiceConnectionTest {
                     config.username,
                     config.appInstanceId,
                     OutboundUrlChangedEvent.UrlData(oldUrl),
-                )
+                ),
             )
             shadowOf(Looper.getMainLooper()).idle()
             val topic = ha.responseTopic("get_status")
@@ -885,7 +885,7 @@ class MqttServiceConnectionTest {
                         initial.copy(currentUrl = newUrl),
                     ),
                     InboundStatusRequest(responseTopic = topic),
-                )
+                ),
             )
             awaitPublication(connection, topic)
             shadowOf(Looper.getMainLooper()).idle()
@@ -1050,7 +1050,7 @@ class MqttServiceConnectionTest {
         assertTrue(
             MqttManager.debugLogHistory.any {
                 it.tag == "disconnect event timed out"
-            }
+            },
         )
     }
 
@@ -1127,7 +1127,7 @@ class MqttServiceConnectionTest {
         assertFalse(
             connection.publications.any {
                 it.topic == ha.responseTopic("get_status")
-            }
+            },
         )
     }
 
@@ -1140,17 +1140,17 @@ class MqttServiceConnectionTest {
         @Suppress("UsePropertyAccessSyntax")
         shadowOf(restrictions)
             .setApplicationRestrictions(
-                Bundle().apply { putInt("device.brightness", 19) }
+                Bundle().apply { putInt("device.brightness", 19) },
             )
         try {
             val connection = connect()
             val ha = homeAssistant()
             val state =
                 JSONObject(
-                    awaitPublication(connection, ha.settingsStateTopic).payload
+                    awaitPublication(connection, ha.settingsStateTopic).payload,
                 )
             assertTrue(
-                state.getJSONObject("managed").getBoolean("device.brightness")
+                state.getJSONObject("managed").getBoolean("device.brightness"),
             )
             connection.publications.clear()
             connection.publish(
@@ -1204,7 +1204,7 @@ class MqttServiceConnectionTest {
         val result =
             JSONObject(
                     awaitPublication(connection, ha.responseTopic("get_settings"))
-                        .payload
+                        .payload,
                 )
                 .getJSONObject("result")
                 .getJSONObject("settings")
@@ -1213,9 +1213,9 @@ class MqttServiceConnectionTest {
         connection.publish(ha.requestTopic, """{"requestType":"invalid"}""")
         assertTrue(
             JSONObject(
-                    awaitPublication(connection, ha.responseTopic("error")).payload
+                    awaitPublication(connection, ha.responseTopic("error")).payload,
                 )
-                .has("error")
+                .has("error"),
         )
     }
 
@@ -1237,7 +1237,7 @@ class MqttServiceConnectionTest {
         assertFalse(
             connection.publications.any {
                 it.topic == ha.availabilityTopic && it.payload == "online"
-            }
+            },
         )
         connection.acknowledgePublication(announcement)
         awaitPublication(connection, ha.availabilityTopic, "online")
@@ -1313,7 +1313,7 @@ class MqttServiceConnectionTest {
                 .openHelper
                 .writableDatabase
                 .execSQL(
-                    "CREATE TRIGGER reject_discovery BEFORE INSERT ON mqtt_discovery_registrations BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+                    "CREATE TRIGGER reject_discovery BEFORE INSERT ON mqtt_discovery_registrations BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
                 )
         }
         try {
@@ -1348,7 +1348,7 @@ class MqttServiceConnectionTest {
         val connection = connect()
         val config =
             (field("config").get(MqttManager) as MqttConfig).copy(
-                homeAssistantEnabled = true
+                homeAssistantEnabled = true,
             )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val logs = CopyOnWriteArrayList<String>()
@@ -1367,7 +1367,7 @@ class MqttServiceConnectionTest {
             session.start()
             awaitPublication(connection, ha.configTopic)
             assertNull(
-                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
             )
 
             connection.shouldAcknowledge = { true }
@@ -1378,7 +1378,7 @@ class MqttServiceConnectionTest {
             awaitPublication(connection, ha.availabilityTopic, "online")
             assertTrue("HA publish timed out" in logs)
             assertNotNull(
-                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
             )
         } finally {
             session.stop()
@@ -1393,7 +1393,7 @@ class MqttServiceConnectionTest {
         val database = WebviewKioskDatabase.get(context)
         runBlocking(Dispatchers.IO) {
             database.openHelper.writableDatabase.execSQL(
-                "CREATE TRIGGER reject_catalogue BEFORE INSERT ON mqtt_discovery_components BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+                "CREATE TRIGGER reject_catalogue BEFORE INSERT ON mqtt_discovery_components BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
             )
         }
         try {
@@ -1405,15 +1405,15 @@ class MqttServiceConnectionTest {
 
             awaitPublication(connection, ha.availabilityTopic, "online")
             assertTrue(
-                ha.configTopic in discoveryStorage { topics(currentBrokerKey()) }
+                ha.configTopic in discoveryStorage { topics(currentBrokerKey()) },
             )
             assertNull(
-                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
             )
 
             runBlocking(Dispatchers.IO) {
                 database.openHelper.writableDatabase.execSQL(
-                    "DROP TRIGGER reject_catalogue"
+                    "DROP TRIGGER reject_catalogue",
                 )
             }
             connection.publications.clear()
@@ -1421,12 +1421,12 @@ class MqttServiceConnectionTest {
             awaitPublication(connection, ha.configTopic, "")
             awaitPublication(connection, ha.availabilityTopic, "online")
             assertNotNull(
-                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
             )
         } finally {
             runBlocking(Dispatchers.IO) {
                 database.openHelper.writableDatabase.execSQL(
-                    "DROP TRIGGER IF EXISTS reject_catalogue"
+                    "DROP TRIGGER IF EXISTS reject_catalogue",
                 )
             }
         }
@@ -1481,7 +1481,7 @@ class MqttServiceConnectionTest {
                 settings.mqttUseWebSocket.toString(),
                 settings.mqttWebSocketServerPath,
                 systemSettings.appInstanceId,
-            )
+            ),
         )
 
     private fun <T> discoveryStorage(operation: MqttDiscoveryStorage.() -> T): T =

@@ -61,9 +61,9 @@ class BlobMediaStoreTest {
                     ProviderInfo().apply {
                         authority =
                             requireNotNull(
-                                MediaStore.Downloads.EXTERNAL_CONTENT_URI.authority
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI.authority,
                             )
-                    }
+                    },
                 )
                 .get()
         blob = BlobInterface(context)

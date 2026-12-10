@@ -56,7 +56,7 @@ private constructor(
             try {
                 val supported by lazy {
                     WebViewFeature.isFeatureSupported(
-                        WebViewFeature.DOCUMENT_START_SCRIPT
+                        WebViewFeature.DOCUMENT_START_SCRIPT,
                     )
                 }
                 val binding =
@@ -65,7 +65,7 @@ private constructor(
                         // so Android lint can verify them across these callbacks.
                         if (
                             WebViewFeature.isFeatureSupported(
-                                WebViewFeature.DOCUMENT_START_SCRIPT
+                                WebViewFeature.DOCUMENT_START_SCRIPT,
                             )
                         ) {
                             val handler =
@@ -77,7 +77,7 @@ private constructor(
                             val remove: () -> Unit = {
                                 if (
                                     WebViewFeature.isFeatureSupported(
-                                        WebViewFeature.DOCUMENT_START_SCRIPT
+                                        WebViewFeature.DOCUMENT_START_SCRIPT,
                                     )
                                 ) {
                                     handler.remove()
@@ -86,7 +86,7 @@ private constructor(
                             remove
                         } else {
                             throw UnsupportedOperationException(
-                                "Document-start scripts are unavailable"
+                                "Document-start scripts are unavailable",
                             )
                         }
                     }

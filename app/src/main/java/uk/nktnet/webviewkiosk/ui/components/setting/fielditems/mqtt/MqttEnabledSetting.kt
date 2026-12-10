@@ -37,7 +37,7 @@ fun MqttEnabledSetting() {
                     MqttManager.disconnect(
                         cause =
                             OutboundDisconnectingEvent.DisconnectCause
-                                .USER_INITIATED_SETTINGS_DISABLED
+                                .USER_INITIATED_SETTINGS_DISABLED,
                     )
                 }
                 initMqttForegroundService(

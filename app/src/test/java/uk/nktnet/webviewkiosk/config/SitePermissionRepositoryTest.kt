@@ -86,7 +86,7 @@ class SitePermissionRepositoryTest {
         assertEquals(listOf(setOf("microphone")), results)
         database.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER reject_revocation BEFORE DELETE ON site_permissions " +
-                "BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+                "BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
         )
         repository.enqueueRevoke(origin, setOf("microphone"))
         worker.drain()
@@ -189,7 +189,7 @@ class SitePermissionRepositoryTest {
             worker.drain()
             database.openHelper.writableDatabase.execSQL(
                 "CREATE TRIGGER reject_revocation BEFORE DELETE ON site_permissions " +
-                    "BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+                    "BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
             )
             val revoke = repository.revokeAll(origin)
             worker.drain()

@@ -455,7 +455,7 @@ open class MainActivity : AppCompatActivity() {
                     window?.run {
                         addFlags(
                             WindowManager.LayoutParams
-                                .FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                                .FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
                         )
 
                         // API 21-22 cannot render dark status-bar icons, so a white
@@ -789,7 +789,7 @@ open class MainActivity : AppCompatActivity() {
         }
         if (!isChangingConfigurations && startedHosts.isEmpty()) {
             AuthenticationManager.resetAuthentication(
-                preserveExternalActivitySession = true
+                preserveExternalActivitySession = true,
             )
             if (MqttForegroundService.isHandlingMessages()) {
                 if (MqttManager.isConnected()) {
@@ -799,7 +799,7 @@ open class MainActivity : AppCompatActivity() {
                 MqttManager.disconnect(
                     cause =
                         OutboundDisconnectingEvent.DisconnectCause
-                            .SYSTEM_ACTIVITY_STOPPED
+                            .SYSTEM_ACTIVITY_STOPPED,
                 )
             }
         }
@@ -910,7 +910,7 @@ open class MainActivity : AppCompatActivity() {
                 MqttManager.disconnect(
                     cause =
                         OutboundDisconnectingEvent.DisconnectCause
-                            .SYSTEM_ACTIVITY_DESTROYED
+                            .SYSTEM_ACTIVITY_DESTROYED,
                 )
             }
             // Keep an opted-in start request queued; an accepted service can restore

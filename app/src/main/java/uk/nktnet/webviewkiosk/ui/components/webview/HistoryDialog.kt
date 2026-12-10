@@ -109,7 +109,7 @@ fun HistoryDialog(
     val scope = rememberCoroutineScope()
     val listState =
         rememberLazyListState(
-            initialFirstVisibleItemIndex = historyState.index.coerceAtLeast(0)
+            initialFirstVisibleItemIndex = historyState.index.coerceAtLeast(0),
         )
     val pageSize = 50
     val pageStart by remember {
@@ -214,7 +214,7 @@ fun HistoryDialog(
                         val canDelete = !isUpdating && !isCurrent
                         Card(
                             modifier =
-                                Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         ) {
                             Row(
                                 modifier =
@@ -264,15 +264,15 @@ fun HistoryDialog(
                                                     style =
                                                         SpanStyle(
                                                             fontWeight =
-                                                                FontWeight.Bold
-                                                        )
+                                                                FontWeight.Bold,
+                                                        ),
                                                 ) {
                                                     append("[$index] ")
                                                 }
                                                 append(
                                                     boundedBreakableTextPreview(
-                                                        displayUrl(urlPrefix)
-                                                    )
+                                                        displayUrl(urlPrefix),
+                                                    ),
                                                 )
                                             },
                                         maxLines = 3,
@@ -283,7 +283,7 @@ fun HistoryDialog(
                                                     .copy(
                                                         color =
                                                             MaterialTheme.colorScheme
-                                                                .primary
+                                                                .primary,
                                                     )
                                             } else {
                                                 MaterialTheme.typography.bodyMedium
@@ -318,7 +318,7 @@ fun HistoryDialog(
                                     Icon(
                                         painter =
                                             painterResource(
-                                                R.drawable.baseline_clear_24
+                                                R.drawable.baseline_clear_24,
                                             ),
                                         contentDescription =
                                             stringResource(R.string.ui_delete),

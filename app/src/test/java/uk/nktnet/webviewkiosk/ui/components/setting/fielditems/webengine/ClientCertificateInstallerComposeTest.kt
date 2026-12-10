@@ -144,7 +144,7 @@ class ClientCertificateInstallerComposeTest {
     }
 
     private fun createInstaller(
-        readFile: suspend (Uri) -> ByteArray
+        readFile: suspend (Uri) -> ByteArray,
     ): ClientCertificateInstaller =
         ClientCertificateInstaller(
             context = activity.applicationContext,

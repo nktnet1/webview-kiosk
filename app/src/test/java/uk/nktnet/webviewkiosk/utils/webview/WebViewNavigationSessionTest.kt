@@ -168,7 +168,7 @@ class WebViewNavigationSessionTest {
         assertFalse(session.acceptsHistory(queryNoSlash, queryNoSlash, queryNoSlash))
         assertFalse(session.acceptsCompletion(queryNoSlash, queryNoSlash))
         assertFalse(
-            session.acceptsError(queryNoSlash, queryNoSlash, isMainFrame = true)
+            session.acceptsError(queryNoSlash, queryNoSlash, isMainFrame = true),
         )
 
         val fragmentSlash = "$first#/route/"
@@ -176,7 +176,11 @@ class WebViewNavigationSessionTest {
         session.beginLoad(fragmentSlash, null, null)
         assertFalse(session.acceptsPageStart(fragmentNoSlash))
         assertFalse(
-            session.acceptsHistory(fragmentNoSlash, fragmentNoSlash, fragmentNoSlash)
+            session.acceptsHistory(
+                fragmentNoSlash,
+                fragmentNoSlash,
+                fragmentNoSlash,
+            ),
         )
         assertTrue(session.acceptsPageStart(fragmentSlash))
     }
@@ -191,7 +195,11 @@ class WebViewNavigationSessionTest {
         assertEquals("entry", session.traversalEntryId())
         assertTrue(session.acceptsPageStart(withoutPathSlash))
         assertTrue(
-            session.acceptsHistory(withoutPathSlash, withPathSlash, withoutPathSlash)
+            session.acceptsHistory(
+                withoutPathSlash,
+                withPathSlash,
+                withoutPathSlash,
+            ),
         )
         session.historyCommitted(withoutPathSlash, withPathSlash)
         assertTrue(session.acceptsCompletion(withPathSlash, withoutPathSlash))

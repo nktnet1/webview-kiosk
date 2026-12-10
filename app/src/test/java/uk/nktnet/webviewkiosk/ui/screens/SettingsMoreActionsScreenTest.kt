@@ -69,7 +69,7 @@ class SettingsMoreActionsScreenTest {
                 navigatorProvider.addNavigator(ComposeNavigator())
                 graph =
                     createGraph(
-                        startDestination = Screen.SettingsMoreActions.route
+                        startDestination = Screen.SettingsMoreActions.route,
                     ) {
                         listOf(
                                 Screen.SettingsMoreActions,

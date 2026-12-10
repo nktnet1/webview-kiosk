@@ -129,7 +129,7 @@ private fun ConfirmTransferDialog(
         text = {
             Column(
                 modifier =
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             ) {
                 Text(
                     stringResource(
@@ -169,10 +169,10 @@ private fun ConfirmTransferDialog(
                     try {
                         check(
                             DeviceOwnerManager.getCapabilities(context)
-                                .transferOwnership
+                                .transferOwnership,
                         ) {
                             context.getString(
-                                R.string.ui_error_owner_permission_is_not_granted
+                                R.string.ui_error_owner_permission_is_not_granted,
                             )
                         }
                         dpm.transferOwnership(
@@ -187,7 +187,7 @@ private fun ConfirmTransferDialog(
                             context.getString(R.string.ui_error_value, e.message),
                         )
                     }
-                }
+                },
             ) {
                 Text(
                     stringResource(R.string.ui_transfer),

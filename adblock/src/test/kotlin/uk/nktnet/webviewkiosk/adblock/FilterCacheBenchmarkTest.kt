@@ -49,7 +49,7 @@ class FilterCacheBenchmarkTest {
             values.sorted()[values.size / 2] / 1_000_000.0
         println(
             "CACHE_BENCHMARK rules=41000 bytes=${file.length()} " +
-                "parse_ms=${median(parse)} restore_ms=${median(restore)} index_ms=${median(index)}"
+                "parse_ms=${median(parse)} restore_ms=${median(restore)} index_ms=${median(index)}",
         )
     }
 
@@ -101,7 +101,7 @@ class FilterCacheBenchmarkTest {
         println(
             "INDEX_CACHE_BENCHMARK rules=41000 normalized_bytes=${plainFile.length()} " +
                 "indexed_bytes=${indexedFile.length()} rebuild_load_ms=${median(rebuilding)} " +
-                "indexed_load_ms=${median(restoring)}"
+                "indexed_load_ms=${median(restoring)}",
         )
     }
 }

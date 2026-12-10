@@ -276,7 +276,7 @@ class ImmersiveModeRecoveryTest {
     @Test
     fun visibleKeyboardSuppressesVisibilityAndFocusRecovery() {
         visible(
-            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
         )
         recovery.onUserInteraction()
         recovery.onWindowFocusChanged(true)
@@ -292,7 +292,8 @@ class ImmersiveModeRecoveryTest {
         visible(WindowInsetsCompat.Type.systemBars())
         insets =
             ReportedInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.ime(),
             )
         advance()
         assertEquals(0, calls)

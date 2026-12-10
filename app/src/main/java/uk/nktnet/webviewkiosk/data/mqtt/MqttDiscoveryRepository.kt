@@ -24,7 +24,7 @@ internal class MqttDiscoveryRepository(
                 context.getSharedPreferences(
                     MqttDiscoveryStorage.LEGACY_PREFS,
                     Context.MODE_PRIVATE,
-                )
+                ),
             )
         }
     }

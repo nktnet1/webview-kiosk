@@ -135,7 +135,7 @@ fun UnifiedPushControlButtons() {
                                 stringResource(R.string.ui_distributorvalue, status),
                             style =
                                 MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
                                 ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -147,7 +147,7 @@ fun UnifiedPushControlButtons() {
                                         ?: stringResource(R.string.ui_none),
                                 style =
                                     MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace
+                                        fontFamily = FontFamily.Monospace,
                                     ),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -164,7 +164,7 @@ fun UnifiedPushControlButtons() {
                                         R.drawable.keyboard_arrow_up_24
                                     } else {
                                         R.drawable.keyboard_arrow_down_24
-                                    }
+                                    },
                                 ),
                             contentDescription = null,
                         )
@@ -199,7 +199,7 @@ fun UnifiedPushControlButtons() {
                                 colors =
                                     ButtonDefaults.textButtonColors(
                                         contentColor =
-                                            MaterialTheme.colorScheme.error
+                                            MaterialTheme.colorScheme.error,
                                     ),
                                 onClick = { showRedactConfirm = true },
                             ) {
@@ -266,7 +266,7 @@ fun UnifiedPushControlButtons() {
                         onClick = {
                             UnifiedPushManager.unregister(context)
                             showUnregisterConfirm = false
-                        }
+                        },
                     ) {
                         Text(
                             stringResource(R.string.ui_unregister),
@@ -289,8 +289,8 @@ fun UnifiedPushControlButtons() {
                                 R.string.ui_unifiedpush_unregister_confirmation,
                                 userSettings.unifiedPushDistributor,
                                 UnifiedPushManager.getInstance(context),
-                            )
-                        )
+                            ),
+                        ),
                     )
                 },
             )
@@ -304,12 +304,12 @@ fun UnifiedPushControlButtons() {
                         onClick = {
                             val redactedEndpoint =
                                 UnifiedPushEndpoint.createRedactEndpoint(
-                                    endpoint?.temporary ?: false
+                                    endpoint?.temporary ?: false,
                                 )
                             systemSettings.unifiedpushEndpoint = redactedEndpoint
                             endpoint = redactedEndpoint
                             showRedactConfirm = false
-                        }
+                        },
                     ) {
                         Text(
                             stringResource(R.string.ui_redact),
@@ -331,8 +331,8 @@ fun UnifiedPushControlButtons() {
                             stringResource(
                                 R.string.ui_unifiedpush_redact_confirmation,
                                 stringResource(R.string.app_name),
-                            )
-                        )
+                            ),
+                        ),
                     )
                 },
             )
@@ -375,7 +375,7 @@ private fun InfoRow(
                     text = displayValue,
                     style =
                         MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = FontFamily.Monospace,
                         ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

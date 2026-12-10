@@ -61,7 +61,7 @@ fun SettingsAuthRequirementSetting() {
                                         context,
                                         context.getString(
                                             R.string
-                                                .ui_settings_auth_verification_failed
+                                                .ui_settings_auth_verification_failed,
                                         ),
                                     )
                                 },
@@ -71,7 +71,7 @@ fun SettingsAuthRequirementSetting() {
                                     } else {
                                         showError(
                                             R.string
-                                                .ui_this_setting_is_managed_by_your_it_admin
+                                                .ui_this_setting_is_managed_by_your_it_admin,
                                         )
                                     }
                                     pendingRequest.value = null

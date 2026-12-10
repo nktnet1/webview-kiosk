@@ -74,7 +74,7 @@ object DeviceOwnerManager {
             override fun permissionGranted() = Dhizuku.isPermissionGranted()
 
             override fun requestPermission(
-                listener: DhizukuRequestPermissionListener
+                listener: DhizukuRequestPermissionListener,
             ) = Dhizuku.requestPermission(listener)
 
             override fun policyManager(context: Context) =
@@ -462,7 +462,7 @@ object DeviceOwnerManager {
                             onDenied,
                         )
                     }
-                }
+                },
             )
         } catch (e: Throwable) {
             // A replaced or already completed request must not invalidate its
@@ -506,7 +506,7 @@ object DeviceOwnerManager {
 
     @SuppressLint("PrivateApi")
     private fun binderWrapperDevicePolicyManager(
-        appContext: Context
+        appContext: Context,
     ): DevicePolicyManager? {
         if (Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK) {
             return null

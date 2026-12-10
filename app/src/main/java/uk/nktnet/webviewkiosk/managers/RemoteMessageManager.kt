@@ -59,25 +59,25 @@ object RemoteMessageManager {
     val commandsFlow: SharedFlow<RemoteMessage<InboundCommandMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundCommandMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     val settingsFlow: SharedFlow<RemoteMessage<InboundSettingsMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundSettingsMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     val settingsAppliedFlow: SharedFlow<RemoteMessage<InboundSettingsMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundSettingsMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     val requestsFlow: SharedFlow<RemoteMessage<InboundRequestMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundRequestMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     fun registerMqttCommandHost(
