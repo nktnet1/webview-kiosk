@@ -45,9 +45,9 @@ internal class MqttDiscoveryStorage(private val database: WebviewKioskDatabase) 
                 .keys
         database.runInTransaction {
             if (!imports.imported(LEGACY_PREFS)) {
-                registry.forEach { (brokerKey, value) ->
+                registry.forEach { [brokerKey, topics] ->
                     if (brokerKey !in unreadable) {
-                        (value as Set<*>).filterIsInstance<String>().forEach { topic
+                        (topics as Set<*>).filterIsInstance<String>().forEach { topic
                             ->
                             // Construct the old composite key because broker
                             // keys and topics can both contain colons.
@@ -152,7 +152,7 @@ internal class MqttDiscoveryStorage(private val database: WebviewKioskDatabase) 
     ) {
         dao.deleteComponents(brokerKey, topic)
         dao.insertComponents(
-            components.map { (id, platform) ->
+            components.map { [id, platform] ->
                 MqttDiscoveryComponent(brokerKey, topic, id, platform)
             }
         )

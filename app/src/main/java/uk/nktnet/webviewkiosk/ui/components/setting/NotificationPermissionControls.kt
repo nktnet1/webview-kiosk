@@ -42,7 +42,7 @@ data class NotificationPermissionControlState(
 @Composable
 fun rememberNotificationPermissionControl(): NotificationPermissionControlState {
     val context = LocalContext.current
-    val (runtimePermission, requestPermission) =
+    val [runtimePermission, requestPermission] =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             rememberPermissionState(
                 Manifest.permission.POST_NOTIFICATIONS,

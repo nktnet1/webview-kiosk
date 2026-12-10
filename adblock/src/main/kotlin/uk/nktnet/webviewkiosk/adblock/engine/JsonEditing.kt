@@ -225,7 +225,7 @@ internal object JsonEditing {
         depth <= 16 &&
             when (value) {
                 is JsonObject ->
-                    value.all { (key, child) ->
+                    value.all { [key, child] ->
                         key !in setOf("__proto__", "prototype", "constructor") &&
                             boundedValue(child, depth + 1)
                     }

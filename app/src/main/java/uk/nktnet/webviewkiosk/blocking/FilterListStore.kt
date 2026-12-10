@@ -637,7 +637,7 @@ internal class FilterListStore(
      */
     @Synchronized
     fun info(id: String): FilterListInfo {
-        val (item, file) = infoFile(id)
+        val [item, file] = infoFile(id)
         val size = file.length()
         val counts = inspectFilterList(file.readText(Charsets.UTF_8), item.trusted)
         return FilterListInfo(

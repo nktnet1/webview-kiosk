@@ -676,7 +676,7 @@ internal object FilterParser {
         }
         var removeAttribute: String? = null
         var removeClass: String? = null
-        for ((suffix, attribute) in
+        for ([suffix, attribute] in
             listOf(
                 ":remove-attr(" to true,
                 ":remove-class(" to false,

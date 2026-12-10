@@ -244,7 +244,7 @@ fun KioskControlPanel(
             }
         ) {
             if (tapsLeft in 1..5) {
-                val (boxWidth, boxHeight, boxAlignment) =
+                val [boxWidth, boxHeight, boxAlignment] =
                     when (kioskControlPanelRegion) {
                         KioskControlPanelRegionOption.TOP_LEFT ->
                             Triple(0.5f, 0.5f, Alignment.TopStart)

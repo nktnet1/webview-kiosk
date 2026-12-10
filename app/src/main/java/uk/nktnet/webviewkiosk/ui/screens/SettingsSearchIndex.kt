@@ -223,6 +223,6 @@ internal fun groupSettingsSearchResults(
 ): List<Pair<SettingsPage, List<SettingsSearchResult>>> =
     results
         .groupBy { it.route }
-        .map { (route, matches) ->
+        .map { [route, matches] ->
             settingsPages.single { it.route == route } to matches
         }

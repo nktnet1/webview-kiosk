@@ -65,7 +65,7 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 fun SettingsMoreActionsScreen(navController: NavController) {
     val context = LocalContext.current
 
-    val (webView, webViewError) =
+    val [webView, webViewError] =
         remember {
             val creation =
                 try {

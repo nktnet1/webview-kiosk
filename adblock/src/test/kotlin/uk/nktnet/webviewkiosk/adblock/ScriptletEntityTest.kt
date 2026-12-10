@@ -48,7 +48,7 @@ class ScriptletEntityTest {
                 "127.0.0.1" to false,
                 "appassets.androidplatform.net" to false,
             )
-        for ((host, expected) in cases) {
+        for ([host, expected] in cases) {
             assertEquals(
                 host,
                 expected,

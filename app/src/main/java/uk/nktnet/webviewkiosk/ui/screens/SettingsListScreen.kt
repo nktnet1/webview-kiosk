@@ -122,7 +122,7 @@ fun SettingsListScreen(navController: NavController) {
             } else {
                 groupSettingsSearchResults(results).forEachIndexed {
                     index,
-                    (section, matches) ->
+                    [section, matches] ->
                     val sectionTopPadding =
                         if (index == 0) {
                             12.dp
@@ -232,7 +232,7 @@ private fun SettingsSearchResultRow(
     result: SettingsSearchResult,
     onClick: () -> Unit,
 ) {
-    val (iconRes, descriptionRes) =
+    val [iconRes, descriptionRes] =
         when (result.kind) {
             SettingsSearchResultKind.SETTING ->
                 R.drawable.baseline_settings_24 to

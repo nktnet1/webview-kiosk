@@ -45,7 +45,7 @@ internal object ScriptletScopes {
         var start = 0
         var regex = false
         var escaped = false
-        for ((index, char) in value.withIndex()) {
+        for ([index, char] in value.withIndex()) {
             if (escaped) {
                 escaped = false
                 continue

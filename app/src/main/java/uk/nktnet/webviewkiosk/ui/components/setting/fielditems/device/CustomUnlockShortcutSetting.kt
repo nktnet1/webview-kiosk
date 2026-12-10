@@ -144,7 +144,7 @@ fun CustomUnlockShortcutSetting() {
                                 }
                             )
                             .onPreviewKeyEvent { event ->
-                                val (newDraft, newListening) =
+                                val [newDraft, newListening] =
                                     handleUnlockShortcutKeyEvent(
                                         context,
                                         event.nativeKeyEvent,

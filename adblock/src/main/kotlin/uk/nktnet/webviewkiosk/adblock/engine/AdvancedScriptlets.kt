@@ -200,7 +200,7 @@ internal object AdvancedScriptlets {
         if (ends.size != 3 || ends.first() != 0) {
             return null
         }
-        val (start, middle, end) = ends
+        val [start, middle, end] = ends
         if (value.substring(end + 1).any { it !in "gims" }) {
             return null
         }

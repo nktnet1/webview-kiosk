@@ -90,7 +90,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
         }
     } else {
         LazyColumn(modifier = modifier) {
-            items(sitePermissions.toList(), key = { it.first }) { (origin, resources)
+            items(sitePermissions.toList(), key = { it.first }) { [origin, resources]
                 ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),

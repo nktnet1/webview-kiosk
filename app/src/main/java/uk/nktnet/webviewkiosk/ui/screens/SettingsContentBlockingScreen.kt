@@ -1891,7 +1891,7 @@ private fun FilterListInfoDialog(
                                 ) {
                                     reasons.entries
                                         .sortedBy { it.key.ordinal }
-                                        .forEach { (reason, count) ->
+                                        .forEach { [reason, count] ->
                                             InfoStat(
                                                 stringResource(
                                                     reason.displayLabelRes

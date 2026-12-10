@@ -113,7 +113,7 @@ class FileChooserUtilsTest {
 
     @Test
     fun rejectsProvidersOwnedByTheAppOrSharingItsUidEvenWithGrants() {
-        for ((packageName, uid) in
+        for ([packageName, uid] in
             listOf(
                 context.packageName to Process.myUid(),
                 "example.shared" to Process.myUid(),

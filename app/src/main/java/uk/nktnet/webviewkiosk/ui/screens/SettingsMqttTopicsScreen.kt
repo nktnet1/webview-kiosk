@@ -109,7 +109,7 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
                 DividerDefaults.color,
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                publishTopics.forEach { (title, description, route) ->
+                publishTopics.forEach { [title, description, route] ->
                     SettingListItem(title, description) {
                         navController.navigate(route)
                     }
@@ -129,7 +129,7 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                subscribeTopics.forEach { (title, description, route) ->
+                subscribeTopics.forEach { [title, description, route] ->
                     SettingListItem(title, description) {
                         navController.navigate(route)
                     }

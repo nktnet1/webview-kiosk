@@ -93,7 +93,7 @@ class BlockPageUtilsTest {
     @Test
     fun invalidRegexHasDistinctBlockPageCause() {
         val url = "https://example.com/"
-        for ((blacklist, whitelist) in
+        for ([blacklist, whitelist] in
             listOf(
                 listOf("(") to emptyList(),
                 listOf("example") to listOf("("),

@@ -182,8 +182,8 @@ class MqttActivityHandoffTest {
         } finally {
             observationScope.cancel()
             if (::savedFields.isInitialized) {
-                savedFields.forEach { (name, value) ->
-                    mqttField(name).set(MqttManager, value)
+                savedFields.forEach { [name, savedValue] ->
+                    mqttField(name).set(MqttManager, savedValue)
                 }
                 (mqttField("pendingCancelConnect").get(MqttManager) as AtomicBoolean)
                     .set(savedCancellation)

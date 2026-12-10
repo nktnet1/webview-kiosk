@@ -372,7 +372,7 @@ class FilterListValidationTest {
                 "document.csv" to "ad,tracking",
                 "document.yaml" to "ad: true",
             )
-        for ((name, text) in candidates) {
+        for ([name, text] in candidates) {
             val item = store.importFrom(name, text.byteInputStream())
             assertEquals(text, validated.last())
             assertEquals(text, store.editableFileText(item.id))
@@ -393,7 +393,7 @@ class FilterListValidationTest {
                 "document.xml" to "<rules/>",
                 "document.csv" to "ad,tracking",
             )
-        for ((name, text) in candidates) {
+        for ([name, text] in candidates) {
             val error =
                 assertThrows(IllegalArgumentException::class.java) {
                     store.importFrom(name, text.byteInputStream())

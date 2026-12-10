@@ -48,7 +48,7 @@ class ResponseScriptletTest {
     @Test
     fun aliasesAndCachedArgumentsRetainIdenticalValidatedInstructions() {
         assertEquals(ResponseScriptlets.aliases.values.toSet(), examples.keys)
-        ResponseScriptlets.aliases.forEach { (name, type) ->
+        ResponseScriptlets.aliases.forEach { [name, type] ->
             val example = examples.getValue(type)
             val expected = ScriptletParser.parse("+js($example)", trusted = true)!!
             val args = example.substringAfter(',')

@@ -16,7 +16,7 @@ internal class SitePermissionStorage(private val database: WebviewKioskDatabase)
                     Json.decodeFromString<Map<String, Set<String>>>(raw)
                 }
             }
-            grants.orEmpty().forEach { (origin, resources) ->
+            grants.orEmpty().forEach { [origin, resources] ->
                 dao.insert(resources.map { SitePermissionRow(origin, it) })
             }
         }

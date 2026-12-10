@@ -94,7 +94,7 @@ fun SearchProviderUrlSetting() {
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     ) {
-                        rowProviders.forEach { (name, url) ->
+                        rowProviders.forEach { [name, url] ->
                             val isSelected = lastHighlight == url
                             Button(
                                 onClick = {

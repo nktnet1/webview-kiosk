@@ -955,7 +955,7 @@ class MainActivityWebViewRefreshTest {
                 override fun getDescription(): CharSequence = "Unable to connect"
             }
         for (serverError in listOf(false, true)) {
-            for ((interval, allowed, retries) in
+            for ([interval, allowed, retries] in
                 listOf(
                     Triple(0, false, false),
                     Triple(0, true, false),
@@ -1040,7 +1040,7 @@ class MainActivityWebViewRefreshTest {
     fun screenWakeRefreshIsOptInAndIndependentOfAllowRefresh() {
         val settings = UserSettings(activity)
         val url = "https://example.invalid/signage"
-        for ((enabled, allowed, refreshes) in
+        for ([enabled, allowed, refreshes] in
             listOf(
                 Triple(false, false, false),
                 Triple(false, true, false),

@@ -21,7 +21,7 @@ internal object ScriptletRouting {
         }
 
     private fun visit(rules: List<ScriptletRule>, emit: BucketVisitor) {
-        for ((index, rule) in rules.withIndex()) {
+        for ([index, rule] in rules.withIndex()) {
             // Domain sets are already unique within their respective buckets.
             // Only extended scopes can overlap, so only they need a temporary set.
             val routes =
@@ -42,7 +42,7 @@ internal object ScriptletRouting {
             }
             rule.domains.included.forEach { add(ScriptletBucket.HOST, it) }
             rule.domains.includedEntities.forEach { add(ScriptletBucket.ENTITY, it) }
-            for ((host, _, regex, entity, ancestor, excluded) in rule.targets) {
+            for ([host, _, regex, entity, ancestor, excluded] in rule.targets) {
                 if (excluded) {
                     continue
                 }
@@ -63,7 +63,7 @@ internal object ScriptletRouting {
                     },
                 )
             }
-            routes?.forEach { (bucket, key) -> emit(bucket.ordinal, key, index) }
+            routes?.forEach { [bucket, key] -> emit(bucket.ordinal, key, index) }
         }
     }
 }

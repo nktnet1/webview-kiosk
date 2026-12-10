@@ -5,10 +5,10 @@ import android.app.Dialog
 import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Looper
-import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -111,7 +111,7 @@ class WebViewDialogControllerTest {
             handleGeolocationRequest(
                 activity,
                 "https://example.com",
-                GeolocationPermissions.Callback { _, allowed, _ ->
+                { _, allowed, _ ->
                     decisions += allowed
                 },
                 SystemSettings(activity),
@@ -133,7 +133,7 @@ class WebViewDialogControllerTest {
             var dialog = ShadowDialog.getLatestDialog() as? AlertDialog
             while (dialog == null || dialog === before || !dialog.isShowing) {
                 shadowOf(Looper.getMainLooper()).idle()
-                delay(1)
+                delay(1.milliseconds)
                 dialog = ShadowDialog.getLatestDialog() as? AlertDialog
             }
             dialog
@@ -302,7 +302,7 @@ class WebViewDialogControllerTest {
         val dismissed = mutableListOf<String>()
         val completed = mutableListOf<String>()
         lateinit var finishNewest: (String) -> Unit
-        controller.resolve<String>(
+        controller.resolve(
             key,
             {
                 dismissed.add("first")
@@ -317,7 +317,7 @@ class WebViewDialogControllerTest {
             completed::add,
         )
 
-        controller.resolve<String>(
+        controller.resolve(
             key,
             { dismissed.add("middle") },
             { it("middle") },

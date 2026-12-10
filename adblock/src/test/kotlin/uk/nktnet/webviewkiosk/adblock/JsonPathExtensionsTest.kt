@@ -90,7 +90,7 @@ class JsonPathExtensionsTest {
                     "[{\"label\":\"safe\"}]",
                 ),
             )
-        val output = cases.map { (query, input, expected) ->
+        val output = cases.map { [query, input, expected] ->
             assertNotNull(query, JsonEditing.compile(query))
             val engine = KotlinFilterEngine()
             engine.replace(listOf("site.example##+js(json-edit, `$query`)"))

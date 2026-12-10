@@ -164,8 +164,8 @@ class MqttForegroundServiceTest {
         pollReadGates.values.forEach { it.release.countDown() }
         observedPollJobs.forEach(::awaitPollCompletion)
         awaitSubscriptions(0)
-        savedMqttFields.forEach { (name, value) ->
-            mqttField(name).set(MqttManager, value)
+        savedMqttFields.forEach { [name, savedValue] ->
+            mqttField(name).set(MqttManager, savedValue)
         }
         ToastManager.cancel()
     }

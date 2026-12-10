@@ -73,7 +73,7 @@ fun parseMutualTlsRules(value: String): List<MutualTlsRule>? {
             continue
         }
 
-        val (sitePart, aliasPart) =
+        val [sitePart, aliasPart] =
             line.split('=', limit = 2).let {
                 it.first().trim() to
                     it.getOrNull(1)?.trim()?.takeIf(String::isNotEmpty)

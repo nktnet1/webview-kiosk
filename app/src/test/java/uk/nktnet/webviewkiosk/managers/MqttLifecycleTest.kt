@@ -87,7 +87,9 @@ class MqttLifecycleTest {
         ) {
             Thread.sleep(10)
         }
-        savedFields.forEach { (name, value) -> field(name).set(manager, value) }
+        savedFields.forEach { [name, savedValue] ->
+            field(name).set(manager, savedValue)
+        }
         (field("pendingCancelConnect").get(manager) as AtomicBoolean).set(
             savedPendingCancellation
         )

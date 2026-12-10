@@ -456,7 +456,7 @@ class ManagementSettingsUiTest {
 
     @Test
     fun cardSeparatesOwnerSourceAndScopeForNativeAndDhizukuModes() {
-        for ((mode, owner) in
+        for ([mode, owner] in
             listOf(
                 DeviceOwnerMode.DeviceOwner to ManagementOwner.DeviceOwner,
                 DeviceOwnerMode.ProfileOwner to ManagementOwner.ProfileOwner,

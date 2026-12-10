@@ -205,7 +205,7 @@ class PageIndexCacheTest {
             val malformed =
                 malformedHosts.map { hostTable to it } +
                     (exceptionTable to emptyMap())
-            for ((table, values) in malformed) {
+            for ([table, values] in malformed) {
                 val tables =
                     routing.tables.toMutableList().apply { this[table] = values }
                 val damaged = RuleBuckets(routing.ruleCount, tables)

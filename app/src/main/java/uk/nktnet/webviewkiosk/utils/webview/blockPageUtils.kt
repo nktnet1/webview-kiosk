@@ -219,7 +219,7 @@ internal fun resolveBlockPageTarget(
                     ?: return null
             continue
         }
-        val (schemeType, blockCause) =
+        val [schemeType, blockCause] =
             getBlockInfo(targetUrl, blacklistRegexes, whitelistRegexes, userSettings)
         if (blockCause != null || !isCustomBlockPageUrl(schemeType, uri)) {
             return ResolvedBlockPageTarget(targetUrl, schemeType, blockCause)

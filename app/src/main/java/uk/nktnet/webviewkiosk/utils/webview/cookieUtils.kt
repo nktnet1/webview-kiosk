@@ -17,7 +17,7 @@ fun storeWebViewResponseCookies(url: String, headers: Map<String?, List<String>?
         return
     }
 
-    headers.forEach { (name, values) ->
+    headers.forEach { [name, values] ->
         if (name.equals("Set-Cookie", ignoreCase = true)) {
             values.orEmpty().forEach { cookie ->
                 // The synchronous overload makes redirect cookies available to the

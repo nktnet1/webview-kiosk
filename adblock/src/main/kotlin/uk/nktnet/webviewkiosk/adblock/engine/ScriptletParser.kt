@@ -267,16 +267,17 @@ internal object ScriptletParser {
         val options = args.drop(2).chunked(2)
         if (
             options.map { it[0] }.distinct().size != options.size ||
-                options.any { (key, value) ->
+                options.any { [key, optionValue] ->
                     when (key) {
                         "runAt" ->
-                            value !in setOf("", "loading", "interactive", "complete")
-                        "protect" -> value !in setOf("", "0", "1")
+                            optionValue !in
+                                setOf("", "loading", "interactive", "complete")
+                        "protect" -> optionValue !in setOf("", "0", "1")
                         "elements" ->
-                            value.isNotEmpty() &&
-                                value !in setOf("window", "document") &&
-                                (!AdditionalScriptlets.selector(value) ||
-                                    ":scope" in value)
+                            optionValue.isNotEmpty() &&
+                                optionValue !in setOf("window", "document") &&
+                                (!AdditionalScriptlets.selector(optionValue) ||
+                                    ":scope" in optionValue)
                         else -> true
                     }
                 }
@@ -491,7 +492,7 @@ internal object ScriptletParser {
         var alternatives = 0
         var topAlternative = false
         var previous = ' '
-        for ((index, char) in regex.withIndex()) {
+        for ([index, char] in regex.withIndex()) {
             if (escaped) {
                 if (
                     char !in "\\/.^$*+?()[]{}|bBdDsSwWfnrtxu" ||

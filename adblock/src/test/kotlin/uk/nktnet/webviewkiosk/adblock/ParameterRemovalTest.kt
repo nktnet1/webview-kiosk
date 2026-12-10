@@ -154,7 +154,7 @@ class ParameterRemovalTest {
                 listOf($$"*$removeparam=/^[ab]=/", $$"@@*$removeparam=a") to
                     "https://site.example/?c=3",
             )
-        for ((rules, expected) in cases) {
+        for ([rules, expected] in cases) {
             for (ordered in listOf(rules, rules.reversed())) {
                 assertEquals(
                     ordered.toString(),

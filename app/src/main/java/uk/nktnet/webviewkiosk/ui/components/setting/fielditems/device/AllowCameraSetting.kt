@@ -24,7 +24,7 @@ fun AllowCameraSetting() {
     val userSettings = UserSettings(context)
     val settingKey = UserSettingsKeys.Device.ALLOW_CAMERA
 
-    val (permissionState, requestPermission) =
+    val [permissionState, requestPermission] =
         rememberPermissionState(Manifest.permission.CAMERA)
 
     BooleanSettingFieldItem(

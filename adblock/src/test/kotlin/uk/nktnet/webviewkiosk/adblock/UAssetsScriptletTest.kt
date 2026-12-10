@@ -46,7 +46,7 @@ class UAssetsScriptletTest {
                 }
             }
         assertTrue(counts.isNotEmpty())
-        counts.forEach { (name, count) ->
+        counts.forEach { [name, count] ->
             println(
                 "UASSETS $name total=${count[0]} arguments=${count[1]} rules=${count[2]}"
             )

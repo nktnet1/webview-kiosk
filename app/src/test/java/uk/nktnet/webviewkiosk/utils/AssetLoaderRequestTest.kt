@@ -240,7 +240,7 @@ class AssetLoaderRequestTest {
             assertFalse(html.contains("content of first file"))
             assertFalse(html.contains("content of second file"))
 
-            for ((file, content) in
+            for ([file, content] in
                 listOf(
                     first to "content of first file",
                     second to "content of second file",

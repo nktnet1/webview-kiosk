@@ -67,7 +67,9 @@ class MqttConnectedCallbacksTest {
 
     @After
     fun tearDown() {
-        savedFields.forEach { (name, value) -> field(name).set(manager, value) }
+        savedFields.forEach { [name, savedValue] ->
+            field(name).set(manager, savedValue)
+        }
         (field("pendingCancelConnect").get(manager) as AtomicBoolean).set(
             savedCancellation
         )
@@ -266,7 +268,7 @@ class MqttConnectedCallbacksTest {
                 "socket lost" to { it.state.set(MqttClientState.DISCONNECTED) },
             )
 
-        for ((name, transition) in transitions) {
+        for ([name, transition] in transitions) {
             cancellation().set(false)
             field("pendingDisconnect").set(manager, null)
             updateEnabled(true)

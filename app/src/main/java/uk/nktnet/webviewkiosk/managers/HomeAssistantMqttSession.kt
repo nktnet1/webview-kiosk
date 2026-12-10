@@ -226,7 +226,7 @@ internal class HomeAssistantMqttSession(
             registry.prepare(brokerKey, ha.configTopic, currentComponents, ::active)
                 ?: return
         val obsoleteComponents =
-            plan.previousComponents.orEmpty().filter { (id, platform) ->
+            plan.previousComponents.orEmpty().filter { [id, platform] ->
                 currentComponents[id] != platform
             }
         // Older versions did not record their component catalogues. An interrupted

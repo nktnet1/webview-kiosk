@@ -96,7 +96,7 @@ class AdditionalScriptletTest {
     @Test
     fun examplesCompileToExecutableOperations() {
         assertEquals(AdditionalScriptlets.aliases.values.toSet(), examples.keys)
-        examples.forEach { (type, example) ->
+        examples.forEach { [type, example] ->
             val rule = "site.example##+js($example)"
             val engine = KotlinFilterEngine()
             engine.replace(listOf(rule))
@@ -112,7 +112,7 @@ class AdditionalScriptletTest {
 
     @Test
     fun everyAliasNormalizesAndExceptionsDeduplicate() {
-        AdditionalScriptlets.aliases.forEach { (name, type) ->
+        AdditionalScriptlets.aliases.forEach { [name, type] ->
             if (name == "prevent-innerHTML") {
                 return@forEach
             }
@@ -156,7 +156,7 @@ class AdditionalScriptletTest {
     @Test
     fun staticResourcesAreWhitelistedAndSelectedByDataOnly() {
         assertEquals(17, ScriptletResources.files.size)
-        ScriptletResources.aliases.forEach { (alias, file) ->
+        ScriptletResources.aliases.forEach { [alias, file] ->
             val trusted = file in ScriptletResources.trustedFiles
             if (trusted) {
                 assertNull(ScriptletParser.parse("+js($alias)"))

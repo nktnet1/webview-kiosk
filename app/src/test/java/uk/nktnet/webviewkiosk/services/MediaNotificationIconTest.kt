@@ -24,7 +24,7 @@ class MediaNotificationIconTest {
                 R.drawable.media_next to R.drawable.media_next_disabled,
                 R.drawable.media_volume_on to R.drawable.media_volume_disabled,
             )
-        for ((enabledId, disabledId) in pairs) {
+        for ([enabledId, disabledId] in pairs) {
             val enabled = resources.getDrawable(enabledId, null)
             val disabled = resources.getDrawable(disabledId, null)
             assertEquals(enabled.intrinsicWidth, disabled.intrinsicWidth)

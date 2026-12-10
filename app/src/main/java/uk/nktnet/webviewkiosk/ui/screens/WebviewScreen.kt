@@ -384,7 +384,7 @@ fun WebviewScreen(navController: NavController) {
             recreationKey = webViewRecreationKey,
         )
 
-    val (webView, webViewError) =
+    val [webView, webViewError] =
         when (webViewCreation) {
             is WebViewCreation.Success -> webViewCreation.webView to null
             is WebViewCreation.Failure -> null to webViewCreation.error
@@ -486,7 +486,7 @@ fun WebviewScreen(navController: NavController) {
                 resolvedUrl
             }
         systemSettings.urlBeingHandled = url
-        val (schemeType, policyBlockCause) =
+        val [schemeType, policyBlockCause] =
             if (url == resolvedUrl) {
                 resolved.schemeType to resolved.blockCause
             } else {

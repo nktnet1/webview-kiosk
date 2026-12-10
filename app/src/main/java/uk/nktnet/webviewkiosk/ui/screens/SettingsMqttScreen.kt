@@ -83,7 +83,7 @@ fun SettingsMqttScreen(navController: NavController) {
             Spacer(modifier = Modifier.height(8.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                settingsItems.forEach { (title, description, route) ->
+                settingsItems.forEach { [title, description, route] ->
                     SettingListItem(title, description) {
                         navController.navigate(route)
                     }

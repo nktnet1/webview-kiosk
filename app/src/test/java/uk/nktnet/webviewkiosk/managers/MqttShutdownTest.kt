@@ -108,8 +108,8 @@ class MqttShutdownTest {
                     }
                 }
             } finally {
-                savedFields.forEach { (name, value) ->
-                    field(name).set(manager, value)
+                savedFields.forEach { [name, savedValue] ->
+                    field(name).set(manager, savedValue)
                 }
                 cancellation().set(savedCancellation)
             }

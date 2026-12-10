@@ -93,7 +93,7 @@ class DocumentFilteringTest {
                 Triple("/^/", "https://site.example/", false),
                 Triple($$"*$document", "https://site.example/", true),
             )
-        cases.forEach { (rule, url, expected) ->
+        cases.forEach { [rule, url, expected] ->
             assertEquals("$rule on $url", expected, blocked(engine(rule), url))
         }
         assertTrue(
@@ -162,7 +162,7 @@ class DocumentFilteringTest {
                     $$"@@||ads.example^$document",
                 ) to false,
             )
-        for ((rules, expected) in cases) {
+        for ([rules, expected] in cases) {
             for (ordered in listOf(rules, rules.reversed())) {
                 assertEquals(
                     ordered.toString(),

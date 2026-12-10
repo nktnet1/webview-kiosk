@@ -56,7 +56,7 @@ class HomeAssistantDiscovery(
                         "settings_json" to "notify",
                         "request_json" to "notify",
                     ) + removedComponents)
-                    .forEach { (key, platform) ->
+                    .forEach { [key, platform] ->
                         put(key, buildJsonObject { put("platform", platform) })
                     }
             },
@@ -244,11 +244,11 @@ class HomeAssistantDiscovery(
                 "page_up" to "Page up",
                 "page_down" to "Page down",
             )
-            .forEach { (command, name) ->
+            .forEach { [command, name] ->
                 put(command, commandButton(command, name))
             }
         listOf("page_up" to "Go to top", "page_down" to "Go to bottom").forEach {
-            (command, name) ->
+            [command, name] ->
             val key = "${command}_absolute"
             put(
                 key,
@@ -267,7 +267,7 @@ class HomeAssistantDiscovery(
                 Triple("notify", "Notification", "contentText"),
                 Triple("launch_package", "Launch package", "packageName"),
             )
-            .forEach { (command, name, field) ->
+            .forEach { [command, name, field] ->
                 // New discovery IDs avoid changing the old notify platform in place.
                 val key =
                     when (command) {
@@ -313,7 +313,7 @@ class HomeAssistantDiscovery(
         }
 
     private fun requestComponents() = buildJsonObject {
-        requestNames.forEach { (request, name) ->
+        requestNames.forEach { [request, name] ->
             put(request, requestButton(request, "Refresh ${name.lowercase()}"))
             val key = "${request}_result"
             put(

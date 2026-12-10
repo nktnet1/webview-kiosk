@@ -27,7 +27,7 @@ internal object CosmeticRouting {
         }
 
     private fun visit(rules: List<CosmeticRule>, emit: BucketVisitor) {
-        for ((index, rule) in rules.withIndex()) {
+        for ([index, rule] in rules.withIndex()) {
             fun add(bucket: CosmeticBucket, key: String = "") {
                 emit(bucket.ordinal, key, index)
             }

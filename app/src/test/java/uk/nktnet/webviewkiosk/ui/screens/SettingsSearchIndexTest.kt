@@ -237,7 +237,7 @@ class SettingsSearchIndexTest {
                     SettingsSearchResultKind.ACTION,
                 ),
             )
-        for ((title, route, kind) in items) {
+        for ([title, route, kind] in items) {
             val result =
                 searchSettings(context, context.getString(title)).single {
                     it.titleRes == title && it.kind == kind
@@ -286,7 +286,7 @@ class SettingsSearchIndexTest {
         val grouped = groupSettingsSearchResults(results)
         assertTrue(grouped.size > 1)
         assertEquals(results, grouped.flatMap { it.second })
-        grouped.forEach { (page, entries) ->
+        grouped.forEach { [page, entries] ->
             assertTrue(entries.all { it.route == page.route })
         }
     }

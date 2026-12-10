@@ -1404,7 +1404,7 @@ fun createCustomWebview(
                                     }
                                 }
 
-                                val (schemeType, policyBlockCause) =
+                                val [schemeType, policyBlockCause] =
                                     if (navigationUrl == resolvedUrl) {
                                         resolved.schemeType to resolved.blockCause
                                     } else {
@@ -1598,7 +1598,7 @@ fun createCustomWebview(
 
                                 systemSettings.urlBeingHandled = navigationUrl
 
-                                val (schemeType, blockCause) =
+                                val [schemeType, blockCause] =
                                     getBlockInfo(
                                         url = navigationUrl,
                                         blacklistRegexes = config.blacklistRegexes,

@@ -40,7 +40,7 @@ class AdvancedScriptletTest {
     @Test
     fun everyAliasRequiresTrustedProvenanceAndRevalidatesIdenticallyFromCache() {
         assertEquals(AdvancedScriptlets.aliases.values.toSet(), examples.keys)
-        AdvancedScriptlets.aliases.forEach { (name, type) ->
+        AdvancedScriptlets.aliases.forEach { [name, type] ->
             val example = examples.getValue(type)
             val expected = ScriptletParser.parse("+js($example)", true)!!
             val expression = "+js($name,${example.substringAfter(',')})"

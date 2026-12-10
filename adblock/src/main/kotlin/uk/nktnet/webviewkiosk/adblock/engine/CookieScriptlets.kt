@@ -71,14 +71,14 @@ internal object CookieScriptlets {
             return null
         }
         val options = linkedMapOf<String, String>()
-        for ((key, value) in pairs) {
+        for ([key, optionValue] in pairs) {
             options[key] =
                 when (key) {
                     "reload",
-                    "dontOverwrite" -> value.takeIf { it in setOf("0", "1") }
+                    "dontOverwrite" -> optionValue.takeIf { it in setOf("0", "1") }
                     "domain" ->
-                        if (trusted && value.isNotEmpty()) {
-                            normalizedHost(value.removePrefix(".")).takeIf {
+                        if (trusted && optionValue.isNotEmpty()) {
+                            normalizedHost(optionValue.removePrefix(".")).takeIf {
                                 it != null && ':' !in it
                             }
                         } else {

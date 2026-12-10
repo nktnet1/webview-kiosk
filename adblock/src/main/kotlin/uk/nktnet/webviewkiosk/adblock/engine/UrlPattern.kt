@@ -38,7 +38,7 @@ internal fun normalizedHost(value: String, allowPrefix: Boolean = false): String
                 })
                 .split('.')
         if (
-            labels.withIndex().any { (index, label) ->
+            labels.withIndex().any { [index, label] ->
                 label.isEmpty() ||
                     label.length > 63 ||
                     label.startsWith('-') ||

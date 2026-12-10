@@ -195,8 +195,8 @@ class MqttServiceConnectionTest {
                 }
             }
         } finally {
-            savedFields.forEach { (name, value) ->
-                field(name).set(MqttManager, value)
+            savedFields.forEach { [name, savedValue] ->
+                field(name).set(MqttManager, savedValue)
             }
             (field("pendingCancelConnect").get(MqttManager) as AtomicBoolean).set(
                 savedCancellation
@@ -707,7 +707,7 @@ class MqttServiceConnectionTest {
                 .getJSONObject("components")
         val removedIds = removed.keys().asSequence().toSet()
         assertTrue(removedIds.intersect(currentIds).isEmpty())
-        obsoleteComponents.forEach { (id, platform) ->
+        obsoleteComponents.forEach { [id, platform] ->
             assertEquals(platform, removed.getJSONObject(id).getString("platform"))
             assertEquals(
                 setOf("platform"),

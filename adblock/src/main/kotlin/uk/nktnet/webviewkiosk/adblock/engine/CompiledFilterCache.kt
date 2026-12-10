@@ -30,7 +30,7 @@ internal class CompiledFilterCache(
             }
         }
         length(lists.size)
-        for ((index, text) in lists.withIndex()) {
+        for ([index, text] in lists.withIndex()) {
             digest.update(
                 if (index in trusted) {
                     1.toByte()
@@ -574,7 +574,7 @@ internal class CompiledFilterCache(
                 }
                 fun buckets(values: Map<String, IntArray>) {
                     output.writeInt(values.size)
-                    for ((key, entries) in values) {
+                    for ([key, entries] in values) {
                         strings.write(key)
                         ids(entries)
                     }
@@ -585,7 +585,7 @@ internal class CompiledFilterCache(
                     buckets(value.pages)
                     buckets(value.entities)
                     output.writeInt(value.tokens.size)
-                    for ((key, entries) in value.tokens) {
+                    for ([key, entries] in value.tokens) {
                         output.writeInt(key)
                         ids(entries)
                     }

@@ -664,7 +664,7 @@ class SuggestedFilterListDownloaderTest {
                 "Online Malicious URL Blocklist" to
                     $$"||shared.example/uploads/malware.exe^$document",
             )
-        inputs.forEach { (name, text) ->
+        inputs.forEach { [name, text] ->
             val suggestion = SuggestedFilterLists.defaults.first { it.name == name }
             val imported =
                 downloader(content = text, suggestion = suggestion)

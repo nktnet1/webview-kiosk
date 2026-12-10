@@ -445,7 +445,7 @@ internal class CompiledFilters(
                 "NETWORK_ROUTING" to networkRoutingNanos,
             )
         val other = (totalNanos - phases.sumOf { it.second }).coerceAtLeast(0L)
-        return (phases + ("OTHER" to other)).joinToString(" ") { (name, nanos) ->
+        return (phases + ("OTHER" to other)).joinToString(" ") { [name, nanos] ->
             "$name=${nanos / 1_000_000}ms"
         }
     }

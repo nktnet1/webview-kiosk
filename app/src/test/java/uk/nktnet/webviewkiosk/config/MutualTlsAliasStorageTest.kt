@@ -78,7 +78,7 @@ class MutualTlsAliasStorageTest {
         writeLegacy()
         openDatabase()
         storage.initialise(prefs)
-        aliases.forEach { (site, alias) -> assertEquals(alias, storage.alias(site)) }
+        aliases.forEach { [site, alias] -> assertEquals(alias, storage.alias(site)) }
         assertNull(storage.alias("example.com:9443"))
         assertFalse(prefs.contains("mutual_tls_aliases"))
         assertEquals("unchanged", prefs.getString("site_permissions", null))
@@ -86,7 +86,7 @@ class MutualTlsAliasStorageTest {
         database.close()
         openDatabase()
         storage.initialise(prefs)
-        aliases.forEach { (site, alias) -> assertEquals(alias, storage.alias(site)) }
+        aliases.forEach { [site, alias] -> assertEquals(alias, storage.alias(site)) }
     }
 
     @Test

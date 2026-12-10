@@ -95,7 +95,9 @@ class MqttOperationStateTest {
                 }
             }
         } finally {
-            savedFields.forEach { (name, value) -> field(name).set(manager, value) }
+            savedFields.forEach { [name, savedValue] ->
+                field(name).set(manager, savedValue)
+            }
             cancellation().set(savedCancellation)
         }
     }
@@ -169,7 +171,7 @@ class MqttOperationStateTest {
                 "cancel" to { cancellation().set(true) },
                 "disconnect" to { setPendingDisconnect(client) },
             )
-        for ((transitionName, transition) in transitions) {
+        for ([transitionName, transition] in transitions) {
             for (operation in operations()) {
                 cancellation().set(false)
                 field("pendingDisconnect").set(manager, null)

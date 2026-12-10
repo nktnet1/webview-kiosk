@@ -1738,7 +1738,8 @@ class PdfSourceRequestTest {
         vararg headers: Pair<String, String>,
     ) {
         exchange.responseHeaders["Content-Type"] = "application/pdf"
-        for ((name, value) in headers) exchange.responseHeaders[name] = value
+        for ([name, headerValue] in headers) exchange.responseHeaders[name] =
+            headerValue
         val bytes = body.toByteArray()
         exchange.sendResponseHeaders(code, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }

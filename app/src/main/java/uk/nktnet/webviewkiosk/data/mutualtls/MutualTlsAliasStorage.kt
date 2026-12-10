@@ -17,7 +17,7 @@ internal class MutualTlsAliasStorage(private val database: WebviewKioskDatabase)
                     Json.decodeFromString<Map<String, String>>(raw)
                 }
             }
-            aliases.orEmpty().forEach { (site, alias) ->
+            aliases.orEmpty().forEach { [site, alias] ->
                 dao.put(MutualTlsAliasRow(site, alias))
             }
         }

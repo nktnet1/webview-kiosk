@@ -103,7 +103,7 @@ class HomeAssistantDiscoveryTest {
         val removal = discovery.componentRemovalPayload(obsoleteComponents)
         val removed = removal.getValue("components").jsonObject
 
-        obsoleteComponents.forEach { (id, platform) ->
+        obsoleteComponents.forEach { [id, platform] ->
             assertEquals(
                 platform,
                 removed
@@ -128,7 +128,7 @@ class HomeAssistantDiscoveryTest {
                 Triple("toast_message", "toast", "message"),
                 Triple("notification_message", "notify", "contentText"),
             )
-            .forEach { (key, command, field) ->
+            .forEach { [key, command, field] ->
                 val entity = components.getValue(key).jsonObject
                 assertEquals(
                     "text",

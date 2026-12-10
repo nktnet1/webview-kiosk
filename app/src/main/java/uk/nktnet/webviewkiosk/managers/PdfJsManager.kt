@@ -95,7 +95,7 @@ object PdfJsManager {
                         throw IOException("Failed to create PDF.js asset directory")
                     }
 
-                    for ((url, fileName) in assetUrls) {
+                    for ([url, fileName] in assetUrls) {
                         currentCoroutineContext().ensureActive()
                         val outputFile = File(targetDir, fileName)
 

@@ -36,7 +36,7 @@ class ScriptletTest {
                 "mac2sell.net##+js(no-fetch-if, method:HEAD)" to
                     ScriptletType.PREVENT_FETCH,
             )
-        for ((line, type) in examples) {
+        for ([line, type] in examples) {
             val engine = KotlinFilterEngine()
             engine.validate(line)
             engine.replace(listOf(line))

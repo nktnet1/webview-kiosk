@@ -377,7 +377,7 @@ class WebViewCompatibilityTest {
             listOf("google-ima.js"),
             engine.scriptlets("https://site.example/").single().arguments,
         )
-        for ((url, expected) in
+        for ([url, expected] in
             listOf(
                 "https://ima.example/script.js" to BlockingResponse.GOOGLE_IMA,
                 "https://piano.example/script.js" to

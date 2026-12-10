@@ -9,7 +9,7 @@ hiddenapibypass = "6.2"
 hivemqMqttClient = "1.4.2"
 junit = "4.13.2"
 kotlin = "2.5.0"
-ktfmt = "0.64"
+ktfmt = "0.65.1"
 ksp = "2.3.14"
 kotlinSerializationPlugin = "2.5.0"
 kotlinxSerializationJson = "1.13.0"
@@ -74,7 +74,7 @@ junit = { module = "junit:junit", version.ref = "junit" }
 re2j = { module = "com.google.re2j:re2j", version.ref = "re2j" }
 # Used indirectly by scripts/android/resolve-android-test-assets.init.gradle.
 #noinspection UnusedVersionCatalogEntry
-ktfmt = { module = "com.facebook:ktfmt", version.ref = "ktfmt" }
+ktfmt = { module = "org.jetbrains.kotlinx:ktfmt", version.ref = "ktfmt" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }

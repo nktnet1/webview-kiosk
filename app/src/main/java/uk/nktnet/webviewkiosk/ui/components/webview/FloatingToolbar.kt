@@ -126,7 +126,7 @@ fun FloatingToolbar(
                         val marginPx = with(density) { 40.dp.toPx() }
                         val savedX = systemSettings.menuOffsetX
                         val savedY = systemSettings.menuOffsetY
-                        val (newX, newY) =
+                        val [newX, newY] =
                             clampOffset(
                                 savedX.takeIf {
                                     it in bounds.minX..bounds.maxX
@@ -167,7 +167,7 @@ fun FloatingToolbar(
             modifier =
                 Modifier.zIndex(1f)
                     .offset {
-                        val (clampedX, clampedY) =
+                        val [clampedX, clampedY] =
                             clampOffset(offsetX, offsetY, bounds)
                         IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
                     }
@@ -208,7 +208,7 @@ fun FloatingToolbar(
                             onDragCancel = { isDragging = false },
                         ) { change, dragAmount ->
                             change.consume()
-                            val (clampedX, clampedY) =
+                            val [clampedX, clampedY] =
                                 clampOffset(
                                     offsetX + dragAmount.x,
                                     offsetY + dragAmount.y,
