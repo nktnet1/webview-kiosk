@@ -203,6 +203,39 @@ class WebViewDialogControllerTest {
     }
 
     @Test
+    fun replacementDuringDismissalKeepsTheNewestGeolocationRequest() {
+        val key = WebViewDialogController.GEOLOCATION_PROMPT
+        val dismissed = mutableListOf<String>()
+        val completed = mutableListOf<String>()
+        lateinit var finishNewest: (String) -> Unit
+        controller.resolve<String>(
+            key,
+            {
+                dismissed.add("first")
+                controller.resolve(
+                    key,
+                    { dismissed.add("newest") },
+                    { finishNewest = it },
+                    completed::add,
+                )
+            },
+            {},
+            completed::add,
+        )
+
+        controller.resolve<String>(
+            key,
+            { dismissed.add("middle") },
+            { it("middle") },
+            completed::add,
+        )
+        finishNewest("newest")
+
+        assertEquals(listOf("first", "middle"), dismissed)
+        assertEquals(listOf("newest"), completed)
+    }
+
+    @Test
     fun disposingControllerDeniesPendingLookupExactlyOnce() {
         lateinit var finish: (Boolean) -> Unit
         val dismissals = mutableListOf<Boolean>()

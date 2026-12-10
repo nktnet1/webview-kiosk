@@ -113,7 +113,9 @@ internal class HomeAssistantMqttSession(
             }
         }
     private var status: WebviewKioskStatus? = null
-    private val stateEvents = Mutex()
+    // Keep events, polls and status responses in order while a history read
+    // suspends.
+    private val stateUpdates = Mutex()
     private var polling: Job? = null
     private var birthAnnouncement: Job? = null
 
@@ -265,19 +267,21 @@ internal class HomeAssistantMqttSession(
         }
 
     private suspend fun refreshState() {
-        if (!active()) {
-            return
-        }
-        try {
-            val snapshot = readStatus(context)
-            if (active()) {
-                status = snapshot
-                publishState(snapshot)
+        stateUpdates.withLock {
+            if (!active()) {
+                return
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            log("HA state failed", error.toString())
+            try {
+                val snapshot = readStatus(context)
+                if (active()) {
+                    status = snapshot
+                    publishState(snapshot)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("HA state failed", error.toString())
+            }
         }
     }
 
@@ -290,9 +294,7 @@ internal class HomeAssistantMqttSession(
                 refreshSettings()
                 return@launch
             }
-            // Status initialisation can suspend on the Room history import. Keep
-            // event updates ordered so each one builds on the preceding state.
-            stateEvents.withLock { applyStateEvent(event) }
+            stateUpdates.withLock { applyStateEvent(event) }
         }
     }
 
@@ -303,10 +305,7 @@ internal class HomeAssistantMqttSession(
         val current =
             status
                 ?: try {
-                    val initial = readStatus(context)
-                    // A full state response or poll can arrive while the initial
-                    // history read is suspended.
-                    status ?: initial
+                    readStatus(context)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -419,9 +418,11 @@ internal class HomeAssistantMqttSession(
         )
         if (response is OutboundStatusResponse) {
             scope.launch(Dispatchers.Main) {
-                if (active()) {
-                    status = response.data
-                    publishState(response.data)
+                stateUpdates.withLock {
+                    if (active()) {
+                        status = response.data
+                        publishState(response.data)
+                    }
                 }
             }
         }

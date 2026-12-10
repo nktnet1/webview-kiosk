@@ -449,18 +449,30 @@ internal class HistoryRepository(
             result.complete(false)
             return result
         }
+        remove(result) {
+            page(index, 1).firstOrNull()?.takeIf {
+                expectedId == null || it.id == expectedId
+            }
+        }
+        return result
+    }
+
+    private fun remove(
+        result: CompletableDeferred<Boolean>,
+        findRow: HistoryStorage.() -> HistoryPreview?,
+    ) {
+        val snapshot = state.value
         worker.execute {
             val row: HistoryPreview?
             val first: HistoryRow?
             try {
-                row = storage.page(index, 1).firstOrNull()
+                row = storage.findRow()
                 first =
-                    if (snapshot.index == -1 && index == 0) {
-                        if (snapshot.count > 1) {
-                            storage.find(snapshot, 1)
-                        } else {
-                            null
-                        }
+                    if (
+                        row != null &&
+                            snapshot.firstWhenUnselected?.position == row.position
+                    ) {
+                        storage.find(snapshot, 1)
                     } else {
                         snapshot.firstWhenUnselected
                     }
@@ -471,21 +483,29 @@ internal class HistoryRepository(
             }
             main.execute {
                 synchronized(this) {
+                    val latest = state.value
                     if (
-                        row != null &&
-                            state.value.revision == snapshot.revision &&
-                            (expectedId == null || expectedId == row.id)
+                        row == null ||
+                            !latest.available ||
+                            row.position == latest.current?.position
                     ) {
+                        result.complete(false)
+                    } else if (latest.revision != snapshot.revision) {
+                        // Other deletions can shift the index and a new branch can
+                        // reuse the position.
+                        remove(result) { matchingRow(row) }
+                    } else {
+                        val current = snapshot.current
+                        val newIndex =
+                            if (current != null && row.position < current.position) {
+                                snapshot.index - 1
+                            } else {
+                                snapshot.index
+                            }
                         val persisted =
                             write(
                                 snapshot.copy(
-                                    index =
-                                        snapshot.index -
-                                            if (index < snapshot.index) {
-                                                1
-                                            } else {
-                                                0
-                                            },
+                                    index = newIndex,
                                     count = snapshot.count - 1,
                                     firstWhenUnselected = first,
                                 )
@@ -499,13 +519,10 @@ internal class HistoryRepository(
                                 result.completeExceptionally(error)
                             }
                         }
-                    } else {
-                        result.complete(false)
                     }
                 }
             }
         }
-        return result
     }
 
     @Synchronized

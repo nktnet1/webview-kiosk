@@ -101,6 +101,9 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
 
     fun page(offset: Int, limit: Int): List<HistoryPreview> = dao.page(offset, limit)
 
+    fun matchingRow(preview: HistoryPreview): HistoryPreview? =
+        dao.atPosition(preview.position)?.takeIf { it.id == preview.id }
+
     fun readRow(preview: HistoryPreview): HistoryRow {
         // A supported data URL can exceed Android's CursorWindow. Fetch a full
         // URL through a scalar statement only when it is needed.

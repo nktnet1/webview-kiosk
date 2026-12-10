@@ -17,13 +17,13 @@ class WebViewDialogController(
 ) {
     private val activity = findActivity(context)
     private val lifecycle = (activity as? LifecycleOwner)?.lifecycle
-    private val dialogs = mutableMapOf<Any, PendingDialog>()
-    private val lookups = mutableMapOf<Any, PendingLookup>()
+    private val requests = mutableMapOf<Any, PendingRequest>()
     private var disposed = false
 
-    private class PendingLookup(val onDismiss: (Boolean) -> Unit)
-
-    private class PendingDialog(val dialog: Dialog, val onDismiss: (Boolean) -> Unit)
+    private class PendingRequest(
+        val onDismiss: (Boolean) -> Unit,
+        val dialog: Dialog? = null,
+    )
 
     private val observer =
         object : DefaultLifecycleObserver {
@@ -49,23 +49,19 @@ class WebViewDialogController(
         key: Any = dialog,
         onDismiss: (resolveRequest: Boolean) -> Unit,
     ): T? {
-        dismiss(key)
-        if (!isActive()) {
-            complete { onDismiss(true) }
+        val pending = PendingRequest(onDismiss, dialog)
+        if (!replace(key, pending)) {
             return null
         }
-
-        val pending = PendingDialog(dialog, onDismiss)
-        dialogs[key] = pending
         dialog.setOnDismissListener {
-            if (dialogs[key] === pending) {
-                dialogs.remove(key)
+            if (requests[key] === pending) {
+                requests.remove(key)
                 complete { onDismiss(true) }
             }
         }
         try {
             dialog.show()
-            return dialog
+            return dialog.takeIf { requests[key] === pending }
         } catch (e: WindowManager.BadTokenException) {
             Log.w(Constants.APP_SCHEME, "Unable to show WebView dialog", e)
         } catch (e: WindowManager.InvalidDisplayException) {
@@ -73,7 +69,9 @@ class WebViewDialogController(
         } catch (e: IllegalStateException) {
             Log.w(Constants.APP_SCHEME, "Unable to show WebView dialog", e)
         }
-        dismiss(key)
+        if (requests[key] === pending) {
+            dismiss(key)
+        }
         return null
     }
 
@@ -84,16 +82,13 @@ class WebViewDialogController(
         start: ((T) -> Unit) -> Unit,
         onResult: (T) -> Unit,
     ) {
-        dismiss(key)
-        if (!isActive()) {
-            complete { onDismiss(true) }
+        val pending = PendingRequest(onDismiss)
+        if (!replace(key, pending)) {
             return
         }
-        val pending = PendingLookup(onDismiss)
-        lookups[key] = pending
         start { result ->
-            if (lookups[key] === pending) {
-                lookups.remove(key)
+            if (requests[key] === pending) {
+                requests.remove(key)
                 if (isActive()) {
                     onResult(result)
                 } else {
@@ -103,13 +98,28 @@ class WebViewDialogController(
         }
     }
 
+    private fun replace(key: Any, pending: PendingRequest): Boolean {
+        // Completing an older native request can synchronously open another prompt.
+        requests.put(key, pending)?.let { dismiss(it, true) }
+        if (requests[key] !== pending) {
+            return false
+        }
+        if (!isActive()) {
+            dismiss(key)
+            return false
+        }
+        return true
+    }
+
     fun dismiss(key: Any, resolveRequest: Boolean = true) {
         // WebView cancellation hides the UI without calling the native request
         // again.
-        lookups.remove(key)?.let { complete { it.onDismiss(resolveRequest) } }
-        val pending = dialogs.remove(key) ?: return
+        requests.remove(key)?.let { dismiss(it, resolveRequest) }
+    }
+
+    private fun dismiss(pending: PendingRequest, resolveRequest: Boolean) {
         try {
-            pending.dialog.dismiss()
+            pending.dialog?.dismiss()
         } catch (e: IllegalArgumentException) {
             Log.w(Constants.APP_SCHEME, "Unable to dismiss WebView dialog", e)
         } finally {
@@ -123,7 +133,7 @@ class WebViewDialogController(
         }
         disposed = true
         lifecycle?.removeObserver(observer)
-        (lookups.keys + dialogs.keys).forEach { dismiss(it) }
+        requests.keys.toList().forEach { dismiss(it) }
     }
 
     private fun complete(callback: () -> Unit) {

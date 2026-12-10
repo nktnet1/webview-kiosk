@@ -62,8 +62,10 @@ import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantSetting
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.remote.inbound.InboundStatusRequest
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundScreenOffEvent
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundStatusResponse
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryStorage
@@ -831,6 +833,74 @@ class MqttServiceConnectionTest {
                 }
             assertEquals(url, JSONObject(state.payload).getString("currentUrl"))
             assertEquals(1, reads)
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun newerStatusResponseWinsWhenAnEarlierUrlEventWaitsForHistory() {
+        val connection = connect()
+        val config =
+            (field("config").get(MqttManager) as MqttConfig).copy(
+                homeAssistantEnabled = true
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val initial = runBlocking { getStatus(context) }
+        val gate = CompletableDeferred<WebviewKioskStatus>()
+        val session =
+            HomeAssistantMqttSession(
+                context,
+                field("client").get(MqttManager) as Mqtt5AsyncClient,
+                config,
+                scope,
+                isActive = MqttManager::isConnected,
+                log = { _, _ -> },
+                readStatus = { gate.await() },
+            )
+        try {
+            val ha = requireNotNull(session.discovery)
+            val oldUrl = "https://example.com/earlier"
+            val newUrl = "https://example.com/later"
+            session.onEvent(
+                OutboundUrlChangedEvent(
+                    "earlier",
+                    config.username,
+                    config.appInstanceId,
+                    OutboundUrlChangedEvent.UrlData(oldUrl),
+                )
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            val topic = ha.responseTopic("get_status")
+            assertTrue(
+                session.onResponse(
+                    OutboundStatusResponse(
+                        "later",
+                        config.username,
+                        config.appInstanceId,
+                        null,
+                        null,
+                        initial.copy(currentUrl = newUrl),
+                    ),
+                    InboundStatusRequest(responseTopic = topic),
+                )
+            )
+            awaitPublication(connection, topic)
+            shadowOf(Looper.getMainLooper()).idle()
+            gate.complete(initial)
+
+            awaitCondition {
+                connection.publications.count { it.topic == ha.stateTopic } == 2
+            }
+            assertEquals(
+                listOf(oldUrl, newUrl),
+                connection.publications
+                    .filter { it.topic == ha.stateTopic }
+                    .map {
+                        JSONObject(it.payload).getString("currentUrl")
+                    },
+            )
         } finally {
             session.stop()
             scope.cancel()

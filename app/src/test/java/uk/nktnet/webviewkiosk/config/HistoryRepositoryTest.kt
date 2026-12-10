@@ -373,6 +373,42 @@ class HistoryRepositoryTest {
     }
 
     @Test
+    fun overlappingDeletesRemoveBothOriginalEntriesAfterTheirIndicesShift() {
+        seed()
+        val first = history.removeAt(0)
+        val second = history.removeAt(1)
+        drain()
+
+        assertTrue(runBlocking { first.await() })
+        assertTrue(runBlocking { second.await() })
+        val storage = HistoryStorage(database)
+        assertEquals(listOf(urls.last()), storage.page(0, 10).map { it.urlPrefix })
+        assertEquals(0, storage.readSnapshot().index)
+        assertEquals(1, storage.readSnapshot().count)
+    }
+
+    @Test
+    fun staleDeletionCannotRemoveAReplacementAtTheSamePosition() {
+        seed()
+        val deletion = history.removeAt(0)
+        worker.drain()
+        history.enqueueClearAll()
+        history.appendOrReplace(
+            urls.first(),
+            replace = false,
+            matchesCurrent = false,
+        )
+        history.appendOrReplace(urls.last(), replace = false, matchesCurrent = false)
+        drain()
+
+        assertFalse(runBlocking { deletion.await() })
+        assertEquals(
+            listOf(urls.first(), urls.last()),
+            HistoryStorage(database).page(0, 10).map { it.urlPrefix },
+        )
+    }
+
+    @Test
     fun deletingBeforeCursorKeepsTheSelectedStableEntry() {
         seed()
         val selected = history.state.value.current
