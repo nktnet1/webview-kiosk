@@ -618,10 +618,14 @@ class DispatchTest(unittest.TestCase):
                 self.assertEqual(1, len(containers))
                 build = builds[0]
                 version = ASSETS.required_gradle_version()
-                self.assertEqual(
-                    f"GRADLE_IMAGE=gradle:{version}-jdk21-jammy",
-                    build[build.index("--build-arg") + 1],
-                )
+                _, url, checksum = ASSETS.gradle_download_spec()
+                build_args = [build[index + 1] for index, value in enumerate(build)
+                              if value == "--build-arg"]
+                self.assertCountEqual([
+                    f"GRADLE_VERSION={version}",
+                    f"GRADLE_DISTRIBUTION_URL={url}",
+                    f"GRADLE_DISTRIBUTION_SHA256={checksum}",
+                ], build_args)
                 image = build[build.index("--tag") + 1]
                 self.assertIn(f"gradle-{version}-", image)
                 self.assertIn(image, containers[0])
@@ -635,13 +639,15 @@ class DispatchTest(unittest.TestCase):
     def test_docker_tracks_changes_to_the_wrapper_version(self):
         pinned_version = ASSETS.required_gradle_version()
         images = set()
-        for version in (pinned_version, pinned_version + "-rc-1"):
+        for index, version in enumerate((pinned_version, pinned_version + "-rc-1")):
             with self.subTest(version=version), \
                  tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
+                url = f"https://mirror.example/distributions/gradle-{version}-bin.zip"
+                checksum = ("AB" if index == 0 else "CD") * 32
                 write(root / "gradle/wrapper/gradle-wrapper.properties",
-                      "distributionUrl=https\\://services.gradle.org/distributions/"
-                      f"gradle-{version}-bin.zip\n")
+                      "distributionUrl=" + url.replace(":", "\\:") + "\n"
+                      f"distributionSha256Sum={checksum}\n")
                 with mock.patch.object(ASSETS, "PROJECT_ROOT", root), \
                      mock.patch.object(
                          ASSETS.shutil, "which", return_value="docker"
@@ -655,11 +661,33 @@ class DispatchTest(unittest.TestCase):
                     call.args[0] for call in run.call_args_list
                     if call.args[0][1] == "build"
                 )
-                self.assertIn(
-                    f"GRADLE_IMAGE=gradle:{version}-jdk21-jammy", build
-                )
+                self.assertIn(f"GRADLE_VERSION={version}", build)
+                self.assertIn(f"GRADLE_DISTRIBUTION_URL={url}", build)
+                self.assertIn(f"GRADLE_DISTRIBUTION_SHA256={checksum.lower()}", build)
                 images.add(build[build.index("--tag") + 1])
         self.assertEqual(2, len(images))
+
+    def test_docker_rejects_unverified_wrapper_distributions_before_building(self):
+        url = "https://services.gradle.org/distributions/gradle-9.9.4-bin.zip"
+        checksum = "a" * 64
+        for address, digest, error in (
+            (url, "", "distributionSha256Sum"),
+            (url, "invalid", "distributionSha256Sum"),
+            (url.replace("https:", "http:"), checksum, "HTTPS"),
+            (url.replace("https://", "https://user:pass@"), checksum, "embedded credentials"),
+        ):
+            with self.subTest(address=address, digest=digest), \
+                 tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(root / "gradle/wrapper/gradle-wrapper.properties",
+                      f"distributionUrl={address}\ndistributionSha256Sum={digest}\n")
+                with mock.patch.object(ASSETS, "PROJECT_ROOT", root), \
+                     mock.patch.object(ASSETS.shutil, "which", return_value="docker"), \
+                     mock.patch.object(ASSETS, "run", return_value="linux") as run:
+                    with self.assertRaisesRegex(ASSETS.ExportError, error):
+                        ASSETS.export_docker(ASSETS.parse_args([]))
+                self.assertEqual(["docker", "info", "--format", "{{.OSType}}"], run.call_args.args[0])
+                self.assertEqual(1, run.call_count)
 
     def test_docker_forwards_android_only_downloads(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -759,14 +787,26 @@ class DispatchTest(unittest.TestCase):
 
     def test_dockerfiles_supply_python_and_use_jbr_cdn(self):
         android = (ROOT / "scripts/android/Dockerfile.android-test-assets").read_text()
-        self.assertLess(
-            android.index("ARG GRADLE_IMAGE=gradle:jdk21-jammy\n"),
-            android.index("FROM ${GRADLE_IMAGE}"),
-        )
+        self.assertEqual(["FROM ubuntu:22.04"], re.findall(r"^FROM .+$", android, re.MULTILINE))
+        self.assertNotIn("GRADLE_IMAGE", android)
         self.assertIn("python3", android)
         self.assertIn("https://cache-redirector.jetbrains.com/intellij-jbr/${JBR_ARCHIVE}", android)
         self.assertIn(f"ARG JBR_ARCHIVE={ASSETS.JBR_ARCHIVE}", android)
         self.assertIn(f"ARG JBR_SHA256={ASSETS.JBR_SHA256}", android)
+
+    def test_dockerfile_verifies_gradle_before_installing_after_sdk(self):
+        android = (ROOT / "scripts/android/Dockerfile.android-test-assets").read_text()
+        self.assertLess(android.index("'platform-tools'"), android.index("ARG GRADLE_VERSION"))
+        self.assertIn("ARG GRADLE_DISTRIBUTION_URL", android)
+        self.assertIn("ARG GRADLE_DISTRIBUTION_SHA256", android)
+        self.assertIn("--proto '=https' --proto-redir '=https'", android)
+        download = android.index('--output /tmp/gradle.zip "${GRADLE_DISTRIBUTION_URL}"')
+        verify = android.index('"${GRADLE_DISTRIBUTION_SHA256}" /tmp/gradle.zip | sha256sum --check --strict')
+        unpack = android.index("unzip -q /tmp/gradle.zip -d /opt")
+        install = android.index('mv "/opt/gradle-${GRADLE_VERSION}" /opt/gradle')
+        self.assertEqual(sorted([download, verify, unpack, install]), [download, verify, unpack, install])
+        self.assertIn("test -x /opt/gradle/bin/gradle", android)
+        self.assertIn("--gradle-bin', '/opt/gradle/bin/gradle'", ASSETS.DOCKER_BOOTSTRAP)
 
 
 class DownloadTest(unittest.TestCase):

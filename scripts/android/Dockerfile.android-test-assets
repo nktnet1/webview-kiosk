@@ -1,12 +1,10 @@
 # The export is deliberately linux/amd64 even when Docker runs on Apple Silicon.
-# Gradle comes preinstalled: the exporter never invokes the wrapper download.
-# Keep FROM valid without build arguments; the exporter supplies the wrapper image.
-ARG GRADLE_IMAGE=gradle:jdk21-jammy
-FROM ${GRADLE_IMAGE}
+# Do not depend on the publication schedule of versioned Gradle Docker images.
+FROM ubuntu:22.04
 
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl unzip python3 \
+        ca-certificates curl fontconfig libstdc++6 python3 unzip zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
 # The project pins the Gradle daemon vendor to JetBrains. A generic JDK 21
@@ -42,6 +40,25 @@ RUN yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
     && "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
         --sdk_root="${ANDROID_SDK_ROOT}" --channel=3 \
         'platforms;android-37.0' 'build-tools;36.0.0' 'platform-tools'
+
+# Install the exact wrapper distribution without running the wrapper. Keep this
+# layer after the SDK and JBR so their cached layers survive Gradle upgrades.
+ARG GRADLE_VERSION
+ARG GRADLE_DISTRIBUTION_URL
+ARG GRADLE_DISTRIBUTION_SHA256
+RUN test -n "${GRADLE_VERSION}" \
+    && test -n "${GRADLE_DISTRIBUTION_URL}" \
+    && test -n "${GRADLE_DISTRIBUTION_SHA256}" \
+    && curl --fail --location --silent --show-error --retry 3 \
+        --proto '=https' --proto-redir '=https' \
+        --output /tmp/gradle.zip "${GRADLE_DISTRIBUTION_URL}" \
+    && printf '%s  %s\n' "${GRADLE_DISTRIBUTION_SHA256}" /tmp/gradle.zip | sha256sum --check --strict \
+    && unzip -q /tmp/gradle.zip -d /opt \
+    && mv "/opt/gradle-${GRADLE_VERSION}" /opt/gradle \
+    && test -x /opt/gradle/bin/gradle \
+    && rm /tmp/gradle.zip
+ENV GRADLE_HOME=/opt/gradle
+ENV PATH="${GRADLE_HOME}/bin:${PATH}"
 
 # The named Docker volume retains Gradle caches and Robolectric downloads.
 # Its root is writable by the host UID, with private cache subdirectories.
