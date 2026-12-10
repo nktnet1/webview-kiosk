@@ -8,9 +8,12 @@ import android.os.Build
 import com.hivemq.client.mqtt.datatypes.MqttQos
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PayloadFormatIndicator
+import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PublishResult
+import java.util.concurrent.CompletableFuture
 import kotlin.coroutines.resume
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -23,6 +26,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
@@ -242,15 +246,15 @@ internal class HomeAssistantMqttSession(
         ) {
             return
         }
-        if (
-            !registry.acknowledge(
+        // The broker has accepted the configuration and its registration is already
+        // tracked. Keep it online even if recording the component catalogue fails.
+        discoveryOperation {
+            registry.acknowledge(
                 brokerKey,
                 ha.configTopic,
                 currentComponents,
                 ::active,
             )
-        ) {
-            return
         }
         withContext(Dispatchers.Main) {
             if (active()) {
@@ -261,10 +265,23 @@ internal class HomeAssistantMqttSession(
         }
     }
 
-    private suspend fun publishAwait(topic: String, payload: String): Boolean =
-        suspendCancellableCoroutine { continuation ->
-            publish(topic, payload) { success -> continuation.resume(success) }
+    @SuppressLint("NewApi")
+    private suspend fun publishAwait(topic: String, payload: String): Boolean {
+        val acknowledged =
+            withTimeoutOrNull(10.seconds) {
+                suspendCancellableCoroutine { continuation ->
+                    val publication =
+                        publish(topic, payload) { success ->
+                            continuation.resume(success)
+                        }
+                    continuation.invokeOnCancellation { publication?.cancel(false) }
+                }
+            }
+        if (acknowledged == null && active()) {
+            log("HA publish timed out", "topic: $topic")
         }
+        return acknowledged == true
+    }
 
     private suspend fun refreshState() {
         stateUpdates.withLock {
@@ -468,42 +485,45 @@ internal class HomeAssistantMqttSession(
         payload: String,
         shutdown: Boolean = false,
         complete: (Boolean) -> Unit = {},
-    ) {
+    ): CompletableFuture<Mqtt5PublishResult>? {
         if (!shutdown && !active()) {
             complete(false)
-            return
+            return null
         }
-        try {
-            client
-                .publishWith()
-                .topic(topic)
-                .qos(MqttQos.AT_LEAST_ONCE)
-                .retain(true)
-                .payloadFormatIndicator(Mqtt5PayloadFormatIndicator.UTF_8)
-                .payload(payload.toByteArray(Charsets.UTF_8))
-                .send()
-                .whenComplete { result, failure ->
-                    val error = failure ?: result?.error?.orElse(null)
-                    if (active() || shutdown) {
-                        log(
+        return try {
+            val publication =
+                client
+                    .publishWith()
+                    .topic(topic)
+                    .qos(MqttQos.AT_LEAST_ONCE)
+                    .retain(true)
+                    .payloadFormatIndicator(Mqtt5PayloadFormatIndicator.UTF_8)
+                    .payload(payload.toByteArray(Charsets.UTF_8))
+                    .send()
+            publication.whenComplete { result, failure ->
+                val error = failure ?: result?.error?.orElse(null)
+                if ((active() || shutdown) && failure !is CancellationException) {
+                    log(
+                        if (error == null) {
+                            "HA publish success"
+                        } else {
+                            "HA publish failed"
+                        },
+                        "topic: $topic" +
                             if (error == null) {
-                                "HA publish success"
+                                ""
                             } else {
-                                "HA publish failed"
+                                "\nerror: $error"
                             },
-                            "topic: $topic" +
-                                if (error == null) {
-                                    ""
-                                } else {
-                                    "\nerror: $error"
-                                },
-                        )
-                    }
-                    complete(error == null)
+                    )
                 }
+                complete(error == null)
+            }
+            publication
         } catch (e: Exception) {
             log("HA publish failed", "topic: $topic\nerror: $e")
             complete(false)
+            null
         }
     }
 }

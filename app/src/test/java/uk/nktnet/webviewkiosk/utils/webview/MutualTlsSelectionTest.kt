@@ -8,6 +8,7 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.After
@@ -223,6 +224,36 @@ class MutualTlsSelectionTest {
             assertSame(credentials, selection.await()?.credentials)
             assertEquals("chosen", database.mutualTlsAliasDao().alias(rule.siteKey))
         }
+
+    @Test
+    fun cancelledRequestDoesNotPersistItsPendingAliasWrite() = runBlocking {
+        val tasks = ArrayDeque<Runnable>()
+        val queued =
+            MutualTlsAliasRepository(
+                context,
+                { database },
+                { tasks.addLast(it) },
+            ) {}
+        val selection =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                selectMutualTlsCredentials(
+                    rule,
+                    queued,
+                    queued.revision,
+                    { true },
+                    { "chosen" },
+                    { credentials },
+                )
+            }
+        tasks.removeFirst().run()
+        yield()
+        assertEquals(1, tasks.size)
+
+        selection.cancelAndJoin()
+        tasks.removeFirst().run()
+
+        assertNull(database.mutualTlsAliasDao().alias(rule.siteKey))
+    }
 
     @Test
     fun aFreshPickerChoiceWorksWithoutStorageAndAllowsTheSamePdfToRetry() =

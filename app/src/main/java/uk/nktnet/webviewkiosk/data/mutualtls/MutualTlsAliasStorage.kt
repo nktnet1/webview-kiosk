@@ -5,7 +5,6 @@ import kotlinx.serialization.json.Json
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.decodeLegacyPreference
 import uk.nktnet.webviewkiosk.data.importLegacyPreference
-import uk.nktnet.webviewkiosk.data.isLegacyPreferenceUnreadable
 import uk.nktnet.webviewkiosk.data.removeLegacyPreference
 
 internal class MutualTlsAliasStorage(private val database: WebviewKioskDatabase) {
@@ -34,9 +33,7 @@ internal class MutualTlsAliasStorage(private val database: WebviewKioskDatabase)
     fun clear() = dao.clear()
 
     fun clearLegacy(prefs: SharedPreferences): Boolean =
-        (!prefs.contains(LEGACY_KEY) &&
-            !database.isLegacyPreferenceUnreadable(LEGACY_KEY)) ||
-            removeLegacyPreference(prefs, LEGACY_KEY)
+        removeLegacyPreference(prefs, LEGACY_KEY)
 
     fun retain(activeSites: Set<String>) {
         database.runInTransaction {

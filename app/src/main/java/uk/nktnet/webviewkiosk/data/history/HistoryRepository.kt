@@ -16,6 +16,9 @@ import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.managers.ToastManager
 
+private class LegacyHistoryClearFailed(cause: Exception) :
+    IllegalStateException(cause)
+
 internal data class HistorySnapshot(
     val current: HistoryRow? = null,
     val index: Int = -1,
@@ -170,8 +173,9 @@ internal class HistoryRepository(
                 result?.complete(Unit)
             } catch (error: Exception) {
                 Log.w("HistoryRepository", "Legacy history cleanup failed")
-                reportError(error)
-                result?.completeExceptionally(error)
+                val cleanupError = LegacyHistoryClearFailed(error)
+                reportError(cleanupError)
+                result?.completeExceptionally(cleanupError)
             }
         }
         if (failure == null) {
@@ -604,13 +608,14 @@ internal class HistoryRepository(
                                     Thread(task, "history-storage")
                                 },
                             main = { task -> Handler(app.mainLooper).post(task) },
-                            reportError = {
-                                ToastManager.show(
-                                    app,
-                                    app.getString(
+                            reportError = { error ->
+                                val message =
+                                    if (error is LegacyHistoryClearFailed) {
+                                        R.string.ui_legacy_history_clear_failed
+                                    } else {
                                         R.string.ui_history_storage_unavailable
-                                    ),
-                                )
+                                    }
+                                ToastManager.show(app, app.getString(message))
                             },
                         )
             }

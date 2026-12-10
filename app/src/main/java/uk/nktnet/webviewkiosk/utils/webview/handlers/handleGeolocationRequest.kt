@@ -25,13 +25,17 @@ fun handleGeolocationRequest(
     userSettings: UserSettings,
     dialogs: WebViewDialogController,
 ) {
+    fun isAllowed() =
+        userSettings.allowLocation &&
+            hasPermissionForResource(context, Constants.GEOLOCATION_RESOURCE)
+
     var resolved = false
     fun respond(allow: Boolean = false): Boolean {
         if (resolved) {
             return false
         }
         resolved = true
-        val granted = allow && dialogs.isActive()
+        val granted = allow && dialogs.isActive() && isAllowed()
         return try {
             callback?.invoke(origin, granted, false)
             granted
@@ -50,10 +54,7 @@ fun handleGeolocationRequest(
     }
 
     fun handleRemembered(remembered: Set<String>) {
-        val isAllowed =
-            (userSettings.allowLocation &&
-                hasPermissionForResource(context, Constants.GEOLOCATION_RESOURCE))
-        if (!isAllowed) {
+        if (!isAllowed()) {
             val prompt =
                 AlertDialog.Builder(context)
                     .setTitle(context.getString(R.string.ui_permission_blocked))

@@ -48,6 +48,10 @@ import androidx.webkit.WebViewClientCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.ServiceWorkerBlocker
@@ -457,6 +461,7 @@ fun createCustomWebview(
     fun buildWebView(
         dialogs: WebViewDialogController,
         navigation: WebViewNavigationSession,
+        certificateScope: CoroutineScope,
     ): WebViewCreation.Success {
         val blobInterface =
             if (userSettings.allowFileDownload) {
@@ -494,6 +499,7 @@ fun createCustomWebview(
             val released =
                 lifetime.release(view, rendererGone) {
                     navigation.dispose()
+                    certificateScope.cancel()
                     (view as? ActionModeSafeWebView)?.disposeActionModes()
                     if (rendererGone && wasActive) {
                         finishLoadingProgress()
@@ -902,7 +908,7 @@ fun createCustomWebview(
                                             .orEmpty()
                                     },
                                     systemSettings = systemSettings,
-                                    scope = scope,
+                                    scope = certificateScope,
                                     isActive = {
                                         navigation.isActive() && dialogs.isActive()
                                     },
@@ -1212,7 +1218,7 @@ fun createCustomWebview(
                                                                         .orEmpty()
                                                                 },
                                                                 systemSettings,
-                                                                scope,
+                                                                certificateScope,
                                                                 isActive = {
                                                                     isCurrentPdfSource(
                                                                         token
@@ -2132,9 +2138,15 @@ fun createCustomWebview(
             // Pending permission lookups must also belong to the active WebView,
             // not just to a live Activity.
             val dialogs = WebViewDialogController(context, navigation::isActive)
+            val certificateScope =
+                CoroutineScope(
+                    scope.coroutineContext +
+                        SupervisorJob(scope.coroutineContext[Job])
+                )
             try {
-                buildWebView(dialogs, navigation)
+                buildWebView(dialogs, navigation, certificateScope)
             } catch (e: Exception) {
+                certificateScope.cancel()
                 dialogs.dispose()
                 Log.e(Constants.APP_SCHEME, "Failed to create WebView", e)
                 WebViewCreation.Failure(e)

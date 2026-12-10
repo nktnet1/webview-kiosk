@@ -20,19 +20,35 @@ import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.Job
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 
 internal abstract class PdfClientCertRequest : ClientCertRequest() {
+    private val selectionJob = AtomicReference<Job?>()
+
     abstract val isPending: Boolean
 
     abstract fun proceed(selection: MutualTlsSelection)
+
+    fun trackSelection(job: Job) {
+        selectionJob.set(job)
+        job.invokeOnCompletion { selectionJob.compareAndSet(job, null) }
+        if (!isPending) {
+            cancelSelection()
+        }
+    }
+
+    protected fun cancelSelection() {
+        selectionJob.getAndSet(null)?.cancel()
+    }
 }
 
 /**
@@ -324,11 +340,16 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                             override fun ignore() {
                                 if (completed.compareAndSet(false, true)) {
                                     clientCertRequests.remove(site, this)
+                                    cancelSelection()
                                 }
                             }
 
                             override fun cancel() = ignore()
                         }
+                    val previous = clientCertRequests[site] as? PdfClientCertRequest
+                    if (previous?.isPending == false) {
+                        previous.ignore()
+                    }
                     if (clientCertRequests.putIfAbsent(site, request) == null) {
                         if (request.isPending) {
                             onClientCertificateRequired(request)

@@ -13,8 +13,10 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -188,7 +190,15 @@ internal suspend fun selectMutualTlsCredentials(
     // Finish the write before a PDF retries. If storage fails, the current viewer
     // can still use the alias the user just approved.
     val saved =
-        rule.alias != null || aliases.remember(rule.siteKey, alias, revision).await()
+        rule.alias != null ||
+            aliases
+                .remember(
+                    rule.siteKey,
+                    alias,
+                    revision,
+                    currentCoroutineContext()[Job],
+                )
+                .await()
     return MutualTlsSelection(credentials, alias.takeUnless { saved }).takeIf {
         active()
     }
@@ -213,13 +223,15 @@ fun handleMutualTlsRequest(
     }
     val aliases = systemSettings.mutualTlsAliases
     val revision = aliases.revision
+    val pdfRequest = request as? PdfClientCertRequest
     fun active() =
         isActive() &&
-            (request as? PdfClientCertRequest)?.isPending != false &&
+            pdfRequest?.isPending != false &&
             aliases.isCurrent(revision) &&
             siteRules().any { it == rule }
 
     scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        pdfRequest?.trackSelection(currentCoroutineContext().job)
         var proceeded = false
         try {
             currentCoroutineContext().ensureActive()
@@ -274,8 +286,8 @@ fun handleMutualTlsRequest(
                 )
             if (selection != null && active()) {
                 proceeded = true
-                if (request is PdfClientCertRequest) {
-                    request.proceed(selection)
+                if (pdfRequest != null) {
+                    pdfRequest.proceed(selection)
                 } else {
                     request.proceed(
                         selection.credentials.first,

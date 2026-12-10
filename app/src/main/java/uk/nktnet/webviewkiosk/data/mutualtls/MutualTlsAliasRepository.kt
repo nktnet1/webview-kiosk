@@ -9,6 +9,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
@@ -46,9 +47,10 @@ internal class MutualTlsAliasRepository(
 
     private fun <T> execute(
         fallback: T,
+        parent: Job? = null,
         operation: MutualTlsAliasStorage.() -> T,
     ): Deferred<T> =
-        CompletableDeferred<T>().also {
+        CompletableDeferred<T>(parent).also {
             enqueue(fallback, it, operation)
         }
 
@@ -58,12 +60,18 @@ internal class MutualTlsAliasRepository(
         operation: MutualTlsAliasStorage.() -> T,
     ) {
         worker.execute {
+            if (result?.isActive == false) {
+                return@execute
+            }
             if (failed) {
                 result?.complete(fallback)
             } else {
                 try {
-                    val value = storage.operation()
-                    result?.complete(value)
+                    val store = storage
+                    if (result?.isActive != false) {
+                        val value = store.operation()
+                        result?.complete(value)
+                    }
                 } catch (error: Exception) {
                     failed = true
                     // Decoder errors may include certificate aliases and hostnames.
@@ -101,8 +109,9 @@ internal class MutualTlsAliasRepository(
         siteKey: String,
         alias: String,
         expectedRevision: Long,
+        parent: Job? = null,
     ): Deferred<Boolean> =
-        execute(false) {
+        execute(false, parent) {
             if (!isCurrent(expectedRevision)) {
                 false
             } else {

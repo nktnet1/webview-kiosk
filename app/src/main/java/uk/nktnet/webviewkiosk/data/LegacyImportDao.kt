@@ -32,9 +32,8 @@ internal inline fun <T> decodeLegacyPreference(read: () -> T): T =
         throw UnreadableLegacyPreference()
     }
 
-internal fun WebviewKioskDatabase.isLegacyPreferenceUnreadable(
-    key: String
-): Boolean = legacyImportDao().imported("unreadable:$key")
+private fun WebviewKioskDatabase.isLegacyPreferenceUnreadable(key: String): Boolean =
+    legacyImportDao().imported("unreadable:$key")
 
 internal fun WebviewKioskDatabase.importLegacyPreference(
     prefs: SharedPreferences,
@@ -73,7 +72,8 @@ internal fun WebviewKioskDatabase.importLegacyPreference(
     }
 }
 
-// The caller needs the disk write result for cleanup and explicit clear actions.
+// A failed commit can remove keys from memory while leaving them on disk.
+// Explicit clears must commit even when those keys are absent in memory.
 @SuppressLint("UseKtx")
 internal fun removeLegacyPreference(
     prefs: SharedPreferences,

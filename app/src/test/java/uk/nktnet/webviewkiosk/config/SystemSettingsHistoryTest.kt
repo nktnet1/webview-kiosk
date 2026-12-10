@@ -137,6 +137,43 @@ class SystemSettingsHistoryTest {
     }
 
     @Test
+    fun explicitClearRetriesFailedLegacyCleanupEvenAfterKeysDisappearFromMemory() {
+        legacy(1)
+        var commits = 0
+        val prefsWithFailedCleanup =
+            object : SharedPreferences by prefs {
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = prefs.edit()
+                    return object : SharedPreferences.Editor by editor {
+                        override fun remove(key: String): SharedPreferences.Editor {
+                            editor.remove(key)
+                            return this
+                        }
+
+                        override fun commit(): Boolean {
+                            // SharedPreferences updates its in-memory map even if
+                            // the accompanying disk write fails.
+                            editor.commit()
+                            return ++commits > 1
+                        }
+                    }
+                }
+            }
+
+        assertEquals(
+            entries[1],
+            storage.initialise(prefsWithFailedCleanup).current?.entry(),
+        )
+        assertEquals(1, commits)
+        assertFalse(prefsWithFailedCleanup.contains("history_stack"))
+        assertFalse(prefsWithFailedCleanup.contains("history_index"))
+
+        assertTrue(storage.clearLegacy(prefsWithFailedCleanup))
+        assertEquals(2, commits)
+        assertEquals("keep", prefs.getString("unrelated", null))
+    }
+
+    @Test
     fun unselectedCursorRemainsUnselected() {
         legacy(-1)
         val state = storage.initialise(prefs)

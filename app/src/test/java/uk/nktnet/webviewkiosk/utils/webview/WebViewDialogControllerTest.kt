@@ -1,9 +1,18 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
+import android.Manifest
 import android.app.Dialog
 import android.content.ContextWrapper
+import android.net.Uri
 import android.os.Looper
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AlertDialog
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,9 +24,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowDialog
+import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.utils.webview.handlers.handleGeolocationRequest
+import uk.nktnet.webviewkiosk.utils.webview.handlers.handlePermissionRequest
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -43,6 +59,84 @@ class WebViewDialogControllerTest {
         controller.dispose()
         if (!activity.isDestroyed) {
             activityController.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun mediaPromptChecksTheCurrentAppPolicyWhenApproved() {
+        activity.setTheme(R.style.Theme_WebviewKiosk)
+        shadowOf(RuntimeEnvironment.getApplication())
+            .grantPermissions(Manifest.permission.CAMERA)
+        val settings = UserSettings(activity).apply { allowCamera = true }
+        val decisions = mutableListOf<Boolean>()
+        val request =
+            object : PermissionRequest() {
+                override fun getOrigin(): Uri = Uri.parse("https://example.com")
+
+                override fun getResources() = arrayOf(RESOURCE_VIDEO_CAPTURE)
+
+                override fun grant(resources: Array<out String>) {
+                    decisions += true
+                }
+
+                override fun deny() {
+                    decisions += false
+                }
+            }
+
+        val dialog = permissionPrompt {
+            handlePermissionRequest(
+                activity,
+                request,
+                SystemSettings(activity),
+                settings,
+                controller,
+            )
+        }
+        settings.allowCamera = false
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf(false), decisions)
+    }
+
+    @Test
+    fun locationPromptChecksTheCurrentAndroidPermissionWhenApproved() {
+        activity.setTheme(R.style.Theme_WebviewKiosk)
+        val app = shadowOf(RuntimeEnvironment.getApplication())
+        app.grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val settings = UserSettings(activity).apply { allowLocation = true }
+        val decisions = mutableListOf<Boolean>()
+        val dialog = permissionPrompt {
+            handleGeolocationRequest(
+                activity,
+                "https://example.com",
+                GeolocationPermissions.Callback { _, allowed, _ ->
+                    decisions += allowed
+                },
+                SystemSettings(activity),
+                settings,
+                controller,
+            )
+        }
+        app.denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf(false), decisions)
+    }
+
+    private fun permissionPrompt(start: () -> Unit): AlertDialog = runBlocking {
+        val before = ShadowDialog.getLatestDialog()
+        start()
+        withTimeout(5.seconds) {
+            var dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+            while (dialog == null || dialog === before || !dialog.isShowing) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(1)
+                dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+            }
+            dialog
         }
     }
 

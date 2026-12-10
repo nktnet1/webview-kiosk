@@ -30,13 +30,25 @@ fun handlePermissionRequest(
     userSettings: UserSettings,
     dialogs: WebViewDialogController,
 ) {
+    fun isAllowed(resource: String): Boolean {
+        val enabled =
+            when (resource) {
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> userSettings.allowCamera
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                    userSettings.allowMicrophone
+                else -> false
+            }
+        return enabled && hasPermissionForResource(context, resource)
+    }
+
     var resolved = false
     fun respond(resources: Array<String>? = null): Boolean {
         if (resolved) {
             return false
         }
         resolved = true
-        val granted = resources != null && dialogs.isActive()
+        val granted =
+            resources != null && dialogs.isActive() && resources.all(::isAllowed)
         return try {
             if (granted) {
                 request.grant(resources)
@@ -67,15 +79,13 @@ fun handlePermissionRequest(
                         WebPermission(
                             res,
                             context.getString(R.string.ui_permission_camera),
-                            userSettings.allowCamera &&
-                                hasPermissionForResource(context, res),
+                            isAllowed(res),
                         )
                     PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
                         WebPermission(
                             res,
                             context.getString(R.string.ui_permission_microphone),
-                            userSettings.allowMicrophone &&
-                                hasPermissionForResource(context, res),
+                            isAllowed(res),
                         )
 
                     else -> null

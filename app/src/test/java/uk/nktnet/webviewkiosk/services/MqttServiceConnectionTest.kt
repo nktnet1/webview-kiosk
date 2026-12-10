@@ -12,6 +12,7 @@ import com.hivemq.client.mqtt.MqttClientState
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
@@ -1338,6 +1339,95 @@ class MqttServiceConnectionTest {
                     .openHelper
                     .writableDatabase
                     .execSQL("DROP TRIGGER IF EXISTS reject_discovery")
+            }
+        }
+    }
+
+    @Test
+    fun homeAssistantBirthCanRecoverFromAnUnacknowledgedAnnouncement() {
+        val connection = connect()
+        val config =
+            (field("config").get(MqttManager) as MqttConfig).copy(
+                homeAssistantEnabled = true
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val logs = CopyOnWriteArrayList<String>()
+        val session =
+            HomeAssistantMqttSession(
+                context,
+                field("client").get(MqttManager) as Mqtt5AsyncClient,
+                config,
+                scope,
+                isActive = MqttManager::isConnected,
+                log = { tag, _ -> logs.add(tag) },
+            )
+        try {
+            val ha = requireNotNull(session.discovery)
+            connection.shouldAcknowledge = { it.topic != ha.configTopic }
+            session.start()
+            awaitPublication(connection, ha.configTopic)
+            assertNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+            )
+
+            connection.shouldAcknowledge = { true }
+            session.onHomeAssistantBirth()
+            shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.SECONDS)
+
+            awaitDiscovery(connection, ha)
+            awaitPublication(connection, ha.availabilityTopic, "online")
+            assertTrue("HA publish timed out" in logs)
+            assertNotNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+            )
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun catalogueWriteFailureKeepsSuccessfullyAnnouncedDeviceOnline() {
+        settings.mqttHomeAssistantEnabled = true
+        val ha = homeAssistant()
+        val database = WebviewKioskDatabase.get(context)
+        runBlocking(Dispatchers.IO) {
+            database.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_catalogue BEFORE INSERT ON mqtt_discovery_components BEGIN SELECT RAISE(ABORT, 'test write failure'); END"
+            )
+        }
+        try {
+            val connection = connect()
+            awaitDiscovery(connection, ha)
+            awaitCondition {
+                MqttManager.debugLogHistory.any { it.tag == "HA discovery failed" }
+            }
+
+            awaitPublication(connection, ha.availabilityTopic, "online")
+            assertTrue(
+                ha.configTopic in discoveryStorage { topics(currentBrokerKey()) }
+            )
+            assertNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+            )
+
+            runBlocking(Dispatchers.IO) {
+                database.openHelper.writableDatabase.execSQL(
+                    "DROP TRIGGER reject_catalogue"
+                )
+            }
+            connection.publications.clear()
+            connection.publish(ha.birthTopic, "online")
+            awaitPublication(connection, ha.configTopic, "")
+            awaitPublication(connection, ha.availabilityTopic, "online")
+            assertNotNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) }
+            )
+        } finally {
+            runBlocking(Dispatchers.IO) {
+                database.openHelper.writableDatabase.execSQL(
+                    "DROP TRIGGER IF EXISTS reject_catalogue"
+                )
             }
         }
     }

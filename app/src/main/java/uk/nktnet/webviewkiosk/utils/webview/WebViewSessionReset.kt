@@ -6,6 +6,7 @@ import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.option.ResetActionOption
@@ -16,17 +17,11 @@ suspend fun clearSelectedResetData(
     systemSettings: SystemSettings,
     actions: Collection<ResetActionOption>,
 ) {
+    var historyClear: Deferred<Unit>? = null
     for (action in actions) {
         when (action) {
             ResetActionOption.HISTORY -> {
-                try {
-                    systemSettings.clearHistory().await()
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    // Storage failure has already been reported. Continue the native
-                    // cleanup.
-                }
+                historyClear = systemSettings.clearHistory()
                 webView.clearHistory()
             }
             ResetActionOption.COOKIES -> {
@@ -55,5 +50,14 @@ suspend fun clearSelectedResetData(
             // home.
             ResetActionOption.RECREATE_WEBVIEW -> Unit
         }
+    }
+    // Finish the selected WebView actions before waiting for Room. Leaving the
+    // screen during that wait must not skip the other cleanup.
+    try {
+        historyClear?.await()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        // The repository has already reported the storage failure.
     }
 }

@@ -10,7 +10,6 @@ import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.decodeLegacyPreference
 import uk.nktnet.webviewkiosk.data.importLegacyPreference
-import uk.nktnet.webviewkiosk.data.isLegacyPreferenceUnreadable
 import uk.nktnet.webviewkiosk.data.removeLegacyPreference
 
 internal class HistoryStorage(private val database: WebviewKioskDatabase) {
@@ -54,10 +53,7 @@ internal class HistoryStorage(private val database: WebviewKioskDatabase) {
     }
 
     fun clearLegacy(prefs: SharedPreferences): Boolean =
-        (!prefs.contains(HISTORY_STACK) &&
-            !prefs.contains(HISTORY_INDEX) &&
-            !database.isLegacyPreferenceUnreadable(HISTORY_STACK)) ||
-            removeLegacyPreference(prefs, HISTORY_STACK, HISTORY_INDEX)
+        removeLegacyPreference(prefs, HISTORY_STACK, HISTORY_INDEX)
 
     private fun importEntries(entries: Sequence<HistoryEntry>, requestedIndex: Int) {
         var count = 0
