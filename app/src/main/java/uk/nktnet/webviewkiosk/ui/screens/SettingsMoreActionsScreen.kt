@@ -317,9 +317,10 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     modifier = Modifier.weight(1f),
                 ) {
                     webView.clearHistory()
+                    val cleared = WebViewNavigation.clearHistory(systemSettings)
                     historyScope.launch {
                         try {
-                            WebViewNavigation.clearHistory(systemSettings).await()
+                            cleared.await()
                             ToastManager.show(
                                 context,
                                 context.getString(

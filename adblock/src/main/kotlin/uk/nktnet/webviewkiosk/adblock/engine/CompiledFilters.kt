@@ -12,12 +12,12 @@ import uk.nktnet.webviewkiosk.adblock.ScriptletInstruction
 internal object FilterCompiler {
     internal const val MAX_RULES = 2_000_000
 
-    fun validate(text: String, trusted: Boolean = false) {
+    fun validate(lines: Sequence<String>, trusted: Boolean) {
         var supported = 0
         var unsupported = 0
         var invalid = 0
         val errors = mutableListOf<String>()
-        FilterParser.visit(text, trusted) { line, result ->
+        FilterParser.visit(lines, trusted) { line, result ->
             when (result) {
                 is ParsedFilter.Network,
                 is ParsedFilter.Scriptlet,

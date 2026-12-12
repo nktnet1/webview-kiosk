@@ -6,10 +6,7 @@ import android.content.SharedPreferences
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +15,6 @@ import uk.nktnet.webviewkiosk.adblock.FilterSkipReason
 import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.inspectFilterList
-import uk.nktnet.webviewkiosk.adblock.validateFilterFileFormat
 
 internal enum class FilterListType {
     FILE,
@@ -82,6 +78,16 @@ internal class FilterListStore(
         )
     private val directory =
         File(context.applicationContext.filesDir, "content-blocking-lists")
+    private val cacheDirectory = context.applicationContext.cacheDir
+
+    fun <T> withDownloadFile(useFile: (File) -> T): T {
+        val file = File.createTempFile("filter-download-", ".tmp", cacheDirectory)
+        try {
+            return useFile(file)
+        } finally {
+            file.delete()
+        }
+    }
 
     @Synchronized
     fun list(): List<ImportedFilterList> {
@@ -503,6 +509,7 @@ internal class FilterListStore(
             throw IOException("Cannot create filter-list directory")
         }
         val temporary = File.createTempFile("import-", ".tmp", directory)
+        var validated = false
         try {
             var written = 0L
             input.use { source ->
@@ -525,28 +532,24 @@ internal class FilterListStore(
                 }
             }
             require(written > 0L) { "Filter list is empty" }
-            // Reject malformed text/binary files rather than silently loading bad
-            // UTF-8.
-            val data = temporary.readBytes()
-            val text =
-                try {
-                    StandardCharsets.UTF_8.newDecoder()
-                        .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT)
-                        .decode(ByteBuffer.wrap(data))
-                        .toString()
-                } catch (_: CharacterCodingException) {
-                    throw IllegalArgumentException("Filter list must be UTF-8 text")
-                }
-            require(!data.contains(0)) { "Filter list must be plain text" }
-            validateFilterFileFormat(text)
-            // Imports, edits, replacements, downloads, and clones all pass this gate
-            // before either the index or an existing working file is touched.
-            validator.validateSource(FilterSource(text, trusted))
+            try {
+                // Check encoding and text integrity before rule syntax. Both reads
+                // stream from the staged file and preserve the original bytes.
+                validator.validateSource(temporary::openFilterListReader, trusted)
+            } catch (_: CharacterCodingException) {
+                throw IllegalArgumentException("Filter list must be UTF-8 text")
+            }
+            validated = true
             return temporary
-        } catch (e: Exception) {
-            temporary.delete()
-            throw e
+        } catch (error: OutOfMemoryError) {
+            throw IOException(
+                "Not enough memory to validate this filter list",
+                error,
+            )
+        } finally {
+            if (!validated) {
+                temporary.delete()
+            }
         }
     }
 

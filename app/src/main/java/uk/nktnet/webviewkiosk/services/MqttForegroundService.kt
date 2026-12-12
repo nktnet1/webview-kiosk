@@ -140,7 +140,7 @@ class MqttForegroundService : Service() {
                         ) {
                             RemoteInboundHandler.handleInboundMqttRequest(
                                 this@MqttForegroundService,
-                                request.message,
+                                request,
                             )
                         }
                     }

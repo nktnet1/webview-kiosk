@@ -218,10 +218,15 @@ object RemoteInboundHandler {
 
     suspend fun handleInboundMqttRequest(
         context: Context,
-        request: InboundRequestMessage,
+        delivery: RemoteMessageManager.RemoteMessage<InboundRequestMessage>,
     ) {
+        val request = delivery.message
+        val session = delivery.mqttRequestSession
+        if (!MqttManager.isRequestSessionCurrent(session)) {
+            return
+        }
         try {
-            processInboundMqttRequest(context, request)
+            processInboundMqttRequest(context, request, session)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -235,6 +240,7 @@ object RemoteInboundHandler {
                         payloadStr = request.toString(),
                         error = e.message ?: "Failed to handle MQTT request.",
                     ),
+                    session,
                 )
             } catch (responseError: CancellationException) {
                 throw responseError
@@ -251,6 +257,7 @@ object RemoteInboundHandler {
     private suspend fun processInboundMqttRequest(
         context: Context,
         request: InboundRequestMessage,
+        session: MqttManager.RequestSession?,
     ) {
         val userSettings = UserSettings(context)
         when (request) {
@@ -258,16 +265,18 @@ object RemoteInboundHandler {
                 MqttManager.publishStatusResponse(
                     request,
                     getStatus(context),
+                    session,
                 )
             }
             is InboundSettingsRequest -> {
                 val settings = userSettings.exportJson()
-                MqttManager.publishSettingsResponse(request, settings)
+                MqttManager.publishSettingsResponse(request, settings, session)
             }
             is InboundSystemInfoRequest -> {
                 MqttManager.publishSystemInfoResponse(
                     request,
                     getSystemInfo(context),
+                    session,
                 )
             }
             is InboundLaunchablePackagesRequest -> {
@@ -278,6 +287,7 @@ object RemoteInboundHandler {
                             request.data.filterLockTaskPermitted,
                         )
                         .sorted(),
+                    session,
                 )
             }
             is InboundLockTaskPackagesRequest -> {
@@ -285,6 +295,7 @@ object RemoteInboundHandler {
                     MqttManager.publishLockTaskPermittedPackagesResponse(
                         request,
                         AppFlowManager.getLockTaskPackageNames(context).sorted(),
+                        session,
                     )
                 }
             }
@@ -295,7 +306,7 @@ object RemoteInboundHandler {
                         R.string.ui_mqtt_invalid_request_see_debug_logs,
                     ),
                 )
-                MqttManager.publishErrorResponse(request)
+                MqttManager.publishErrorResponse(request, session)
             }
         }
     }

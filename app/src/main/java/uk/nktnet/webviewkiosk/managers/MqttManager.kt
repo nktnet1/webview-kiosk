@@ -117,6 +117,12 @@ object MqttManager {
     private val subscriptionEpoch = AtomicLong()
     @Volatile private var homeAssistantSession: HomeAssistantMqttSession? = null
 
+    class RequestSession
+    internal constructor(
+        internal val client: Mqtt5AsyncClient,
+        internal val epoch: Long,
+    )
+
     @SuppressLint("NewApi")
     private class DisconnectOperation(val client: Mqtt5AsyncClient) {
         val completion = CompletableFuture<Void>()
@@ -908,8 +914,9 @@ object MqttManager {
     fun publishStatusResponse(
         statusRequest: InboundStatusRequest,
         status: WebviewKioskStatus,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val statusMessage =
             OutboundStatusResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -923,14 +930,16 @@ object MqttManager {
             c,
             statusMessage,
             statusRequest,
+            requestSession,
         )
     }
 
     fun publishSettingsResponse(
         settingsRequest: InboundSettingsRequest,
         settings: JSONObject,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val settingsMessage =
             OutboundSettingsResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -947,14 +956,16 @@ object MqttManager {
             c,
             settingsMessage,
             settingsRequest,
+            requestSession,
         )
     }
 
     fun publishSystemInfoResponse(
         systemInfoRequest: InboundSystemInfoRequest,
         systemInfo: SystemInfo,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val statusMessage =
             OutboundSystemInfoResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -968,14 +979,16 @@ object MqttManager {
             c,
             statusMessage,
             systemInfoRequest,
+            requestSession,
         )
     }
 
     fun publishLaunchablePackagesResponse(
         request: InboundLaunchablePackagesRequest,
         packages: List<String>,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val message =
             OutboundLaunchablePackagesResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -989,14 +1002,16 @@ object MqttManager {
             c,
             message,
             request,
+            requestSession,
         )
     }
 
     fun publishLockTaskPermittedPackagesResponse(
         request: InboundLockTaskPackagesRequest,
         packages: List<String>,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val message =
             OutboundLockTaskPackagesResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1010,11 +1025,15 @@ object MqttManager {
             c,
             message,
             request,
+            requestSession,
         )
     }
 
-    fun publishErrorResponse(errorRequest: InboundErrorRequest) {
-        val c = getReadyClient() ?: return
+    fun publishErrorResponse(
+        errorRequest: InboundErrorRequest,
+        requestSession: RequestSession? = null,
+    ) {
+        val c = responseClient(requestSession) ?: return
         val errorMessage =
             OutboundErrorResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1029,14 +1048,31 @@ object MqttManager {
             c,
             errorMessage,
             errorRequest,
+            requestSession,
         )
     }
+
+    // A request can wait for its Activity or service and for Room history to load.
+    // Keep its reply bound to the broker session that delivered it.
+    internal fun isRequestSessionCurrent(requestSession: RequestSession?): Boolean =
+        requestSession == null || responseClient(requestSession) != null
+
+    private fun responseClient(requestSession: RequestSession?): Mqtt5AsyncClient? =
+        getReadyClient()?.takeIf { client ->
+            requestSession == null ||
+                (client === requestSession.client &&
+                    subscriptionEpoch.get() == requestSession.epoch)
+        }
 
     private fun publishResponseMessage(
         c: Mqtt5AsyncClient,
         responseMessage: OutboundResponseMessage,
         requestMessage: InboundRequestMessage,
+        requestSession: RequestSession?,
     ) {
+        if (responseClient(requestSession) !== c) {
+            return
+        }
         if (
             homeAssistantSession
                 ?.takeIf { it.client === c }
@@ -1180,7 +1216,12 @@ object MqttManager {
                             ha.settingsCommandTopic ->
                                 handleSettingsMessage(publish, payload)
                             ha.requestTopic ->
-                                handleRequestMessage(publish, payload, ha)
+                                handleRequestMessage(
+                                    subscribingClient,
+                                    publish,
+                                    payload,
+                                    ha,
+                                )
                         }
                     }
                 }
@@ -1236,7 +1277,7 @@ object MqttManager {
                 config.subscribeRequestRetainAsPublished,
             ) { publish, payload ->
                 if (publish.topic.toString() !in haControlTopics) {
-                    handleRequestMessage(publish, payload)
+                    handleRequestMessage(subscribingClient, publish, payload)
                 }
             }
         }
@@ -1282,10 +1323,15 @@ object MqttManager {
     }
 
     private fun handleRequestMessage(
+        receivingClient: Mqtt5AsyncClient,
         publish: Mqtt5Publish,
         payloadStr: String,
         homeAssistant: HomeAssistantDiscovery? = null,
     ) {
+        val requestSession = RequestSession(receivingClient, subscriptionEpoch.get())
+        if (!isRequestSessionCurrent(requestSession)) {
+            return
+        }
         @SuppressLint("NewApi")
         val responseTopic =
             publish.responseTopic.takeIf { it.isPresent }?.get()?.toString()
@@ -1341,6 +1387,7 @@ object MqttManager {
                 RemoteMessageManager.emitRequest(
                     request,
                     RemoteMessageManager.RemoteMessage.Source.MQTT,
+                    requestSession,
                 )
             } else {
                 addDebugLog(
@@ -1383,6 +1430,7 @@ object MqttManager {
             RemoteMessageManager.emitRequest(
                 errorRequest,
                 RemoteMessageManager.RemoteMessage.Source.MQTT,
+                requestSession,
             )
             addDebugLog("request error", e.message, messageId)
         }

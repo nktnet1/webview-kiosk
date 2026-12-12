@@ -169,9 +169,20 @@ internal object FilterParser {
         if ("!#include " !in text) {
             return text
         }
+        return buildString(text.length) {
+            appendExpandedIncludes(text.lineSequence(), this) { path ->
+                append(loader(path))
+            }
+        }
+    }
+
+    fun appendExpandedIncludes(
+        lines: Sequence<String>,
+        output: Appendable,
+        appendInclude: (String) -> Unit,
+    ) {
         val branches = ArrayDeque<Branch>()
-        val result = StringBuilder(text.length)
-        text.lineSequence().forEach { original ->
+        lines.forEach { original ->
             val line = original.trim()
             when {
                 line.startsWith("!#if ") -> {
@@ -201,17 +212,15 @@ internal object FilterParser {
                     branches.lastOrNull()?.enabled != false
             ) {
                 val path = line.removePrefix("!#include ").trim()
-                val content = loader(path)
-                result.append("! Begin included list: ").append(path).append('\n')
-                result.append(content).append('\n')
-                result.append("! End included list: ").append(path)
+                output.append("! Begin included list: ").append(path).append('\n')
+                appendInclude(path)
+                output.append('\n').append("! End included list: ").append(path)
             } else {
-                result.append(original)
+                output.append(original)
             }
-            result.append('\n')
+            output.append('\n')
         }
         require(branches.isEmpty()) { "Unclosed !#if" }
-        return result.toString()
     }
 
     /**
@@ -221,13 +230,25 @@ internal object FilterParser {
         text: String,
         trusted: Boolean = false,
         visitor: (line: Int, ParsedFilter) -> Unit,
+    ) = visit(text.lineSequence(), trusted, visitor)
+
+    fun visit(
+        lines: Sequence<String>,
+        trusted: Boolean,
+        visitor: (line: Int, ParsedFilter) -> Unit,
     ) {
         var first = true
         var hosts = false
+        var lastLine = 0
         val branches = ArrayDeque<Branch>()
-        text.removePrefix("\uFEFF").lineSequence().forEachIndexed { index, original
-            ->
-            val line = original.trim()
+        lines.forEachIndexed { index, original ->
+            lastLine = index + 1
+            val line =
+                if (index == 0) {
+                    original.removePrefix("\uFEFF").trim()
+                } else {
+                    original.trim()
+                }
             when {
                 line.startsWith("!#if ") -> {
                     val active = condition(line.removePrefix("!#if "))
@@ -309,10 +330,7 @@ internal object FilterParser {
             }
         }
         if (branches.isNotEmpty()) {
-            visitor(
-                text.lineSequence().count(),
-                ParsedFilter.Invalid("unclosed !#if"),
-            )
+            visitor(lastLine, ParsedFilter.Invalid("unclosed !#if"))
         }
     }
 

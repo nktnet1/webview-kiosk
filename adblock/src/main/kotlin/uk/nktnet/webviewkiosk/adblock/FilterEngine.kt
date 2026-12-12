@@ -1,5 +1,7 @@
 package uk.nktnet.webviewkiosk.adblock
 
+import java.io.Reader
+
 /** Only a bounded set of local surrogate resources is supported. */
 enum class BlockingResponse(
     val resourcePath: String? = null,
@@ -162,5 +164,11 @@ fun interface FilterListValidator {
 
     fun validateSource(source: FilterSource) {
         validate(source.text)
+    }
+
+    fun validateSource(openReader: () -> Reader, trusted: Boolean) {
+        val text = openReader().use { it.readText() }
+        validateFilterFileFormat(text)
+        validateSource(FilterSource(text, trusted))
     }
 }

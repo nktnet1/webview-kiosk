@@ -94,6 +94,45 @@ class FilterListValidationTest {
     }
 
     @Test
+    fun streamedSyntaxValidationKeepsLineNumbersAcrossDecoderBuffers() {
+        val realStore = FilterListStore(RuntimeEnvironment.getApplication())
+        val header = "!${"x".repeat(DEFAULT_BUFFER_SIZE - 2)}"
+        val text = header + "\r\n||广告.example^\rsite example##.advert\n"
+        val expected =
+            assertThrows(IllegalArgumentException::class.java) {
+                KotlinFilterEngine().validate(text)
+            }
+        val actual =
+            assertThrows(IllegalArgumentException::class.java) {
+                realStore.importFrom("buffered.txt", text.byteInputStream())
+            }
+        assertTrue(expected.message.orEmpty().contains("Line 3:"))
+        assertEquals(expected.message, actual.message)
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun truncatedUtf8AtTheEndOfAReplacementKeepsTheSavedList() {
+        val realStore = FilterListStore(RuntimeEnvironment.getApplication())
+        val item =
+            realStore.importFrom("Original", "||old.example^".byteInputStream())
+        val text = "! comment\n".repeat(2_000) + "||new.example^\n"
+        val bytes = text.toByteArray() + byteArrayOf(0xe2.toByte(), 0x82.toByte())
+
+        val error =
+            assertThrows(IllegalArgumentException::class.java) {
+                realStore.updateFile(item.id, "Uncommitted", bytes.inputStream())
+            }
+        assertEquals("Filter list must be UTF-8 text", error.message)
+        assertEquals(listOf(item), realStore.list())
+        assertEquals("||old.example^", realStore.editableFileText(item.id))
+        assertEquals(
+            listOf("${item.id}.txt"),
+            directory.listFiles().orEmpty().map { it.name },
+        )
+    }
+
+    @Test
     fun malformedImportReportsParserLinesAndLeavesNoFilesOrMetadata() {
         failure =
             IllegalArgumentException(

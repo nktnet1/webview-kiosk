@@ -44,6 +44,7 @@ object RemoteMessageManager {
     data class RemoteMessage<T>(
         val message: T,
         val source: Source,
+        internal val mqttRequestSession: MqttManager.RequestSession? = null,
     ) {
         enum class Source {
             MQTT,
@@ -233,8 +234,16 @@ object RemoteMessageManager {
         )
     }
 
-    fun emitRequest(request: InboundRequestMessage, source: RemoteMessage.Source) {
-        emitOrdered(requestsFlow, requestsMutex, RemoteMessage(request, source))
+    fun emitRequest(
+        request: InboundRequestMessage,
+        source: RemoteMessage.Source,
+        mqttRequestSession: MqttManager.RequestSession? = null,
+    ) {
+        emitOrdered(
+            requestsFlow,
+            requestsMutex,
+            RemoteMessage(request, source, mqttRequestSession),
+        )
     }
 
     private fun <T> emitOrdered(

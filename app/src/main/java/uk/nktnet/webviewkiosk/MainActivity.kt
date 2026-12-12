@@ -591,7 +591,7 @@ open class MainActivity : AppCompatActivity() {
                 ) {
                     RemoteInboundHandler.handleInboundMqttRequest(
                         this@MainActivity,
-                        request.message,
+                        request,
                     )
                 }
             }

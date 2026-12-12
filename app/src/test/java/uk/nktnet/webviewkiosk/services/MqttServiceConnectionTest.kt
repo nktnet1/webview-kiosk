@@ -71,6 +71,7 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryStorage
 import uk.nktnet.webviewkiosk.data.mqtt.mqttDiscoveryBrokerKey
+import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.CustomNotificationChannel
 import uk.nktnet.webviewkiosk.managers.CustomNotificationType
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
@@ -984,6 +985,53 @@ class MqttServiceConnectionTest {
             newConfig.getJSONObject("components").toString(),
         )
         assertTrue(second.subscriptions.contains(current.birthTopic))
+    }
+
+    @Test
+    fun statusRequestsFromAnEarlierConnectionCannotReplyOnItsReplacement() {
+        fun receiveRequest(connection: LoopbackMqttBroker.Connection, id: String) =
+            runBlocking {
+                withTimeout(5.seconds) {
+                    val delivery =
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            RemoteMessageManager.requestsFlow.first {
+                                it.message.messageId == id
+                            }
+                        }
+                    connection.publish(
+                        "test/requests",
+                        """{"requestType":"get_status","messageId":"$id"}""",
+                    )
+                    delivery.await()
+                }
+            }
+
+        MqttManager.connect(context)
+        val first = broker.awaitConnection()
+        first.acknowledgeConnect()
+        awaitCondition { first.subscriptions.size == 3 }
+        val previous = receiveRequest(first, "previous")
+
+        MqttManager.restart(context, DisconnectCause.USER_INITIATED_RESTART)
+        val second = broker.awaitConnection()
+        second.acknowledgeConnect()
+        awaitCondition { second.subscriptions.size == 3 }
+        val current = receiveRequest(second, "current")
+
+        runBlocking {
+            RemoteInboundHandler.handleInboundMqttRequest(context, previous)
+            RemoteInboundHandler.handleInboundMqttRequest(context, current)
+        }
+        awaitCondition {
+            second.publications.any {
+                JSONObject(it.payload).optString("requestMessageId") == "current"
+            }
+        }
+        assertFalse(
+            second.publications.any {
+                JSONObject(it.payload).optString("requestMessageId") == "previous"
+            },
+        )
     }
 
     @Test

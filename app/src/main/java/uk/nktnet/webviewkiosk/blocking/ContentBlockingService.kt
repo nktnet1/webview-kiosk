@@ -225,6 +225,8 @@ internal class ContentBlockingService(
                     reportError(revision, e)
                 } catch (e: LinkageError) {
                     reportError(revision, e)
+                } catch (e: OutOfMemoryError) {
+                    reportError(revision, e)
                 } finally {
                     val now = SystemClock.elapsedRealtime()
                     stageDurations[currentStage] =
