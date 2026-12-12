@@ -26,7 +26,7 @@ fun BooleanSettingFieldItem(
                         R.string.ui_true
                     } else {
                         R.string.ui_false
-                    }
+                    },
                 )
             }
     DropdownSettingFieldItem(

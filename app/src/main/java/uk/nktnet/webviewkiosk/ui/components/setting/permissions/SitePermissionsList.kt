@@ -20,9 +20,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,8 +34,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.data.permissions.SitePermissionListState
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
 import uk.nktnet.webviewkiosk.utils.getPermissionDisplay
@@ -41,22 +45,42 @@ import uk.nktnet.webviewkiosk.utils.getPermissionDisplay
 @Composable
 fun SitePermissionsList(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val systemSettings = remember { SystemSettings(context) }
-    var sitePermissions by remember {
-        mutableStateOf(systemSettings.sitePermissionsMap)
-    }
+    val repository = remember { SystemSettings(context).sitePermissions }
+    val permissionsFlow = remember(repository) { repository.observe() }
+    val state by
+        permissionsFlow.collectAsState(initial = SitePermissionListState.Loading)
+    val scope = rememberCoroutineScope()
+    val sitePermissions = (state as? SitePermissionListState.Ready)?.grants.orEmpty()
 
     var activeSite by remember { mutableStateOf<String?>(null) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
+    if (state !is SitePermissionListState.Ready) {
+        Box(modifier = modifier.fillMaxWidth().padding(16.dp)) {
+            Text(
+                text =
+                    stringResource(
+                        if (state == SitePermissionListState.Loading) {
+                            R.string.ui_loading_site_permissions
+                        } else {
+                            R.string.ui_site_permission_storage_unavailable
+                        },
+                    ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        return
+    }
     if (sitePermissions.isEmpty()) {
         Box(modifier = modifier.fillMaxWidth().padding(16.dp)) {
             Text(
                 text =
                     stringResource(
-                        R.string.ui_no_site_permissions_have_been_granted
+                        R.string.ui_no_site_permissions_have_been_granted,
                     ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -66,7 +90,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
         }
     } else {
         LazyColumn(modifier = modifier) {
-            items(sitePermissions.toList(), key = { it.first }) { (origin, resources)
+            items(sitePermissions.toList(), key = { it.first }) { [origin, resources]
                 ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -96,7 +120,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                             onClick = {
                                 activeSite = origin
                                 menuExpanded = true
-                            }
+                            },
                         ) {
                             Icon(
                                 painter =
@@ -138,9 +162,10 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
     }
 
     if (showEditDialog && activeSite != null) {
-        var tempResources by remember {
-            mutableStateOf(sitePermissions[activeSite] ?: emptySet())
-        }
+        val originalResources =
+            remember(activeSite) { sitePermissions[activeSite].orEmpty() }
+        var tempResources by
+            remember(activeSite) { mutableStateOf(originalResources) }
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
@@ -157,7 +182,7 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                         Text(
                             text =
                                 stringResource(
-                                    R.string.ui_all_permissions_will_be_removed
+                                    R.string.ui_all_permissions_will_be_removed,
                                 ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -176,16 +201,16 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = { tempResources = tempResources - res }
+                                onClick = { tempResources = tempResources - res },
                             ) {
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_clear_24
+                                            R.drawable.baseline_clear_24,
                                         ),
                                     contentDescription =
                                         stringResource(
-                                            R.string.ui_remove_permission
+                                            R.string.ui_remove_permission,
                                         ),
                                     tint = MaterialTheme.colorScheme.error,
                                 )
@@ -198,11 +223,13 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                 TextButton(
                     onClick = {
                         activeSite?.let {
-                            systemSettings.setSitePermissions(it, tempResources)
-                            sitePermissions = systemSettings.sitePermissionsMap
+                            repository.enqueueRevoke(
+                                it,
+                                originalResources - tempResources,
+                            )
                         }
                         showEditDialog = false
-                    }
+                    },
                 ) {
                     Text(stringResource(R.string.ui_save))
                 }
@@ -228,23 +255,29 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
                 Text(
                     stringResource(
                         R.string
-                            .ui_are_you_sure_you_want_to_remove_all_permissions_for_th
-                    )
+                            .ui_are_you_sure_you_want_to_remove_all_permissions_for_th,
+                    ),
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         activeSite?.let {
-                            systemSettings.setSitePermissions(it, emptySet())
-                            sitePermissions = systemSettings.sitePermissionsMap
-                            ToastManager.show(
-                                context,
-                                context.getString(R.string.ui_deleted_value, it),
-                            )
+                            val deletion = repository.revokeAll(it)
+                            scope.launch {
+                                if (deletion.await()) {
+                                    ToastManager.show(
+                                        context,
+                                        context.getString(
+                                            R.string.ui_deleted_value,
+                                            it,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                         showDeleteDialog = false
-                    }
+                    },
                 ) {
                     Text(
                         text = stringResource(R.string.ui_delete),

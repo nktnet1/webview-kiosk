@@ -69,7 +69,7 @@ class NativeGpsLocationSourceTest {
         assertTrue(
             locations
                 .getLegacyLocationRequests(LocationManager.NETWORK_PROVIDER)
-                .isEmpty()
+                .isEmpty(),
         )
         listeners().single().onLocationChanged(fix())
         assertEquals(1, positions.size)
@@ -97,7 +97,7 @@ class NativeGpsLocationSourceTest {
         val listener = listeners().single()
         listener.onLocationChanged(cached)
         listener.onLocationChanged(
-            fix().apply { elapsedRealtimeNanos += 1_000_000_000L }
+            fix().apply { elapsedRealtimeNanos += 1_000_000_000L },
         )
         listener.onLocationChanged(fix(LocationManager.NETWORK_PROVIDER))
         assertTrue(positions.isEmpty())
@@ -165,7 +165,7 @@ class NativeGpsLocationSourceTest {
                 fix().apply {
                     speed = 0f
                     bearing = 90f
-                }
+                },
             )
         assertTrue(positions.last().getJSONObject("coords").isNull("heading"))
     }
@@ -244,7 +244,7 @@ class NativeGpsLocationSourceTest {
                         }
                         if (throwOnLookup) {
                             throw IllegalStateException(
-                                "Location service unavailable"
+                                "Location service unavailable",
                             )
                         }
                         return null

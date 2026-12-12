@@ -30,7 +30,7 @@ class DocumentFilteringTest {
                 $$"||malware.example^$document\n" +
                     $$"||01net.com/telecharger/$doc\n" +
                     $$"@@||01net.com/telecharger/safe$doc\n" +
-                    $$"||cdn.example^$script\n||frames.example^$subdocument"
+                    $$"||cdn.example^$script\n||frames.example^$subdocument",
             )
         assertEquals(0, engine.unsupportedRuleCount())
         assertTrue(blocked(engine, "https://malware.example/"))
@@ -45,7 +45,7 @@ class DocumentFilteringTest {
                 "https://site.example/",
                 "script",
                 "GET",
-            )
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -53,7 +53,7 @@ class DocumentFilteringTest {
                 "",
                 "doc",
                 "GET",
-            )
+            ),
         )
     }
 
@@ -93,7 +93,7 @@ class DocumentFilteringTest {
                 Triple("/^/", "https://site.example/", false),
                 Triple($$"*$document", "https://site.example/", true),
             )
-        cases.forEach { (rule, url, expected) ->
+        cases.forEach { [rule, url, expected] ->
             assertEquals("$rule on $url", expected, blocked(engine(rule), url))
         }
         assertTrue(
@@ -103,7 +103,7 @@ class DocumentFilteringTest {
                     "https://site.example/",
                     "image",
                     "GET",
-                )
+                ),
         )
     }
 
@@ -131,7 +131,7 @@ class DocumentFilteringTest {
             blocked(
                 engine("ads.example"),
                 "https://ads.example@long-safe.example/",
-            )
+            ),
         )
         assertTrue(blocked(engine("/ads\\.example./"), "https://ads.example./a"))
     }
@@ -162,7 +162,7 @@ class DocumentFilteringTest {
                     $$"@@||ads.example^$document",
                 ) to false,
             )
-        for ((rules, expected) in cases) {
+        for ([rules, expected] in cases) {
             for (ordered in listOf(rules, rules.reversed())) {
                 assertEquals(
                     ordered.toString(),
@@ -181,7 +181,7 @@ class DocumentFilteringTest {
                     $$"||third.example^$document,third-party\n" +
                     "||excluded.example^$~document\n" +
                     "||negated.example^$~image\n" +
-                    $$"||explicit.example/path$doc,~image"
+                    $$"||explicit.example/path$doc,~image",
             )
         assertTrue(blocked(engine, "https://ads.example/a", "post", "about:blank"))
         assertFalse(blocked(engine, "https://ads.example/a", "GET"))
@@ -190,7 +190,7 @@ class DocumentFilteringTest {
                 engine,
                 "https://third.example/a",
                 source = "https://other.test/",
-            )
+            ),
         )
         assertFalse(blocked(engine, "https://excluded.example/"))
         assertFalse(blocked(engine, "https://negated.example/"))
@@ -206,7 +206,7 @@ class DocumentFilteringTest {
                 $$"||ads.example^$document,redirect=noopjs\n" +
                     $$"@@||ads.example^$redirect-rule\n" +
                     $$"||redirect-only.example^$document,redirect-rule=noophtml\n" +
-                    $$"@@||ads.example/safe$document"
+                    $$"@@||ads.example/safe$document",
             )
         assertEquals(
             BlockingResponse.BLOCK,

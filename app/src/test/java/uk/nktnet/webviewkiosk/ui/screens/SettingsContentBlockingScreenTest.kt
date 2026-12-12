@@ -153,8 +153,8 @@ class SettingsContentBlockingScreenTest {
                     R.string.ui_filter_list_current_file_bytes,
                     Formatter.formatShortFileSize(activityController.get(), 512),
                     Formatter.formatShortFileSize(activityController.get(), 1024),
-                )
-            )
+                ),
+            ),
         )
         val bars =
             nodes().mapNotNull { node ->
@@ -201,7 +201,7 @@ class SettingsContentBlockingScreenTest {
         assertEquals(1, requests)
         assertTrue(hasText(message(R.string.ui_cancelling_filter_list_download)))
         assertTrue(
-            disabled(textNode(message(R.string.ui_cancelling_filter_list_download)))
+            disabled(textNode(message(R.string.ui_cancelling_filter_list_download))),
         )
     }
 
@@ -295,8 +295,8 @@ class SettingsContentBlockingScreenTest {
                 message(
                     R.string.ui_filter_list_current_file_received,
                     Formatter.formatShortFileSize(activityController.get(), 2048),
-                )
-            )
+                ),
+            ),
         )
         val bars =
             nodes().mapNotNull {
@@ -317,9 +317,9 @@ class SettingsContentBlockingScreenTest {
                     completed = 0,
                     download =
                         FilterListDownloadProgress(
-                            FilterListDownloadStage.CONNECTING
+                            FilterListDownloadStage.CONNECTING,
                         ),
-                )
+                ),
             )
         view.setContent {
             MaterialTheme {
@@ -347,7 +347,7 @@ class SettingsContentBlockingScreenTest {
                         stage = FilterListDownloadStage.DOWNLOADING,
                         bytesRead = 2048,
                         totalBytes = 4096,
-                    )
+                    ),
             )
         frames()
         assertEquals(initialHeight, cardHeight())
@@ -529,10 +529,10 @@ class SettingsContentBlockingScreenTest {
         assertTrue(hasText(message(R.string.ui_lists_enabled_count, "3", "3")))
         clickDescription(message(R.string.ui_filter_value, "First"))
         assertFalse(
-            disabled(descriptionNode(message(R.string.ui_filter_value, "Second")))
+            disabled(descriptionNode(message(R.string.ui_filter_value, "Second"))),
         )
         assertFalse(
-            disabled(descriptionNode(message(R.string.ui_filter_value, "Other")))
+            disabled(descriptionNode(message(R.string.ui_filter_value, "Other"))),
         )
         awaitCondition {
             !store.list().first().enabled &&
@@ -563,20 +563,20 @@ class SettingsContentBlockingScreenTest {
 
         assertTrue(
             textNode(message(R.string.ui_source_url)).boundsInWindow.top <
-                textNode(message(R.string.ui_list_details)).boundsInWindow.top
+                textNode(message(R.string.ui_list_details)).boundsInWindow.top,
         )
         assertTrue(hasText(message(R.string.ui_last_updated)))
         assertFalse(hasText("Refreshed"))
         assertTrue(
             textNode(message(R.string.ui_file_size)).boundsInWindow.top <
-                textNode(message(R.string.ui_last_updated)).boundsInWindow.top
+                textNode(message(R.string.ui_last_updated)).boundsInWindow.top,
         )
         assertTrue(
             nodes().any { node ->
                 node.config.getOrNull(SemanticsProperties.Text)?.any { text ->
                     Regex("""\d{1,2}:\d{2} [AP]M""").containsMatchIn(text.text)
                 } == true
-            }
+            },
         )
     }
 
@@ -607,7 +607,7 @@ class SettingsContentBlockingScreenTest {
         )
 
         assertTrue(
-            scrollable.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 10000f)
+            scrollable.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 10000f),
         )
         awaitCondition { !hasText(message(R.string.ui_scroll_for_more)) }
         assertTrue(hasText(message(R.string.ui_skipped_rules)))
@@ -644,11 +644,11 @@ class SettingsContentBlockingScreenTest {
                 .minBy { it.boundsInWindow.top }
         val close = textNode(message(R.string.ui_close))
         assertTrue(
-            title.boundsInWindow.top - dialog.boundsInWindow.top >= 24f * density
+            title.boundsInWindow.top - dialog.boundsInWindow.top >= 24f * density,
         )
         assertTrue(
             dialog.boundsInWindow.bottom - close.boundsInWindow.bottom >=
-                24f * density
+                24f * density,
         )
         assertTrue(dialog.boundsInWindow.bottom <= height - 16f * density)
     }

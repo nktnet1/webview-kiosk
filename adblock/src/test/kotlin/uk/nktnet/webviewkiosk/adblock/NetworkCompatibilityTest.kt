@@ -32,7 +32,7 @@ class NetworkCompatibilityTest {
         assertFalse(blocked(engine, "https://ads12.example/pixel", "script"))
         assertFalse(blocked(engine, "https://ads12.example/pixel?allowed1", "image"))
         assertFalse(
-            blocked(engine, "https://other.example/ads12.example/pixel", "image")
+            blocked(engine, "https://other.example/ads12.example/pixel", "image"),
         )
         assertTrue(blocked(engine, "https://cdn.example/CaseSensitive"))
         assertFalse(blocked(engine, "https://cdn.example/casesensitive"))
@@ -54,8 +54,8 @@ class NetworkCompatibilityTest {
             listOf(
                 "||geotargetly-api-*.com^\n" +
                     "||execute-api.*.amazonaws.com/forms-impressions\n" +
-                    "/addyn|*;adtech;\n||api-v4.trbo.com*plvid="
-            )
+                    "/addyn|*;adtech;\n||api-v4.trbo.com*plvid=",
+            ),
         )
         assertEquals(0, engine.unsupportedRuleCount())
         assertTrue(blocked(engine, "https://geotargetly-api-12.com/pixel"))
@@ -63,13 +63,13 @@ class NetworkCompatibilityTest {
             blocked(
                 engine,
                 "https://execute-api.eu-west.amazonaws.com/forms-impressions",
-            )
+            ),
         )
         assertFalse(
-            blocked(engine, "https://other.example/path?geotargetly-api-12.com")
+            blocked(engine, "https://other.example/path?geotargetly-api-12.com"),
         )
         assertFalse(
-            blocked(engine, "https://geotargetly-api-12.com.evil.example/pixel")
+            blocked(engine, "https://geotargetly-api-12.com.evil.example/pixel"),
         )
         assertTrue(blocked(engine, "https://api-v4.trbo.com/path?plvid=123"))
         assertTrue(blocked(engine, "https://cdn.example/addyn|zone;adtech;"))
@@ -94,25 +94,25 @@ class NetworkCompatibilityTest {
                 restored,
                 "https://air-bnb.check-verification.example/",
                 "document",
-            )
+            ),
         )
         assertTrue(
-            blocked(restored, "https://chrome-chrome-download.example/", "document")
+            blocked(restored, "https://chrome-chrome-download.example/", "document"),
         )
         assertTrue(
-            blocked(restored, "https://claude-code-login.pages.dev/", "document")
+            blocked(restored, "https://claude-code-login.pages.dev/", "document"),
         )
         assertFalse(
-            blocked(restored, "https://claude-code-login.example/", "document")
+            blocked(restored, "https://claude-code-login.example/", "document"),
         )
         assertFalse(blocked(restored, "https://air-bnb.check.example/", "document"))
         assertFalse(
-            blocked(restored, "https://site.example/air-bnb.check-fake", "document")
+            blocked(restored, "https://site.example/air-bnb.check-fake", "document"),
         )
         try {
             engine.validate($$"||invalid-.example^$doc")
             throw AssertionError(
-                "An incomplete non-final hostname label must be rejected"
+                "An incomplete non-final hostname label must be rejected",
             )
         } catch (expected: IllegalArgumentException) {
             assertTrue(expected.message.orEmpty().contains("invalid host anchor"))
@@ -126,8 +126,8 @@ class NetworkCompatibilityTest {
             listOf(
                 "||ads.example^\n" +
                     $$"||ads.example^$script,redirect-rule=noopjs\n" +
-                    $$"@@||ads.example/excepted$script,redirect-rule"
-            )
+                    $$"@@||ads.example/excepted$script,redirect-rule",
+            ),
         )
         assertEquals(0, engine.unsupportedRuleCount())
         assertEquals(
@@ -157,8 +157,8 @@ class NetworkCompatibilityTest {
         engine.replace(
             listOf(
                 "www.google.*##.advert\nwww.google.*#@#.excepted\n" +
-                    $$"google.*##.excepted\n*$script,domain=read.amazon.*"
-            )
+                    $$"google.*##.excepted\n*$script,domain=read.amazon.*",
+            ),
         )
         assertEquals(0, engine.unsupportedRuleCount())
         assertEquals(
@@ -176,7 +176,7 @@ class NetworkCompatibilityTest {
                     emptyList(),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         assertTrue(
             engine.shouldBlock(
@@ -184,7 +184,7 @@ class NetworkCompatibilityTest {
                 "https://read.amazon.co.uk/",
                 "script",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -192,7 +192,7 @@ class NetworkCompatibilityTest {
                 "https://amazon.co.uk/",
                 "script",
                 "GET",
-            )
+            ),
         )
     }
 }

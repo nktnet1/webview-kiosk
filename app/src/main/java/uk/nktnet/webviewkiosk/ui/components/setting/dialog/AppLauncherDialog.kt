@@ -169,7 +169,7 @@ fun AppLauncherDialog(
                         stringResource(
                             R.string.ui_app_launcher_no_apps_in_kiosk,
                             Constants.DOCUMENTATION_URL,
-                        )
+                        ),
                     ),
                     style = MaterialTheme.typography.bodySmall,
                 )

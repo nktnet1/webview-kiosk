@@ -2,11 +2,19 @@
 // subprojects/modules.
 plugins {
     base
+    idea
     alias(libs.plugins.spotless)
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.compose) apply false
+}
+
+idea {
+    module {
+        // Exclude only the website from the IDE project model.
+        excludeDirs = excludeDirs + file("docs")
+    }
 }
 
 spotless {

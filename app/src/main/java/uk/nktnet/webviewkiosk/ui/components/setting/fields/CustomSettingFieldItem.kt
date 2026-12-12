@@ -41,7 +41,7 @@ fun CustomSettingFieldItem(
             style =
                 if (value.isEmpty()) {
                     MaterialTheme.typography.bodyMedium.copy(
-                        fontStyle = FontStyle.Italic
+                        fontStyle = FontStyle.Italic,
                     )
                 } else {
                     MaterialTheme.typography.bodyMedium

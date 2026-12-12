@@ -225,7 +225,7 @@ fun WebviewScreen(navController: NavController) {
     var retryAfterLocalNetworkPermission by remember { mutableStateOf(false) }
     val localNetworkPermissionLauncher =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
+            ActivityResultContracts.RequestPermission(),
         ) { isGranted ->
             localNetworkPermissionRequestInFlight = false
             if (isGranted && !LockStateSingleton.isLocked.value) {
@@ -238,6 +238,7 @@ fun WebviewScreen(navController: NavController) {
     var pendingResetHomeUrl by remember { mutableStateOf<String?>(null) }
     var clearHistoryAfterReset by remember { mutableStateOf(false) }
     val creationKey = webViewRecreationKey
+    var historyResetInProgress by remember(creationKey) { mutableStateOf(false) }
     var mqttLastPublishedUrlJob by
         remember(creationKey) { mutableStateOf<Job?>(null) }
 
@@ -323,6 +324,7 @@ fun WebviewScreen(navController: NavController) {
                     blacklistRegexes = blacklistRegexes,
                     whitelistRegexes = whitelistRegexes,
                     isActive = ::isCurrentWebView,
+                    canRecordHistory = { !historyResetInProgress },
                     setLastErrorUrl = { errorUrl ->
                         lastErrorUrl = errorUrl
                     },
@@ -339,7 +341,7 @@ fun WebviewScreen(navController: NavController) {
                         ) {
                             localNetworkPermissionRequestInFlight = true
                             localNetworkPermissionLauncher.launch(
-                                Manifest.permission.ACCESS_LOCAL_NETWORK
+                                Manifest.permission.ACCESS_LOCAL_NETWORK,
                             )
                         }
                     },
@@ -382,7 +384,7 @@ fun WebviewScreen(navController: NavController) {
             recreationKey = webViewRecreationKey,
         )
 
-    val (webView, webViewError) =
+    val [webView, webViewError] =
         when (webViewCreation) {
             is WebViewCreation.Success -> webViewCreation.webView to null
             is WebViewCreation.Failure -> null to webViewCreation.error
@@ -484,7 +486,7 @@ fun WebviewScreen(navController: NavController) {
                 resolvedUrl
             }
         systemSettings.urlBeingHandled = url
-        val (schemeType, policyBlockCause) =
+        val [schemeType, policyBlockCause] =
             if (url == resolvedUrl) {
                 resolved.schemeType to resolved.blockCause
             } else {
@@ -724,6 +726,7 @@ fun WebviewScreen(navController: NavController) {
                                         showAppsDialog = { isOpenAppsDialog = true },
                                         webView = webView,
                                         customLoadUrl = ::customLoadUrl,
+                                        isCurrentWebView = ::isCurrentWebView,
                                     )
                                 }
                             }
@@ -751,7 +754,7 @@ fun WebviewScreen(navController: NavController) {
                             systemSettings.isFreshLaunch = false
                             if (userSettings.resetOnLaunch) {
                                 initialUrl = userSettings.homeUrl
-                                systemSettings.clearHistory()
+                                systemSettings.history.enqueueClearAll()
                             }
                         }
 
@@ -771,7 +774,7 @@ fun WebviewScreen(navController: NavController) {
                             addView(
                                 webView.apply {
                                     customLoadUrl(initialUrl)
-                                }
+                                },
                             )
                         }
                     },
@@ -784,7 +787,7 @@ fun WebviewScreen(navController: NavController) {
         modifier =
             Modifier.fillMaxSize()
                 .windowInsetsPadding(userSettings.webViewInset.toWindowInsets())
-                .imePaddingCompat()
+                .imePaddingCompat(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (
@@ -825,7 +828,7 @@ fun WebviewScreen(navController: NavController) {
                                     Alignment.TopStart
                                 } else {
                                     Alignment.BottomStart
-                                }
+                                },
                             ),
                     )
                 }
@@ -883,13 +886,19 @@ fun WebviewScreen(navController: NavController) {
         ResetOnInactivityTimeoutHandler(
             onReset = {
                 val actions = userSettings.resetActions
-                clearSelectedResetData(webView, systemSettings, actions)
+                val clearHistory = ResetActionOption.HISTORY in actions
+                historyResetInProgress = clearHistory
+                try {
+                    clearSelectedResetData(webView, systemSettings, actions)
+                } finally {
+                    historyResetInProgress = false
+                }
                 if (isCurrentWebView()) {
                     if (ResetActionOption.RECREATE_WEBVIEW in actions) {
                         pendingResetHomeUrl = userSettings.homeUrl
                         webViewRecreationKey++
                     } else {
-                        clearHistoryAfterReset = ResetActionOption.HISTORY in actions
+                        clearHistoryAfterReset = clearHistory
                         customLoadUrl(userSettings.homeUrl)
                     }
                 }
@@ -916,6 +925,7 @@ fun WebviewScreen(navController: NavController) {
         showAppsDialog = { isOpenAppsDialog = true },
         webView = webView,
         customLoadUrl = ::customLoadUrl,
+        isCurrentWebView = ::isCurrentWebView,
     )
 
     BackPressHandler(::customLoadUrl, ::isCurrentWebView)
@@ -947,9 +957,19 @@ fun WebviewScreen(navController: NavController) {
                 // composed.
                 when (command) {
                     is InboundGoBackCommand ->
-                        WebViewNavigation.goBack(::customLoadUrl, systemSettings)
+                        WebViewNavigation.goBackAsync(
+                                ::customLoadUrl,
+                                systemSettings,
+                                ::isCurrentWebView,
+                            )
+                            .await()
                     is InboundGoForwardCommand ->
-                        WebViewNavigation.goForward(::customLoadUrl, systemSettings)
+                        WebViewNavigation.goForwardAsync(
+                                ::customLoadUrl,
+                                systemSettings,
+                                ::isCurrentWebView,
+                            )
+                            .await()
                     is InboundGoHomeCommand ->
                         WebViewNavigation.goHome(
                             ::customLoadUrl,
@@ -977,7 +997,7 @@ fun WebviewScreen(navController: NavController) {
                             context,
                             context.getString(
                                 R.string
-                                    .ui_received_invalid_mqtt_command_see_debug_logs_in_mqtt_s
+                                    .ui_received_invalid_mqtt_command_see_debug_logs_in_mqtt_s,
                             ),
                         )
                     }
@@ -990,11 +1010,13 @@ fun WebviewScreen(navController: NavController) {
     HistoryDialog(
         isOpenHistoryDialog,
         { isOpenHistoryDialog = false },
-        { _, index ->
+        { item, index ->
             WebViewNavigation.navigateToIndex(
                 ::customLoadUrl,
                 systemSettings,
                 index,
+                expectedId = item.id,
+                isActive = ::isCurrentWebView,
             )
         },
     )

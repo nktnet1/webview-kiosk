@@ -206,7 +206,7 @@ object UnifiedPushManager {
                     userSettings.unifiedPushInstance,
                     mapOf(
                         UnifiedPushVariableName.APP_INSTANCE_ID.name to
-                            systemSettings.appInstanceId
+                            systemSettings.appInstanceId,
                     ),
                 )
             } else {
@@ -316,9 +316,9 @@ object UnifiedPushManager {
                     "command" -> {
                         val commandMessage =
                             InboundCommandJsonParser.decodeFromString<
-                                InboundCommandMessage
+                                InboundCommandMessage,
                             >(
-                                contentString
+                                contentString,
                             )
                         if (
                             !matchesTargets(
@@ -333,7 +333,7 @@ object UnifiedPushManager {
                     "settings" -> {
                         val settingsMessage =
                             BaseJson.decodeFromString<InboundSettingsMessage>(
-                                contentString
+                                contentString,
                             )
                         if (
                             !matchesTargets(
@@ -353,7 +353,7 @@ object UnifiedPushManager {
                         ToastManager.show(
                             context,
                             context.getString(
-                                R.string.ui_unifiedpush_type_property_is_empty
+                                R.string.ui_unifiedpush_type_property_is_empty,
                             ),
                         )
                     }
@@ -391,7 +391,7 @@ object UnifiedPushManager {
                         context,
                         context.getString(
                             R.string
-                                .ui_unifiedpush_failed_to_handle_message_see_debug_logs_fo
+                                .ui_unifiedpush_failed_to_handle_message_see_debug_logs_fo,
                         ),
                     )
                 }

@@ -125,7 +125,7 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
                         }
                         if (
                             !AuthenticationManager.isCurrentCustomAuthRequest(
-                                request
+                                request,
                             )
                         ) {
                             return@launch
@@ -145,7 +145,7 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
         Box(
             modifier =
                 Modifier.background(
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.95f)
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.95f),
                     )
                     .verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.TopCenter,

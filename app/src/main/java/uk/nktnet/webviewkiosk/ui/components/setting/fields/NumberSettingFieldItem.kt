@@ -88,7 +88,7 @@ fun NumberSettingFieldItem(
                             FontStyle.Italic
                         } else {
                             FontStyle.Normal
-                        }
+                        },
                 ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -177,7 +177,7 @@ fun NumberSettingFieldItem(
                                             )
                                         else ->
                                             stringResource(
-                                                R.string.ui_invalid_number
+                                                R.string.ui_invalid_number,
                                             )
                                     }
                                 },

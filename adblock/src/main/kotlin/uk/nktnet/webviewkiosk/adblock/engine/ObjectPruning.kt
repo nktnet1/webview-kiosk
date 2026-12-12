@@ -60,10 +60,10 @@ internal object ObjectPruning {
         val options = extras.chunked(2)
         if (
             options.map { it[0] }.distinct().size != options.size ||
-                options.any { (key, value) ->
+                options.any { [key, optionValue] ->
                     when (key) {
-                        "dontOverwrite" -> value != "1"
-                        "stackToMatch" -> !ScriptletParser.pattern(value)
+                        "dontOverwrite" -> optionValue != "1"
+                        "stackToMatch" -> !ScriptletParser.pattern(optionValue)
                         else -> true
                     }
                 }

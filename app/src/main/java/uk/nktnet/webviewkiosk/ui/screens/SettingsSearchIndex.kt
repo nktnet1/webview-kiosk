@@ -62,7 +62,7 @@ internal class SettingsSearchIndex(context: Context) {
                     normaliseSettingsSearch(
                         context
                             .getString(it)
-                            .replace(Regex("%\\d*\\$?[a-zA-Z]"), " ")
+                            .replace(Regex("%\\d*\\$?[a-zA-Z]"), " "),
                     )
                 }
                 .orEmpty()
@@ -94,7 +94,7 @@ internal class SettingsSearchIndex(context: Context) {
                         text(page.descriptionRes),
                         aliases(page.aliasesRes),
                         "",
-                    )
+                    ),
                 )
             }
             for ((titleRes, key, descriptionRes, optionLabelRes, aliasesRes) in
@@ -114,7 +114,7 @@ internal class SettingsSearchIndex(context: Context) {
                         text(descriptionRes),
                         aliases(aliasesRes),
                         optionLabelRes.joinToString(" ") { text(it) },
-                    )
+                    ),
                 )
             }
             for ((titleRes, kind, descriptionRes) in page.items) {
@@ -137,7 +137,7 @@ internal class SettingsSearchIndex(context: Context) {
                         text(descriptionRes),
                         emptyList(),
                         "",
-                    )
+                    ),
                 )
             }
         }
@@ -191,7 +191,7 @@ internal class SettingsSearchIndex(context: Context) {
  * section.
  */
 internal fun rankSettingsSearchMatches(
-    matches: List<Pair<SettingsSearchResult, Int>>
+    matches: List<Pair<SettingsSearchResult, Int>>,
 ): List<SettingsSearchResult> {
     // Relevance is primary: an exact information title or page alias beats a
     // setting mentioned only in help text. Type priority breaks equal scores.
@@ -208,7 +208,7 @@ internal fun rankSettingsSearchMatches(
             compareByDescending<List<Pair<SettingsSearchResult, Int>>> {
                     it.first().second
                 }
-                .thenByDescending { it.first().first.kind.searchPriority }
+                .thenByDescending { it.first().first.kind.searchPriority },
         )
         .flatMap { group -> group.map { it.first } }
 }
@@ -219,10 +219,10 @@ internal fun searchSettings(
 ): List<SettingsSearchResult> = SettingsSearchIndex(context).search(query)
 
 internal fun groupSettingsSearchResults(
-    results: List<SettingsSearchResult>
+    results: List<SettingsSearchResult>,
 ): List<Pair<SettingsPage, List<SettingsSearchResult>>> =
     results
         .groupBy { it.route }
-        .map { (route, matches) ->
+        .map { [route, matches] ->
             settingsPages.single { it.route == route } to matches
         }

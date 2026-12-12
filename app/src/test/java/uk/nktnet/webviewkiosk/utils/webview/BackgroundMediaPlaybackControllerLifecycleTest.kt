@@ -49,7 +49,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
             assertFalse(
                 (field(controller, "currentMediaInfo").get(controller)
                         as MediaPlaybackInfo)
-                    .buffering
+                    .buffering,
             )
             val cached =
                 field(controller, "mediaByFrame").get(controller) as Map<*, *>
@@ -70,7 +70,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
             assertFalse(
                 (field(controller, "currentMediaInfo").get(controller)
                         as MediaPlaybackInfo)
-                    .buffering
+                    .buffering,
             )
             assertEquals(
                 service.get().getString(R.string.notification_background_media_play),
@@ -191,7 +191,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
                 app.getString(R.string.notification_background_media_play),
                 shadowOf(app.getSystemService(NotificationManager::class.java))
                     .getNotification(
-                        CustomNotificationType.BACKGROUND_MEDIA_PLAYBACK
+                        CustomNotificationType.BACKGROUND_MEDIA_PLAYBACK,
                     )
                     .actions[2]
                     .title,
@@ -292,7 +292,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
                     assertFalse(
                         (field(controller, "frames").get(controller)
                                 as PlayingMediaFrames)
-                            .isPlaying
+                            .isPlaying,
                     )
                     assertEquals(
                         frameId,
@@ -332,7 +332,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2))
             assertTrue(controller.shouldRetainWindowVisibility())
             assertTrue(
-                field(controller, "pausedByNotification").getBoolean(controller)
+                field(controller, "pausedByNotification").getBoolean(controller),
             )
             assertEquals(
                 "html-player",
@@ -376,7 +376,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
             )
             assertFalse(
                 (field(controller, "frames").get(controller) as PlayingMediaFrames)
-                    .isPlaying
+                    .isPlaying,
             )
         } finally {
             controller.dispose()
@@ -405,7 +405,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
                     durationMs = 60_000L,
                     canSeek = true,
                     canPrevious = true,
-                )
+                ),
             )
 
             report(controller, "old-player", false)
@@ -514,7 +514,7 @@ class BackgroundMediaPlaybackControllerLifecycleTest {
             assertTrue(
                 (field(controller, "currentMediaInfo").get(controller)
                         as MediaPlaybackInfo)
-                    .muted
+                    .muted,
             )
         } finally {
             controller.dispose()

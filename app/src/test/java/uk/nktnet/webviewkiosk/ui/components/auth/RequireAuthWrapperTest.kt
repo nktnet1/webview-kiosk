@@ -333,7 +333,7 @@ class RequireAuthWrapperTest {
         shadowOf(restrictions)
             .setApplicationRestrictions(Bundle().apply { putString(key, "REQUIRE") })
         activity.sendBroadcast(
-            Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+            Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
         )
         shadowOf(Looper.getMainLooper()).idle()
         pumpFrames()
@@ -351,8 +351,8 @@ class RequireAuthWrapperTest {
         assertTrue(
             texts()
                 .contains(
-                    message(SettingsAuthRequirementOption.REQUIRE.displayLabelRes)
-                )
+                    message(SettingsAuthRequirementOption.REQUIRE.displayLabelRes),
+                ),
         )
         assertFalse(texts().contains(message(R.string.ui_true)))
         click(message(R.string.device_settings_auth_requirement_title))
@@ -387,7 +387,7 @@ class RequireAuthWrapperTest {
 
         click(message(R.string.device_settings_auth_requirement_title))
         expandSettingsAuthDropdown(
-            message(SettingsAuthRequirementOption.OFF.displayLabelRes)
+            message(SettingsAuthRequirementOption.OFF.displayLabelRes),
         )
         click(message(SettingsAuthRequirementOption.REQUIRE.displayLabelRes))
         click(message(R.string.ui_save))
@@ -417,14 +417,14 @@ class RequireAuthWrapperTest {
         )
         assertTrue(
             ShadowToast.showedToast(
-                message(R.string.ui_settings_auth_verification_failed)
-            )
+                message(R.string.ui_settings_auth_verification_failed),
+            ),
         )
     }
 
     @Test
     @Config(
-        sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P, Build.VERSION_CODES.R]
+        sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P, Build.VERSION_CODES.R],
     )
     fun settingsVerificationSurvivesTheSystemCredentialActivityRoundTrip() {
         authenticate()
@@ -466,7 +466,7 @@ class RequireAuthWrapperTest {
         enterImportText(
             JSONObject()
                 .put(UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT, "OFF")
-                .toString()
+                .toString(),
         )
         click(message(R.string.ui_import))
 
@@ -497,7 +497,7 @@ class RequireAuthWrapperTest {
         enterImportText(
             JSONObject()
                 .put(UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT, "REQUIRE")
-                .toString()
+                .toString(),
         )
         click(message(R.string.ui_import))
 
@@ -516,7 +516,7 @@ class RequireAuthWrapperTest {
         enterImportText(
             JSONObject()
                 .put(UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT, "OFF")
-                .toString()
+                .toString(),
         )
         click(message(R.string.ui_import))
         prompts.single().callback.onAuthenticationError(1, "cancelled")
@@ -528,8 +528,8 @@ class RequireAuthWrapperTest {
         )
         assertTrue(
             ShadowToast.showedToast(
-                message(R.string.ui_settings_auth_verification_failed)
-            )
+                message(R.string.ui_settings_auth_verification_failed),
+            ),
         )
     }
 
@@ -542,7 +542,7 @@ class RequireAuthWrapperTest {
         enterImportText(
             JSONObject()
                 .put(UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD, "")
-                .toString()
+                .toString(),
         )
         click(message(R.string.ui_import))
 
@@ -655,7 +655,8 @@ class RequireAuthWrapperTest {
                     } == true
             }
         assertTrue(
-            save.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true
+            save.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() ==
+                true,
         )
         val pendingPrompt = prompts.single()
         view.setContent { Text("Other destination") }
@@ -825,13 +826,13 @@ class RequireAuthWrapperTest {
             pumpFrames()
         }
         assertTrue(
-            texts().contains(message(R.string.ui_error_value, "cancelled by user"))
+            texts().contains(message(R.string.ui_error_value, "cancelled by user")),
         )
         assertTrue(
             texts()
                 .containsAll(
-                    listOf(message(R.string.ui_retry), message(R.string.ui_cancel))
-                )
+                    listOf(message(R.string.ui_retry), message(R.string.ui_cancel)),
+                ),
         )
         assertNoProtectedContent()
         assertEquals(1, prompts.size)
@@ -880,7 +881,7 @@ class RequireAuthWrapperTest {
         pumpFrames()
 
         assertTrue(
-            texts().contains(message(R.string.ui_error_value, "cancelled by user"))
+            texts().contains(message(R.string.ui_error_value, "cancelled by user")),
         )
         assertNoProtectedContent()
         assertEquals(1, prompts.size)
@@ -951,7 +952,7 @@ class RequireAuthWrapperTest {
         view.setContent {
             val value = revision.value
             CompositionLocalProvider(
-                LocalLifecycleOwner provides currentOwner.value
+                LocalLifecycleOwner provides currentOwner.value,
             ) {
                 if (showWrapper.value) {
                     RequireAuthWrapper(navController) {
@@ -970,7 +971,7 @@ class RequireAuthWrapperTest {
     private fun composeSettingsAuthRequirement() {
         view.setContent {
             CompositionLocalProvider(
-                LocalLifecycleOwner provides currentOwner.value
+                LocalLifecycleOwner provides currentOwner.value,
             ) {
                 SettingsAuthRequirementSetting()
             }
@@ -981,7 +982,7 @@ class RequireAuthWrapperTest {
     private fun composeCustomPasswordSetting() {
         view.setContent {
             CompositionLocalProvider(
-                LocalLifecycleOwner provides currentOwner.value
+                LocalLifecycleOwner provides currentOwner.value,
             ) {
                 CustomAuthPasswordSetting()
             }
@@ -992,7 +993,7 @@ class RequireAuthWrapperTest {
     private fun composeImportDialog() {
         view.setContent {
             CompositionLocalProvider(
-                LocalLifecycleOwner provides currentOwner.value
+                LocalLifecycleOwner provides currentOwner.value,
             ) {
                 ImportSettingsDialog(showDialog = true, onDismiss = {})
             }
@@ -1009,7 +1010,7 @@ class RequireAuthWrapperTest {
             editable.config
                 .getOrNull(SemanticsActions.SetText)
                 ?.action
-                ?.invoke(AnnotatedString(text)) == true
+                ?.invoke(AnnotatedString(text)) == true,
         )
         pumpFrames()
     }
@@ -1031,7 +1032,7 @@ class RequireAuthWrapperTest {
         assertEquals(1, protectedMounts - protectedDisposals)
         assertTrue(texts().any { it.startsWith("Protected settings ") })
         assertFalse(
-            texts().contains(message(R.string.ui_waiting_for_authentication))
+            texts().contains(message(R.string.ui_waiting_for_authentication)),
         )
     }
 
@@ -1078,7 +1079,7 @@ class RequireAuthWrapperTest {
 
     private fun expandSettingsAuthDropdown(
         currentText: String =
-            message(R.string.option_display_unlock_auth_requirement_option_require)
+            message(R.string.option_display_unlock_auth_requirement_option_require),
     ) {
         val node =
             nodes(merged = true).last { node ->
@@ -1088,7 +1089,8 @@ class RequireAuthWrapperTest {
                     } == true
             }
         assertTrue(
-            node.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true
+            node.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() ==
+                true,
         )
         pumpFrames()
     }
@@ -1124,7 +1126,7 @@ class RequireAuthWrapperTest {
     }
 
     private class RecordingPrompt(
-        val callback: BiometricPrompt.AuthenticationCallback
+        val callback: BiometricPrompt.AuthenticationCallback,
     ) : AuthenticationManager.AuthenticationPrompt {
         var authenticateCalls = 0
         var cancelCalls = 0
@@ -1151,7 +1153,7 @@ class RequireAuthWrapperTest {
                         Int::class.javaPrimitiveType!!,
                         BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC,
                     ),
-                )
+                ),
             )
         }
     }

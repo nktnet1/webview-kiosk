@@ -41,8 +41,8 @@ class CosmeticCompatibilityTest {
         engine.replace(
             listOf(
                 "site.example##body[style=\"opacity: 0;\"]" +
-                    ":style(opacity: 1 !important;)"
-            )
+                    ":style(opacity: 1 !important;)",
+            ),
         )
         assertEquals(0, engine.unsupportedRuleCount())
         val procedure = engine.cosmeticProcedures("https://site.example/").single()
@@ -83,8 +83,8 @@ class CosmeticCompatibilityTest {
             listOf(
                 "site.example#?#.heading:has-text(Ads) + ul\n" +
                     "site.example#?#.card:has(.label:has-text(/(a+)+$/))\n" +
-                    "site.example#?#.card:has-text(Ads):has-text(Other)"
-            )
+                    "site.example#?#.card:has-text(Ads):has-text(Other)",
+            ),
         )
         assertEquals(1, engine.unsupportedRuleCount())
         assertEquals(2, engine.cosmeticProcedures("https://site.example/").size)
@@ -133,8 +133,8 @@ class CosmeticCompatibilityTest {
                     "site.example##.host:shadow(.ad:has-text(Sponsored))\n" +
                     "site.example##template:content(.ad):content()\n" +
                     "site.example##template:content(.ad)\n" +
-                    "site.example##template:content(.ad):style(color: red)"
-            )
+                    "site.example##template:content(.ad):style(color: red)",
+            ),
         )
         assertEquals(12, engine.unsupportedRuleCount())
         assertEquals(

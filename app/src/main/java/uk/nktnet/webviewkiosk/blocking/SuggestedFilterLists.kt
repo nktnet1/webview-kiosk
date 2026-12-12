@@ -1,19 +1,21 @@
 package uk.nktnet.webviewkiosk.blocking
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.Writer
+import java.nio.charset.CharacterCodingException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import uk.nktnet.webviewkiosk.adblock.expandFilterListIncludes
+import okhttp3.Response
+import uk.nktnet.webviewkiosk.adblock.appendExpandedFilterListIncludes
 
 /**
  * Opt-in download shortcuts only. No rule lists or subscriptions are bundled or
@@ -121,7 +123,7 @@ internal object SuggestedFilterLists {
 
     /** Presets already installed stay out of the picker until they are removed. */
     fun availablePresets(
-        lists: List<ImportedFilterList>
+        lists: List<ImportedFilterList>,
     ): List<SuggestedFilterList> {
         val installed =
             lists
@@ -216,11 +218,22 @@ internal class FilterListDownloadCancellation {
 
 /** Performs user-initiated downloads and refreshes. */
 internal class SuggestedFilterListDownloader(
-    private val client: OkHttpClient = sharedClient
+    client: OkHttpClient = sharedClient,
 ) {
+    private val client =
+        client
+            .newBuilder()
+            .followRedirects(false)
+            .apply { interceptors().add(0, Interceptor(::followListRedirects)) }
+            .build()
+
     companion object {
         private const val MAX_INCLUDE_REQUESTS = 32
         private const val MAX_INCLUDE_DEPTH = 3
+        private const val MAX_REDIRECTS = 20
+        private const val INCLUDE_MARKER = "!#include "
+        private const val EXPANDED_SIZE_ERROR =
+            "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB"
         private val INCLUDE_PATH = Regex("[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\\.txt")
 
         private val sharedClient by lazy {
@@ -245,7 +258,7 @@ internal class SuggestedFilterListDownloader(
         require(!store.containsPreset(suggestion.url)) {
             "This preset has already been added"
         }
-        return fetch(suggestion.url, cancellation, onProgress) { stream ->
+        return fetch(suggestion.url, store, cancellation, onProgress) { stream ->
             store.importFrom(
                 name = "${suggestion.name}.txt",
                 input = stream,
@@ -267,7 +280,7 @@ internal class SuggestedFilterListDownloader(
     ): FilterRefreshResult {
         require(
             requested.distinct().size == requested.size &&
-                requested.all { it in SuggestedFilterLists.defaults }
+                requested.all { it in SuggestedFilterLists.defaults },
         ) {
             "Only default presets may be added by this action"
         }
@@ -295,7 +308,7 @@ internal class SuggestedFilterListDownloader(
         require(!store.containsUrl(validated)) {
             "A URL list with this address already exists"
         }
-        return fetch(validated, cancellation, onProgress) { stream ->
+        return fetch(validated, store, cancellation, onProgress) { stream ->
             store.importFrom(name, stream, validated, FilterListType.URL)
         }
     }
@@ -315,7 +328,7 @@ internal class SuggestedFilterListDownloader(
         val url =
             current.sourceUrl
                 ?: throw IllegalArgumentException("Local lists cannot be refreshed")
-        return fetch(url, cancellation, onProgress) { stream ->
+        return fetch(url, store, cancellation, onProgress) { stream ->
             store.replaceFromSource(
                 current.id,
                 url,
@@ -354,7 +367,7 @@ internal class SuggestedFilterListDownloader(
         require(!store.containsUrl(validated)) {
             "A URL list with this address already exists"
         }
-        return fetch(validated, cancellation, onProgress) { stream ->
+        return fetch(validated, store, cancellation, onProgress) { stream ->
             store.updateUrl(current.id, original, validated, name, stream)
         }
     }
@@ -417,12 +430,12 @@ internal class SuggestedFilterListDownloader(
                                 candidates.size,
                                 index,
                                 download,
-                            )
+                            ),
                         )
                     }
                 }
             progress?.invoke(
-                FilterListDownloadProgress(FilterListDownloadStage.CONNECTING)
+                FilterListDownloadProgress(FilterListDownloadStage.CONNECTING),
             )
             try {
                 action(item, progress)
@@ -444,7 +457,7 @@ internal class SuggestedFilterListDownloader(
                     candidates.size,
                     index + 1,
                     FilterListDownloadProgress(FilterListDownloadStage.FINISHED),
-                )
+                ),
             )
         }
         return FilterRefreshResult(updated, candidates.size, failures)
@@ -461,49 +474,168 @@ internal class SuggestedFilterListDownloader(
      */
     private fun <T> fetch(
         url: String,
+        store: FilterListStore,
         cancellation: FilterListDownloadCancellation?,
         onProgress: ((FilterListDownloadProgress) -> Unit)?,
-        save: (java.io.InputStream) -> T,
+        save: (InputStream) -> T,
     ): T {
         val source = requireNotNull(requireListUrl(url).toHttpUrlOrNull())
         val budget = IncludeBudget()
         val seen = mutableSetOf(source.toString())
 
-        fun expand(address: HttpUrl, depth: Int): String {
-            cancellation?.throwIfCancelled()
-            val text = fetchText(address, budget, cancellation, onProgress)
-            return expandFilterListIncludes(text) { path ->
-                require(depth < MAX_INCLUDE_DEPTH) {
-                    "Filter-list includes exceed the nesting limit"
+        fun download(
+            address: HttpUrl,
+            file: File,
+            directory: String? = null,
+        ): HttpUrl {
+            val actual =
+                fetchToFile(
+                    address,
+                    file,
+                    budget,
+                    cancellation,
+                    onProgress,
+                    directory,
+                )
+            require(actual == address || seen.add(actual.toString())) {
+                "A filter-list redirect repeats an already downloaded list"
+            }
+            return actual
+        }
+
+        fun expand(file: File, address: HttpUrl, depth: Int, output: Writer) {
+            file.openFilterListReader().use { reader ->
+                appendExpandedFilterListIncludes(reader, output) { path ->
+                    require(depth < MAX_INCLUDE_DEPTH) {
+                        "Filter-list includes exceed the nesting limit"
+                    }
+                    val child = includedUrl(address, path)
+                    require(seen.add(child.toString())) {
+                        "A filter-list include is repeated or circular: $path"
+                    }
+                    store.withDownloadFile { included ->
+                        val actual =
+                            download(child, included, sourceDirectory(address))
+                        if (hasIncludes(included, cancellation)) {
+                            expand(included, actual, depth + 1, output)
+                        } else {
+                            included.openFilterListReader().use { it.copyTo(output) }
+                        }
+                    }
                 }
-                val child = includedUrl(address, path)
-                require(seen.add(child.toString())) {
-                    "A filter-list include is repeated or circular: $path"
-                }
-                expand(child, depth + 1)
             }
         }
 
-        val expanded = expand(source, 0).toByteArray(StandardCharsets.UTF_8)
-        require(expanded.size <= FilterListStore.MAX_LIST_BYTES) {
-            "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB"
+        fun saveFile(file: File): T {
+            cancellation?.throwIfCancelled()
+            onProgress?.invoke(
+                FilterListDownloadProgress(FilterListDownloadStage.SAVING),
+            )
+            cancellation?.throwIfCancelled()
+            val saved = file.inputStream().use(save)
+            // Cancellation during validation can arrive after the atomic save.
+            cancellation?.throwIfCancelled()
+            return saved
         }
-        cancellation?.throwIfCancelled()
-        onProgress?.invoke(
-            FilterListDownloadProgress(FilterListDownloadStage.SAVING)
-        )
-        cancellation?.throwIfCancelled()
-        val saved = save(ByteArrayInputStream(expanded))
-        // A cancellation during validation may arrive after the atomic save.
-        // Report it as cancelled so the UI reloads any completed changes.
-        cancellation?.throwIfCancelled()
-        return saved
+
+        return store.withDownloadFile { original ->
+            val actual = download(source, original)
+            if (hasIncludes(original, cancellation)) {
+                store.withDownloadFile { expanded ->
+                    try {
+                        expanded.outputStream().use { fileOutput ->
+                            ExpandedListOutput(fileOutput, cancellation)
+                                .writer()
+                                .buffered()
+                                .use { expand(original, actual, 0, it) }
+                        }
+                    } catch (error: OutOfMemoryError) {
+                        throw IOException(
+                            "Not enough memory to expand this filter list",
+                            error,
+                        )
+                    }
+                    saveFile(expanded)
+                }
+            } else {
+                saveFile(original)
+            }
+        }
+    }
+
+    private fun hasIncludes(
+        file: File,
+        cancellation: FilterListDownloadCancellation?,
+    ): Boolean {
+        // Keep scanning after the marker so malformed UTF-8 cannot trigger includes.
+        var found = false
+        var matched = 0
+        try {
+            file.openFilterListReader().use { reader ->
+                val buffer = CharArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    cancellation?.throwIfCancelled()
+                    val count = reader.read(buffer)
+                    if (count < 0) {
+                        return found
+                    }
+                    if (found) {
+                        continue
+                    }
+                    for (index in 0 until count) {
+                        val character = buffer[index]
+                        matched =
+                            when (character) {
+                                INCLUDE_MARKER[matched] -> matched + 1
+                                INCLUDE_MARKER[0] -> 1
+                                else -> 0
+                            }
+                        if (matched == INCLUDE_MARKER.length) {
+                            found = true
+                            break
+                        }
+                    }
+                }
+            }
+        } catch (_: CharacterCodingException) {
+            throw IllegalArgumentException("Filter list must be UTF-8 text")
+        }
+    }
+
+    private class ExpandedListOutput(
+        private val output: OutputStream,
+        private val cancellation: FilterListDownloadCancellation?,
+    ) : OutputStream() {
+        private var written = 0L
+
+        private fun reserve(count: Int) {
+            cancellation?.throwIfCancelled()
+            written += count
+            require(written <= FilterListStore.MAX_LIST_BYTES) {
+                EXPANDED_SIZE_ERROR
+            }
+        }
+
+        override fun write(value: Int) {
+            reserve(1)
+            output.write(value)
+        }
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            reserve(length)
+            output.write(bytes, offset, length)
+        }
     }
 
     private class IncludeBudget {
         var requests = 0
         var bytes = 0L
     }
+
+    private data class IncludeDirectory(val path: String)
+
+    private fun sourceDirectory(url: HttpUrl): String =
+        url.encodedPath.substringBeforeLast('/') + "/"
 
     private fun includedUrl(source: HttpUrl, path: String): HttpUrl {
         // Do not let an untrusted subscription fetch absolute URLs, parent paths,
@@ -512,32 +644,78 @@ internal class SuggestedFilterListDownloader(
             "Unsafe filter-list include path"
         }
         val resolved = requireNotNull(source.resolve(path))
-        require(
-            resolved.scheme == source.scheme &&
-                resolved.host == source.host &&
-                resolved.port == source.port &&
-                resolved.encodedPath.startsWith(
-                    source.encodedPath.substringBeforeLast('/') + "/"
-                )
-        ) {
-            "Filter-list includes must remain in the source directory"
-        }
+        requireAllowedDestination(source, resolved, sourceDirectory(source))
         return resolved
     }
 
-    private fun fetchText(
+    private fun requireAllowedDestination(
+        source: HttpUrl,
+        target: HttpUrl,
+        directory: String?,
+    ) {
+        require(
+            target.scheme == source.scheme &&
+                target.host == source.host &&
+                target.port == source.port,
+        ) {
+            "Filter-list redirect crosses the source origin"
+        }
+        require(target.username.isEmpty() && target.password.isEmpty()) {
+            "Filter-list URL contains credentials"
+        }
+        require(directory == null || target.encodedPath.startsWith(directory)) {
+            "Filter-list includes must remain in the source directory"
+        }
+    }
+
+    private fun followListRedirects(chain: Interceptor.Chain): Response {
+        val initial = chain.request()
+        val directory = initial.tag(IncludeDirectory::class.java)?.path
+        var request = initial
+        var redirects = 0
+        // Application interceptors keep the entire redirect chain inside one
+        // cancellable call and enforce the policy before contacting each target.
+        while (true) {
+            val response = chain.proceed(request)
+            val location = response.header("Location")
+            if (!response.isRedirect || location == null) {
+                return response
+            }
+            response.close()
+            if (++redirects > MAX_REDIRECTS) {
+                throw IOException("Too many filter-list redirects")
+            }
+            val target =
+                request.url.resolve(location)
+                    ?: throw IOException("Invalid filter-list redirect")
+            requireAllowedDestination(initial.url, target, directory)
+            request = request.newBuilder().url(target).build()
+        }
+    }
+
+    private fun fetchToFile(
         url: HttpUrl,
+        destination: File,
         budget: IncludeBudget,
         cancellation: FilterListDownloadCancellation?,
         onProgress: ((FilterListDownloadProgress) -> Unit)?,
-    ): String {
+        directory: String?,
+    ): HttpUrl {
+        cancellation?.throwIfCancelled()
         require(++budget.requests <= MAX_INCLUDE_REQUESTS) {
             "Too many filter-list includes"
         }
         val request =
-            Request.Builder().url(url).header("Accept", "text/plain").build()
+            Request.Builder()
+                .url(url)
+                .header("Accept", "text/plain")
+                .tag(
+                    IncludeDirectory::class.java,
+                    directory?.let(::IncludeDirectory),
+                )
+                .build()
         onProgress?.invoke(
-            FilterListDownloadProgress(FilterListDownloadStage.CONNECTING)
+            FilterListDownloadProgress(FilterListDownloadStage.CONNECTING),
         )
         val call = client.newCall(request)
         cancellation?.register(call)
@@ -545,24 +723,16 @@ internal class SuggestedFilterListDownloader(
             return call.execute().use { response ->
                 if (!response.isSuccessful) {
                     throw IOException(
-                        "Filter-list download failed (HTTP ${response.code})"
+                        "Filter-list download failed (HTTP ${response.code})",
                     )
                 }
                 val actual = response.request.url
-                require(
-                    actual.scheme == url.scheme &&
-                        actual.host == url.host &&
-                        actual.port == url.port
-                ) {
-                    "Filter-list redirect crosses the source origin"
-                }
+                requireAllowedDestination(url, actual, directory)
                 if (
                     response.body.contentLength() >
                         FilterListStore.MAX_LIST_BYTES - budget.bytes
                 ) {
-                    throw IOException(
-                        "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB"
-                    )
+                    throw IOException(EXPANDED_SIZE_ERROR)
                 }
                 if (
                     response.body.contentType()?.let {
@@ -570,7 +740,7 @@ internal class SuggestedFilterListDownloader(
                     } == true
                 ) {
                     throw IOException(
-                        "The server returned an HTML page instead of a filter list"
+                        "The server returned an HTML page instead of a filter list",
                     )
                 }
                 // Content length is per response, not the combined expanded list.
@@ -583,34 +753,33 @@ internal class SuggestedFilterListDownloader(
                         FilterListDownloadStage.DOWNLOADING,
                         0,
                         totalBytes,
-                    )
+                    ),
                 )
-                val output = ByteArrayOutputStream()
-                response.body.byteStream().use { stream ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        cancellation?.throwIfCancelled()
-                        val read = stream.read(buffer)
-                        if (read < 0) {
-                            break
-                        }
-                        budget.bytes += read
-                        if (budget.bytes > FilterListStore.MAX_LIST_BYTES) {
-                            throw IOException(
-                                "Expanded filter list exceeds ${FilterListStore.MAX_LIST_MIB} MiB"
-                            )
-                        }
-                        output.write(buffer, 0, read)
-                        bytesRead += read
-                        if (bytesRead - lastReportedBytes >= 64 * 1024) {
-                            onProgress?.invoke(
-                                FilterListDownloadProgress(
-                                    FilterListDownloadStage.DOWNLOADING,
-                                    bytesRead,
-                                    totalBytes,
+                destination.outputStream().buffered().use { output ->
+                    response.body.byteStream().use { stream ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            cancellation?.throwIfCancelled()
+                            val read = stream.read(buffer)
+                            if (read < 0) {
+                                break
+                            }
+                            budget.bytes += read
+                            if (budget.bytes > FilterListStore.MAX_LIST_BYTES) {
+                                throw IOException(EXPANDED_SIZE_ERROR)
+                            }
+                            output.write(buffer, 0, read)
+                            bytesRead += read
+                            if (bytesRead - lastReportedBytes >= 64 * 1024) {
+                                onProgress?.invoke(
+                                    FilterListDownloadProgress(
+                                        FilterListDownloadStage.DOWNLOADING,
+                                        bytesRead,
+                                        totalBytes,
+                                    ),
                                 )
-                            )
-                            lastReportedBytes = bytesRead
+                                lastReportedBytes = bytesRead
+                            }
                         }
                     }
                 }
@@ -619,14 +788,10 @@ internal class SuggestedFilterListDownloader(
                         FilterListDownloadStage.DOWNLOADING,
                         bytesRead,
                         totalBytes,
-                    )
+                    ),
                 )
                 cancellation?.throwIfCancelled()
-                StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(output.toByteArray()))
-                    .toString()
+                actual
             }
         } catch (error: Exception) {
             cancellation?.throwIfCancelled()

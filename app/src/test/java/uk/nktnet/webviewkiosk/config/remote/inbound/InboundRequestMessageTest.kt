@@ -25,7 +25,7 @@ class InboundRequestMessageTest {
                     "futureField": true
                 }
                 """
-                    .trimIndent()
+                    .trimIndent(),
             )
 
         assertTrue(request is InboundStatusRequest)
@@ -37,7 +37,7 @@ class InboundRequestMessageTest {
     fun settingsRequestsDefaultToRequestingAllSettings() {
         val request =
             InboundRequestJsonParser.decodeFromString<InboundRequestMessage>(
-                """{"requestType":"get_settings"}"""
+                """{"requestType":"get_settings"}""",
             ) as InboundSettingsRequest
 
         assertTrue(request.data.settings.isEmpty())
@@ -60,7 +60,7 @@ class InboundRequestMessageTest {
                     }
                 }
                 """
-                    .trimIndent()
+                    .trimIndent(),
             ) as InboundSettingsRequest
 
         assertArrayEquals(
@@ -83,8 +83,8 @@ class InboundRequestMessageTest {
             InboundSettingsRequest(
                 data =
                     InboundSettingsRequest.SettingsRequestData(
-                        arrayOf(JsonPrimitive("web_content.home_url"))
-                    )
+                        arrayOf(JsonPrimitive("web_content.home_url")),
+                    ),
             )
         val encoded =
             InboundRequestJsonParser.encodeToString<InboundRequestMessage>(original)
@@ -105,7 +105,7 @@ class InboundRequestMessageTest {
         for (payload in payloads) {
             assertThrows(SerializationException::class.java) {
                 InboundRequestJsonParser.decodeFromString<InboundRequestMessage>(
-                    payload
+                    payload,
                 )
             }
         }

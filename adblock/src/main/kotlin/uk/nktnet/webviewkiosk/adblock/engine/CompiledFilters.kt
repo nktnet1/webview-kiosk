@@ -12,12 +12,12 @@ import uk.nktnet.webviewkiosk.adblock.ScriptletInstruction
 internal object FilterCompiler {
     internal const val MAX_RULES = 2_000_000
 
-    fun validate(text: String, trusted: Boolean = false) {
+    fun validate(lines: Sequence<String>, trusted: Boolean) {
         var supported = 0
         var unsupported = 0
         var invalid = 0
         val errors = mutableListOf<String>()
-        FilterParser.visit(text, trusted) { line, result ->
+        FilterParser.visit(lines, trusted) { line, result ->
             when (result) {
                 is ParsedFilter.Network,
                 is ParsedFilter.Scriptlet,
@@ -62,7 +62,7 @@ internal object FilterCompiler {
                 parseSource(FilterSource(it), MAX_RULES - total).also { rules ->
                     total += rules.totalRules
                 }
-            }
+            },
         )
     }
 
@@ -445,7 +445,7 @@ internal class CompiledFilters(
                 "NETWORK_ROUTING" to networkRoutingNanos,
             )
         val other = (totalNanos - phases.sumOf { it.second }).coerceAtLeast(0L)
-        return (phases + ("OTHER" to other)).joinToString(" ") { (name, nanos) ->
+        return (phases + ("OTHER" to other)).joinToString(" ") { [name, nanos] ->
             "$name=${nanos / 1_000_000}ms"
         }
     }
@@ -487,7 +487,7 @@ internal class CompiledFilters(
                     "http" + url.substring(2)
                 } else {
                     url
-                }
+                },
             ) ?: return BlockingResponse.ALLOW
         if (ResourceTypes.request(type) == ResourceTypes.request("document")) {
             return documentResponse(target, method)

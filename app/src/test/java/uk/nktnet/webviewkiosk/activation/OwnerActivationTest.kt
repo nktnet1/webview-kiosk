@@ -100,10 +100,10 @@ class OwnerActivationTest {
         val result = engine().activate(false, 10)
         assertTrue(result.success)
         assertTrue(
-            listOf("dpm", "set-device-owner", "--user", "10", admin) in commands
+            listOf("dpm", "set-device-owner", "--user", "10", admin) in commands,
         )
         assertTrue(
-            commands.filter { it.first() == "settings" }.all { it[2] == "10" }
+            commands.filter { it.first() == "settings" }.all { it[2] == "10" },
         )
         assertEquals(listOf(10, 10), refreshed)
     }
@@ -115,12 +115,12 @@ class OwnerActivationTest {
         assertTrue(result.success)
         assertEquals("Profile Owner is now active in user 10.", result.output)
         assertTrue(
-            listOf("dpm", "set-profile-owner", "--user", "10", admin) in commands
+            listOf("dpm", "set-profile-owner", "--user", "10", admin) in commands,
         )
         assertFalse(commands.any { it.first() == "cmd" || it.first() == "getprop" })
         assertEquals(listOf(10, 10), refreshed)
         assertTrue(
-            commands.filter { it.first() == "settings" }.all { it[2] == "10" }
+            commands.filter { it.first() == "settings" }.all { it[2] == "10" },
         )
     }
 
@@ -156,11 +156,11 @@ class OwnerActivationTest {
         val result = engine(Build.VERSION_CODES.TIRAMISU).activate(true, 11)
         assertTrue(result.success)
         assertTrue(
-            listOf("dpm", "set-profile-owner", "--user", "11", admin) in commands
+            listOf("dpm", "set-profile-owner", "--user", "11", admin) in commands,
         )
         assertFalse(commands.any { it.first() == "cmd" || it.first() == "getprop" })
         assertTrue(
-            commands.filter { it.first() == "settings" }.all { it[2] == "11" }
+            commands.filter { it.first() == "settings" }.all { it[2] == "11" },
         )
         assertEquals(listOf(11, 11), refreshed)
     }
@@ -184,7 +184,9 @@ class OwnerActivationTest {
             val result = engine().activate(false, 0)
             assertFalse(result.success)
             assertTrue(
-                result.output.contains("could not identify the designated full user")
+                result.output.contains(
+                    "could not identify the designated full user",
+                ),
             )
             assertEquals(1, commands.size)
         }
@@ -275,7 +277,7 @@ class OwnerActivationTest {
         val result = engine().activate(false, 0)
         assertTrue(result.success)
         assertTrue(
-            result.output.contains("could not restore the original setup state")
+            result.output.contains("could not restore the original setup state"),
         )
         assertFalse(result.output.contains("Settings service unavailable"))
         assertEquals(listOf(0, 0), refreshed)
@@ -287,7 +289,7 @@ class OwnerActivationTest {
         val result = engine().activate(false, 0)
         assertTrue(result.success)
         assertTrue(
-            result.output.contains("optional account workaround is unavailable")
+            result.output.contains("optional account workaround is unavailable"),
         )
         assertFalse(result.output.contains("Unsupported on this ROM"))
         assertTrue(commands.any { it.first() == "settings" && it.last() == "1" })
@@ -299,7 +301,7 @@ class OwnerActivationTest {
         val result = engine().activate(false, 0)
         assertTrue(result.success)
         assertTrue(
-            result.output.contains("optional account workaround is unavailable")
+            result.output.contains("optional account workaround is unavailable"),
         )
         assertFalse(result.output.contains("NoSuchMethodError"))
         assertTrue(commands.any { it.first() == "settings" && it.last() == "1" })
@@ -320,7 +322,7 @@ class OwnerActivationTest {
         val result = engine().activate(false, 0)
         assertTrue(result.success)
         assertTrue(
-            result.output.contains("could not restore the original setup state")
+            result.output.contains("could not restore the original setup state"),
         )
     }
 
@@ -357,7 +359,7 @@ class OwnerActivationTest {
                         "--user",
                         "0",
                         admin,
-                    ) in commands
+                    ) in commands,
                 )
             }
         }

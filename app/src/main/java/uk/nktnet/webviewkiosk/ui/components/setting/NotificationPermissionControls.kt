@@ -42,7 +42,7 @@ data class NotificationPermissionControlState(
 @Composable
 fun rememberNotificationPermissionControl(): NotificationPermissionControlState {
     val context = LocalContext.current
-    val (runtimePermission, requestPermission) =
+    val [runtimePermission, requestPermission] =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             rememberPermissionState(
                 Manifest.permission.POST_NOTIFICATIONS,
@@ -77,7 +77,7 @@ fun NotificationPermissionButton(state: NotificationPermissionControlState) {
                         Build.VERSION.SDK_INT,
                         state.runtimePermission,
                         state.available,
-                    )
+                    ),
                 ),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelMedium,
@@ -141,7 +141,7 @@ private fun rememberNotificationsEnabled(runtimeGranted: Boolean): Boolean {
     var enabled by
         remember(context, runtimeGranted) {
             mutableStateOf(
-                NotificationManagerCompat.from(context).areNotificationsEnabled()
+                NotificationManagerCompat.from(context).areNotificationsEnabled(),
             )
         }
     DisposableEffect(context, lifecycleOwner, runtimeGranted) {

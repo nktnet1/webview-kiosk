@@ -27,12 +27,13 @@ fun AddressBarSearchSuggestions(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .background(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
-                )
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                ),
     ) {
         suggestions.forEach { suggestion ->
             Box(
-                modifier = Modifier.fillMaxWidth().clickable { onSelect(suggestion) }
+                modifier =
+                    Modifier.fillMaxWidth().clickable { onSelect(suggestion) },
             ) {
                 Text(
                     text = suggestion,

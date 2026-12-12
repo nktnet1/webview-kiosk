@@ -159,7 +159,7 @@ private fun List<ImportedFilterList>.hasUrlList(
 @Composable
 fun SettingsContentBlockingScreen(navController: NavController) {
     val context = LocalContext.current
-    val store = remember(context) { FilterListStore(context) }
+    val store = remember(context) { FilterListStore.get(context) }
     val blocker = remember(context) { ContentBlockingService.get(context) }
     val downloader = remember { SuggestedFilterListDownloader() }
     val scope = rememberCoroutineScope()
@@ -197,7 +197,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                 listSaver<Set<String>, String>(
                     save = { it.toList() },
                     restore = { it.toSet() },
-                )
+                ),
         ) {
             mutableStateOf(emptySet())
         }
@@ -317,7 +317,9 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                     selectedIds =
                         selectedIds.intersect(savedLists.map { it.id }.toSet())
                     notify(
-                        context.getString(R.string.ui_filter_list_download_cancelled)
+                        context.getString(
+                            R.string.ui_filter_list_download_cancelled,
+                        ),
                     )
                 } else {
                     throw e
@@ -500,7 +502,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
             !showAddDialog &&
                 pendingEdit == null &&
                 pendingInfo == null &&
-                pendingRemoval.isEmpty()
+                pendingRemoval.isEmpty(),
     ) {
         if (!working) {
             if (managing) {
@@ -521,8 +523,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                     } else {
                         cursor.getString(
                             cursor.getColumnIndexOrThrow(
-                                OpenableColumns.DISPLAY_NAME
-                            )
+                                OpenableColumns.DISPLAY_NAME,
+                            ),
                         )
                     }
                 }
@@ -567,7 +569,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                         Log.w("ContentBlocking", "Cannot open filter list", e)
                         editError =
                             context.getString(
-                                R.string.ui_couldn_t_open_this_list_please_try_again
+                                R.string.ui_couldn_t_open_this_list_please_try_again,
                             )
                     }
                 } finally {
@@ -584,7 +586,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
         modifier =
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(top = 4.dp, start = 16.dp, end = 16.dp)
+                .padding(top = 4.dp, start = 16.dp, end = 16.dp),
     ) {
         SettingLabel(
             navController,
@@ -616,7 +618,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                         Text(
                             stringResource(
                                 R.string
-                                    .ui_content_blocking_is_disabled_the_settings_below_will_n
+                                    .ui_content_blocking_is_disabled_the_settings_below_will_n,
                             ),
                             modifier =
                                 Modifier.fillMaxWidth()
@@ -652,7 +654,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                 )
                                 Icon(
                                     painterResource(
-                                        R.drawable.outline_keyboard_arrow_down_24
+                                        R.drawable.outline_keyboard_arrow_down_24,
                                     ),
                                     contentDescription = null,
                                 )
@@ -666,8 +668,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_enable_selected
-                                                )
+                                                    R.string.ui_enable_selected,
+                                                ),
                                             )
                                         },
                                         enabled =
@@ -681,8 +683,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                                 successMessage =
                                                     context.getString(
                                                         R.string
-                                                            .ui_selected_lists_enabled
-                                                    )
+                                                            .ui_selected_lists_enabled,
+                                                    ),
                                             ) {
                                                 store.setEnabled(ids, true)
                                             }
@@ -692,8 +694,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_disable_selected
-                                                )
+                                                    R.string.ui_disable_selected,
+                                                ),
                                             )
                                         },
                                         enabled =
@@ -707,8 +709,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                                 successMessage =
                                                     context.getString(
                                                         R.string
-                                                            .ui_selected_lists_disabled
-                                                    )
+                                                            .ui_selected_lists_disabled,
+                                                    ),
                                             ) {
                                                 store.setEnabled(ids, false)
                                             }
@@ -718,8 +720,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_update_selected
-                                                )
+                                                    R.string.ui_update_selected,
+                                                ),
                                             )
                                         },
                                         enabled =
@@ -730,7 +732,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         onClick = {
                                             bulkActionsExpanded = false
                                             refreshSelected(
-                                                selectedLists.map { it.id }.toSet()
+                                                selectedLists.map { it.id }.toSet(),
                                             )
                                         },
                                     )
@@ -738,7 +740,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_remove_selected
+                                                    R.string.ui_remove_selected,
                                                 ),
                                                 color =
                                                     MaterialTheme.colorScheme.error,
@@ -767,8 +769,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_enable_all
-                                                )
+                                                    R.string.ui_enable_all,
+                                                ),
                                             )
                                         },
                                         enabled = !busy && lists.any { !it.enabled },
@@ -777,8 +779,9 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                             update(
                                                 successMessage =
                                                     context.getString(
-                                                        R.string.ui_all_lists_enabled
-                                                    )
+                                                        R.string
+                                                            .ui_all_lists_enabled,
+                                                    ),
                                             ) {
                                                 store.setAllEnabled(true)
                                             }
@@ -788,8 +791,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_disable_all
-                                                )
+                                                    R.string.ui_disable_all,
+                                                ),
                                             )
                                         },
                                         enabled = !busy && lists.any { it.enabled },
@@ -799,8 +802,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                                 successMessage =
                                                     context.getString(
                                                         R.string
-                                                            .ui_all_lists_disabled
-                                                    )
+                                                            .ui_all_lists_disabled,
+                                                    ),
                                             ) {
                                                 store.setAllEnabled(false)
                                             }
@@ -810,8 +813,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_refresh_all
-                                                )
+                                                    R.string.ui_refresh_all,
+                                                ),
                                             )
                                         },
                                         enabled =
@@ -826,8 +829,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                         text = {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_add_default
-                                                )
+                                                    R.string.ui_add_default,
+                                                ),
                                             )
                                         },
                                         enabled =
@@ -873,7 +876,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                         ) {
                             Text(
                                 stringResource(
-                                    R.string.ui_blocking_couldn_t_be_updated
+                                    R.string.ui_blocking_couldn_t_be_updated,
                                 ),
                                 modifier = Modifier.weight(1f),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1027,16 +1030,16 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                                 affectsRules = item.enabled,
                                                 successMessage =
                                                     context.getString(
-                                                        R.string.ui_list_refreshed
+                                                        R.string.ui_list_refreshed,
                                                     ),
                                                 progressMessage =
                                                     context.getString(
                                                         R.string
-                                                            .ui_downloading_filter_list
+                                                            .ui_downloading_filter_list,
                                                     ),
                                                 initialProgress =
                                                     startingProgress(
-                                                        item.displayName()
+                                                        item.displayName(),
                                                     ),
                                             ) { cancellation ->
                                                 downloader.refresh(
@@ -1044,7 +1047,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                                     store,
                                                     cancellation,
                                                     singleDownloadProgress(
-                                                        item.displayName()
+                                                        item.displayName(),
                                                     ),
                                                 )
                                             }
@@ -1057,7 +1060,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                                 successMessage =
                                                     context.getString(
                                                         R.string
-                                                            .ui_list_cloned_disabled
+                                                            .ui_list_cloned_disabled,
                                                     ),
                                             ) {
                                                 store.cloneList(item.id)
@@ -1074,13 +1077,13 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                                             } else {
                                                                 Modifier
                                                                     .draggableHandle()
-                                                            }
+                                                            },
                                                         ),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
                                                     painterResource(
-                                                        R.drawable.drag_indicator_24
+                                                        R.drawable.drag_indicator_24,
                                                     ),
                                                     contentDescription =
                                                         stringResource(
@@ -1144,7 +1147,9 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        stringResource(R.string.ui_the_following_lists_will_be_added)
+                        stringResource(
+                            R.string.ui_the_following_lists_will_be_added,
+                        ),
                     )
                     adding.forEach { preset -> FilterListBullet(preset.name) }
                 }
@@ -1185,7 +1190,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                             R.string.ui_remove_value_filter_lists,
                             removing.size,
                         )
-                    }
+                    },
                 )
             },
             text = {
@@ -1262,7 +1267,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
             error =
                 if (duplicateUrl) {
                     context.getString(
-                        R.string.ui_a_url_list_with_this_address_already_exists
+                        R.string.ui_a_url_list_with_this_address_already_exists,
                     )
                 } else {
                     editError
@@ -1305,7 +1310,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                 R.string.ui_downloading_filter_list
                             } else {
                                 R.string.ui_validating_and_saving_the_filter_list
-                            }
+                            },
                         ),
                     initialProgress =
                         if (item.type == FilterListType.URL && changedUrl) {
@@ -1321,13 +1326,13 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                 when {
                                     sourceUri != null ->
                                         context.contentResolver.openInputStream(
-                                            sourceUri
+                                            sourceUri,
                                         )
                                             ?: throw IOException(
                                                 context.getString(
                                                     R.string
-                                                        .ui_cannot_open_the_selected_file
-                                                )
+                                                        .ui_cannot_open_the_selected_file,
+                                                ),
                                             )
 
                                     typedContent != null ->
@@ -1351,8 +1356,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                         FilterListType.PRESET ->
                             throw IllegalArgumentException(
                                 context.getString(
-                                    R.string.ui_preset_lists_are_read_only
-                                )
+                                    R.string.ui_preset_lists_are_read_only,
+                                ),
                             )
                     }
                 }
@@ -1381,7 +1386,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                     successMessage = context.getString(R.string.ui_list_added),
                     progressMessage =
                         context.getString(
-                            R.string.ui_reading_and_validating_the_filter_list
+                            R.string.ui_reading_and_validating_the_filter_list,
                         ),
                     onStored = { showAddDialog = false },
                     onFailure = { addError = it },
@@ -1391,8 +1396,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                             context.contentResolver.openInputStream(uri)
                                 ?: throw IOException(
                                     context.getString(
-                                        R.string.ui_cannot_open_the_selected_file
-                                    )
+                                        R.string.ui_cannot_open_the_selected_file,
+                                    ),
                                 )
                         } else {
                             text.byteInputStream(Charsets.UTF_8)
@@ -1654,8 +1659,8 @@ internal fun FilterListDownloadStatus(
                                 R.string.ui_cancelling_filter_list_download
                             } else {
                                 R.string.ui_cancel
-                            }
-                        )
+                            },
+                        ),
                     )
                 }
             }
@@ -1680,7 +1685,7 @@ private fun EmptyFilterListsCard(enabled: Boolean, onAddDefault: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         colors =
             CardDefaults.outlinedCardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
     ) {
         Column(
@@ -1723,7 +1728,7 @@ private fun FilterListInfoDialog(
             Log.w("ContentBlocking", "Cannot read filter list info", e)
             failure =
                 context.getString(
-                    R.string.ui_list_information_is_unavailable_please_try_again
+                    R.string.ui_list_information_is_unavailable_please_try_again,
                 )
         }
     }
@@ -1741,7 +1746,7 @@ private fun FilterListInfoDialog(
         ) {
             Column(
                 modifier =
-                    Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp)
+                    Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp),
             ) {
                 SelectionContainer {
                     Text(
@@ -1760,7 +1765,7 @@ private fun FilterListInfoDialog(
                         Modifier.fillMaxWidth()
                             .weight(1f, fill = false)
                             .heightIn(max = 540.dp)
-                            .padding(horizontal = 24.dp)
+                            .padding(horizontal = 24.dp),
                 ) {
                     Column(
                         modifier =
@@ -1865,8 +1870,8 @@ private fun FilterListInfoDialog(
                             ?.let { info ->
                                 InfoSection(
                                     stringResource(
-                                        R.string.ui_partially_supported_rules
-                                    )
+                                        R.string.ui_partially_supported_rules,
+                                    ),
                                 ) {
                                     InfoStat(
                                         $$"$all",
@@ -1875,7 +1880,7 @@ private fun FilterListInfoDialog(
                                     Text(
                                         stringResource(
                                             R.string
-                                                .ui_applies_to_intercepted_network_requests_and_page_navig_2
+                                                .ui_applies_to_intercepted_network_requests_and_page_navig_2,
                                         ),
                                         modifier = Modifier.padding(12.dp),
                                         style = MaterialTheme.typography.bodySmall,
@@ -1887,14 +1892,14 @@ private fun FilterListInfoDialog(
                             ?.takeIf { it.isNotEmpty() }
                             ?.let { reasons ->
                                 InfoSection(
-                                    stringResource(R.string.ui_skipped_rules)
+                                    stringResource(R.string.ui_skipped_rules),
                                 ) {
                                     reasons.entries
                                         .sortedBy { it.key.ordinal }
-                                        .forEach { (reason, count) ->
+                                        .forEach { [reason, count] ->
                                             InfoStat(
                                                 stringResource(
-                                                    reason.displayLabelRes
+                                                    reason.displayLabelRes,
                                                 ),
                                                 numbers.format(count),
                                             )
@@ -1918,8 +1923,8 @@ private fun FilterListInfoDialog(
                                                     .copy(alpha = 0f),
                                                 AlertDialogDefaults.containerColor
                                                     .copy(alpha = 0.7f),
-                                            )
-                                        )
+                                            ),
+                                        ),
                                     ),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
@@ -1929,7 +1934,7 @@ private fun FilterListInfoDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color =
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                        alpha = 0.9f
+                                        alpha = 0.9f,
                                     ),
                             )
                         }
@@ -2108,7 +2113,7 @@ private fun FilterListRow(
                                 FilterListType.URL -> R.drawable.outline_link_24
                                 FilterListType.PRESET ->
                                     R.drawable.outline_checklist_24
-                            }
+                            },
                         ),
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
@@ -2177,7 +2182,7 @@ private fun FilterListRow(
                                 leadingIcon = {
                                     Icon(
                                         painterResource(
-                                            R.drawable.baseline_refresh_24
+                                            R.drawable.baseline_refresh_24,
                                         ),
                                         contentDescription = null,
                                     )
@@ -2209,7 +2214,7 @@ private fun FilterListRow(
                                 leadingIcon = {
                                     Icon(
                                         painterResource(
-                                            R.drawable.baseline_content_copy_24
+                                            R.drawable.baseline_content_copy_24,
                                         ),
                                         contentDescription = null,
                                     )
@@ -2259,7 +2264,7 @@ private fun ListTypeDropdown(
         }
     val listTypeDescription = stringResource(R.string.ui_list_type)
     Box(
-        modifier = Modifier.fillMaxWidth().onSizeChanged { anchorWidth = it.width }
+        modifier = Modifier.fillMaxWidth().onSizeChanged { anchorWidth = it.width },
     ) {
         OutlinedButton(
             onClick = { expanded = true },
@@ -2299,7 +2304,7 @@ private fun ListTypeDropdown(
                                         stringResource(R.string.ui_url)
                                     FilterListType.PRESET ->
                                         stringResource(R.string.ui_preset)
-                                }
+                                },
                             )
                         },
                         onClick = {
@@ -2344,7 +2349,7 @@ private fun AddFilterListDialog(
     val selectedFileLabel = stringResource(R.string.ui_selected_file)
     val tooLongErrorLabel =
         stringResource(
-            R.string.ui_text_is_too_long_to_edit_here_128_kib_max_import_a_fil
+            R.string.ui_text_is_too_long_to_edit_here_128_kib_max_import_a_fil,
         )
     val nameDescription = stringResource(R.string.ui_name)
     val urlDescription = stringResource(R.string.ui_url)
@@ -2390,8 +2395,8 @@ private fun AddFilterListDialog(
                             } else {
                                 cursor.getString(
                                     cursor.getColumnIndexOrThrow(
-                                        OpenableColumns.DISPLAY_NAME
-                                    )
+                                        OpenableColumns.DISPLAY_NAME,
+                                    ),
                                 )
                             }
                         }
@@ -2405,7 +2410,7 @@ private fun AddFilterListDialog(
         text = {
             Box(
                 modifier =
-                    Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 460.dp)
+                    Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 460.dp),
             ) {
                 Column(
                     modifier =
@@ -2448,7 +2453,7 @@ private fun AddFilterListDialog(
                         FilterListType.FILE -> {
                             if (selectedFile == null) {
                                 FilterListField(
-                                    stringResource(R.string.ui_filter_rules)
+                                    stringResource(R.string.ui_filter_rules),
                                 ) {
                                     OutlinedTextField(
                                         value = text,
@@ -2475,8 +2480,8 @@ private fun AddFilterListDialog(
                                             Text(
                                                 stringResource(
                                                     R.string
-                                                        .ui_type_or_paste_filter_rules
-                                                )
+                                                        .ui_type_or_paste_filter_rules,
+                                                ),
                                             )
                                         },
                                         minLines = 5,
@@ -2498,7 +2503,7 @@ private fun AddFilterListDialog(
                                     ) {
                                         Text(
                                             stringResource(
-                                                R.string.ui_selected_file
+                                                R.string.ui_selected_file,
                                             ),
                                             style =
                                                 MaterialTheme.typography.labelMedium,
@@ -2521,7 +2526,7 @@ private fun AddFilterListDialog(
                                 OutlinedButton(
                                     onClick = {
                                         AuthenticationManager.bypassAuthForWindow(
-                                            60_000
+                                            60_000,
                                         )
                                         picker.launch(arrayOf("*/*"))
                                     },
@@ -2530,7 +2535,7 @@ private fun AddFilterListDialog(
                                 ) {
                                     Icon(
                                         painterResource(
-                                            R.drawable.outline_upload_file_24
+                                            R.drawable.outline_upload_file_24,
                                         ),
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
@@ -2586,8 +2591,8 @@ private fun AddFilterListDialog(
                                                 Text(
                                                     stringResource(
                                                         R.string
-                                                            .ui_this_address_is_already_in_a_url_list
-                                                    )
+                                                            .ui_this_address_is_already_in_a_url_list,
+                                                    ),
                                                 )
                                             })
                                         } else {
@@ -2603,7 +2608,7 @@ private fun AddFilterListDialog(
                                     modifier =
                                         Modifier.fillMaxWidth().onSizeChanged {
                                             presetDropdownWidth = it.width
-                                        }
+                                        },
                                 ) {
                                     OutlinedButton(
                                         onClick = { presetsExpanded = true },
@@ -2620,7 +2625,7 @@ private fun AddFilterListDialog(
                                             suggestion?.name
                                                 ?: stringResource(
                                                     R.string
-                                                        .ui_all_preset_lists_added
+                                                        .ui_all_preset_lists_added,
                                                 ),
                                             modifier = Modifier.weight(1f),
                                             maxLines = 1,
@@ -2629,7 +2634,7 @@ private fun AddFilterListDialog(
                                         Icon(
                                             painterResource(
                                                 R.drawable
-                                                    .outline_keyboard_arrow_down_24
+                                                    .outline_keyboard_arrow_down_24,
                                             ),
                                             contentDescription = null,
                                         )
@@ -2643,7 +2648,7 @@ private fun AddFilterListDialog(
                                             Modifier.width(
                                                 with(density) {
                                                     presetDropdownWidth.toDp()
-                                                }
+                                                },
                                             ),
                                     ) {
                                         availablePresets.forEach { preset ->
@@ -2682,7 +2687,7 @@ private fun AddFilterListDialog(
                                     ) {
                                         Column(
                                             verticalArrangement =
-                                                Arrangement.spacedBy(2.dp)
+                                                Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
                                                 stringResource(R.string.ui_category),
@@ -2702,11 +2707,11 @@ private fun AddFilterListDialog(
                                         }
                                         Column(
                                             verticalArrangement =
-                                                Arrangement.spacedBy(2.dp)
+                                                Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
                                                 stringResource(
-                                                    R.string.ui_source_url
+                                                    R.string.ui_source_url,
                                                 ),
                                                 style =
                                                     MaterialTheme.typography
@@ -2781,7 +2786,7 @@ private fun AddFilterListDialog(
                         stringResource(R.string.ui_add)
                     } else {
                         stringResource(R.string.ui_download)
-                    }
+                    },
                 )
             }
         },
@@ -2822,7 +2827,7 @@ private fun EditFilterListDialog(
         text = {
             Box(
                 modifier =
-                    Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 380.dp)
+                    Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 380.dp),
             ) {
                 Column(
                     modifier =
@@ -2868,7 +2873,7 @@ private fun EditFilterListDialog(
                             Text(
                                 stringResource(
                                     R.string
-                                        .ui_this_list_is_too_large_to_edit_inline_choose_a_replace
+                                        .ui_this_list_is_too_large_to_edit_inline_choose_a_replace,
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -2884,9 +2889,9 @@ private fun EditFilterListDialog(
                                     stringResource(R.string.ui_replace_from_file)
                                 } else {
                                     stringResource(
-                                        R.string.ui_change_replacement_file
+                                        R.string.ui_change_replacement_file,
                                     )
-                                }
+                                },
                             )
                         }
                         if (replacementName != null) {

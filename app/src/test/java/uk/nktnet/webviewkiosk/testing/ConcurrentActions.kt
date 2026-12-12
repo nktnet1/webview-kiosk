@@ -25,7 +25,7 @@ internal fun <T> runConcurrently(vararg actions: () -> T): List<T> {
                         start.await(5, TimeUnit.SECONDS),
                     )
                     action()
-                }
+                },
             )
         }
         assertTrue(

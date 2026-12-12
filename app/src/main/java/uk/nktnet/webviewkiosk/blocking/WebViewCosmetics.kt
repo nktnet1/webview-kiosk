@@ -32,7 +32,7 @@ private constructor(
     private val scope =
         CoroutineScope(
             parentScope.coroutineContext +
-                SupervisorJob(parentScope.coroutineContext[Job])
+                SupervisorJob(parentScope.coroutineContext[Job]),
         )
     private val pending = AtomicInteger()
     private var handler: ScriptHandler? = null
@@ -67,7 +67,7 @@ private constructor(
             if (pending.incrementAndGet() > MAX_PENDING) {
                 pending.decrementAndGet()
                 reply.postMessage(
-                    JSONObject().put("id", query.id).put("retry", true).toString()
+                    JSONObject().put("id", query.id).put("retry", true).toString(),
                 )
                 return@addWebMessageListener
             }
@@ -107,7 +107,7 @@ private constructor(
                                 JSONObject()
                                     .put("id", query.id)
                                     .put("active", false)
-                                    .toString()
+                                    .toString(),
                             )
                         }
                     }
@@ -153,7 +153,7 @@ private constructor(
         withOptionalWebViewFeature(WebViewFeature.DOCUMENT_START_SCRIPT) {
             if (
                 WebViewFeature.isFeatureSupported(
-                    WebViewFeature.DOCUMENT_START_SCRIPT
+                    WebViewFeature.DOCUMENT_START_SCRIPT,
                 )
             ) {
                 runCatching { scriptHandler?.remove() }
@@ -163,7 +163,7 @@ private constructor(
             withOptionalWebViewFeature(WebViewFeature.WEB_MESSAGE_LISTENER) {
                 if (
                     WebViewFeature.isFeatureSupported(
-                        WebViewFeature.WEB_MESSAGE_LISTENER
+                        WebViewFeature.WEB_MESSAGE_LISTENER,
                     )
                 ) {
                     runCatching {
@@ -238,7 +238,7 @@ private constructor(
                             "upwardSelector",
                             procedure.upwardSelector ?: JSONObject.NULL,
                         )
-                }
+                },
             )
 
         internal fun parseQuery(data: String?, origin: Uri): Query? {

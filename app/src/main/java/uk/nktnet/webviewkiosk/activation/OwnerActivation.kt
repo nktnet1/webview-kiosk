@@ -77,7 +77,7 @@ internal class OwnerActivation(
                             ?.takeIf { it >= 0 }
                             ?: throw ActivationException(
                                 "Android could not identify the designated full user. " +
-                                    "Open the app in that user or use the ADB activation guide."
+                                    "Open the app in that user or use the ADB activation guide.",
                             )
                     } else {
                         // Before Android 14, user 0 is the supported full-user
@@ -88,10 +88,11 @@ internal class OwnerActivation(
                                     listOf(
                                         "getprop",
                                         "ro.fw.mu.headless_system_user",
-                                    )
+                                    ),
                                 )
                                 .requireSuccess()
-                                .lowercase() !in setOf("true", "1", "yes", "y", "on")
+                                .lowercase() !in
+                                setOf("true", "1", "yes", "y", "on"),
                         ) {
                             "Automatic Device Owner activation cannot identify this " +
                                 "device's designated full user. Use the ADB activation " +
@@ -134,7 +135,7 @@ internal class OwnerActivation(
                         "--user",
                         userId.toString(),
                         adminComponent,
-                    )
+                    ),
                 )
             success = result.code == 0
             diagnostics += result.output
@@ -159,7 +160,7 @@ internal class OwnerActivation(
                         .requireSuccess()
                     check(
                         settings("get", "secure", "user_setup_complete")
-                            .requireSuccess() == "1"
+                            .requireSuccess() == "1",
                     ) {
                         "Android did not restore the original setup flag"
                     }

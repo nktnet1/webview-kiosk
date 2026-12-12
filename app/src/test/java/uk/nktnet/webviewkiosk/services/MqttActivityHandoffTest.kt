@@ -182,8 +182,8 @@ class MqttActivityHandoffTest {
         } finally {
             observationScope.cancel()
             if (::savedFields.isInitialized) {
-                savedFields.forEach { (name, value) ->
-                    mqttField(name).set(MqttManager, value)
+                savedFields.forEach { [name, savedValue] ->
+                    mqttField(name).set(MqttManager, savedValue)
                 }
                 (mqttField("pendingCancelConnect").get(MqttManager) as AtomicBoolean)
                     .set(savedCancellation)
@@ -280,7 +280,7 @@ class MqttActivityHandoffTest {
             createActivity(activityClass = DeniedMqttServiceActivity::class.java)
         assertTrue(
             (host.controller.get() as DeniedMqttServiceActivity)
-                .deniedServiceStarts > 0
+                .deniedServiceStarts > 0,
         )
         connect()
 
@@ -731,7 +731,7 @@ class MqttActivityHandoffTest {
 
     private fun destroyService(
         controller: ServiceController<MqttForegroundService> =
-            requireNotNull(serviceController)
+            requireNotNull(serviceController),
     ) {
         controller.destroy()
         services.remove(controller)
@@ -811,7 +811,7 @@ class MqttActivityHandoffTest {
         assertTrue(
             appliedSettings
                 .filter { it.message.messageId in ids }
-                .all { it.source == RemoteMessage.Source.MQTT }
+                .all { it.source == RemoteMessage.Source.MQTT },
         )
         assertEquals("https://example.test/${ids.last()}", settings.homeUrl)
         val expectedToastCount = toastCount + 1
@@ -889,7 +889,7 @@ class MqttActivityHandoffTest {
                                     UserSettingsKeys.WebContent.HOME_URL,
                                     "https://example.test/rejected",
                                 )
-                            }
+                            },
                         ),
                 ),
                 source,

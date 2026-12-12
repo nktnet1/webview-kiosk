@@ -104,7 +104,7 @@ object LockStateSingleton {
                     dhizukuMonitor.refresh(
                         status.mode == DeviceOwnerMode.Dhizuku &&
                             (status.owner == ManagementOwner.DeviceOwner ||
-                                status.owner == ManagementOwner.ProfileOwner)
+                                status.owner == ManagementOwner.ProfileOwner),
                     )
                     delay(1000.milliseconds)
                 }

@@ -338,7 +338,7 @@ private suspend fun importContentFile(
             val input =
                 context.contentResolver.openInputStream(uri)
                     ?: throw IllegalArgumentException(
-                        "Unable to open InputStream for URI: $uri"
+                        "Unable to open InputStream for URI: $uri",
                     )
             input.use {
                 val file = File(targetDir, generateUuidFileName(getOriginalName()))
@@ -440,7 +440,7 @@ fun File.getLocalFileLink(): String {
 // A missing UUID URL must never be silently redirected to another file's alias.
 private val uuidFileNamePrefix =
     Regex(
-        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\|"
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\|",
     )
 
 /** Exact stored names take precedence over aliases, including UUID-based URLs. */
@@ -503,7 +503,7 @@ fun Uri.resolveLocalFileLink(context: Context): File? =
 
 fun getDownloadLocation(): String {
     return Environment.getExternalStoragePublicDirectory(
-            Environment.DIRECTORY_DOWNLOADS
+            Environment.DIRECTORY_DOWNLOADS,
         )
         .absolutePath
         .let {

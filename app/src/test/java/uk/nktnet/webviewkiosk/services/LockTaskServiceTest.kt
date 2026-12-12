@@ -41,7 +41,7 @@ class LockTaskServiceTest {
         // Android grants the app's declared signature permission to its own UID.
         shadowOf(RuntimeEnvironment.getApplication())
             .grantPermissions(
-                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
             )
         val activityManager = context.getSystemService(ActivityManager::class.java)
         shadowOf(activityManager)
@@ -63,14 +63,16 @@ class LockTaskServiceTest {
         assertEquals(
             null,
             manager.getNotificationChannel(
-                CustomNotificationChannel.LockTaskMode.ID
+                CustomNotificationChannel.LockTaskMode.ID,
             ),
         )
 
         assertEquals(Service.START_STICKY, start())
 
         assertNotNull(
-            manager.getNotificationChannel(CustomNotificationChannel.LockTaskMode.ID)
+            manager.getNotificationChannel(
+                CustomNotificationChannel.LockTaskMode.ID,
+            ),
         )
         val notification = shadowOf(service).lastForegroundNotification
         assertEquals(
@@ -91,7 +93,9 @@ class LockTaskServiceTest {
         assertEquals(Service.START_STICKY, start())
         val manager = context.getSystemService(NotificationManager::class.java)
         assertNotNull(
-            manager.getNotificationChannel(CustomNotificationChannel.LockTaskMode.ID)
+            manager.getNotificationChannel(
+                CustomNotificationChannel.LockTaskMode.ID,
+            ),
         )
     }
 
@@ -135,7 +139,7 @@ class LockTaskServiceTest {
         start()
 
         context.sendBroadcast(
-            Intent(LockTaskService.RETURN_ACTION).setPackage(context.packageName)
+            Intent(LockTaskService.RETURN_ACTION).setPackage(context.packageName),
         )
         shadowOf(Looper.getMainLooper()).idle()
 

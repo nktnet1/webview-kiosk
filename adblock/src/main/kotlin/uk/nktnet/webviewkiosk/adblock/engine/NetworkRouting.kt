@@ -39,22 +39,22 @@ internal class NetworkRouting(
         fun token(rule: NetworkIdentity): Int? =
             rule.pattern.indexToken ?: rule.removeParam?.indexToken
         val invalidBuckets =
-            hosts.any { (key, ids) ->
+            hosts.any { [key, ids] ->
                 !check(ids) { it.pattern.hostIndex == key }
             } ||
-                pages.any { (key, ids) ->
+                pages.any { [key, ids] ->
                     !check(ids) {
                         it.pattern.hostIndex == null &&
                             key in it.conditions.domains.included
                     }
                 } ||
-                entities.any { (key, ids) ->
+                entities.any { [key, ids] ->
                     !check(ids) {
                         it.pattern.hostIndex == null &&
                             key in it.conditions.domains.includedEntities
                     }
                 } ||
-                tokens.any { (key, ids) ->
+                tokens.any { [key, ids] ->
                     !check(ids) {
                         it.pattern.hostIndex == null &&
                             !scoped(it) &&
@@ -86,7 +86,7 @@ internal class NetworkRouting(
         second: Map<T, IntArray>,
     ): Boolean =
         first.size == second.size &&
-            first.all { (key, values) -> values.contentEquals(second[key]) }
+            first.all { [key, values] -> values.contentEquals(second[key]) }
 
     override fun equals(other: Any?): Boolean =
         other is NetworkRouting &&
@@ -106,7 +106,7 @@ internal class NetworkRouting(
             val entities = hashMapOf<String, MutableList<Int>>()
             val tokens = hashMapOf<Int, MutableList<Int>>()
             val fallback = mutableListOf<Int>()
-            for ((index, rule) in rules.withIndex()) {
+            for ([index, rule] in rules.withIndex()) {
                 val pattern = rule.pattern
                 when {
                     pattern.hostIndex != null ->
@@ -127,7 +127,7 @@ internal class NetworkRouting(
                         tokens
                             .getOrPut(
                                 pattern.indexToken
-                                    ?: requireNotNull(rule.removeParam?.indexToken)
+                                    ?: requireNotNull(rule.removeParam?.indexToken),
                             ) {
                                 mutableListOf()
                             }

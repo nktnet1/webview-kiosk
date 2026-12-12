@@ -95,14 +95,14 @@ object PdfJsManager {
                         throw IOException("Failed to create PDF.js asset directory")
                     }
 
-                    for ((url, fileName) in assetUrls) {
+                    for ([url, fileName] in assetUrls) {
                         currentCoroutineContext().ensureActive()
                         val outputFile = File(targetDir, fileName)
 
                         if (!outputFile.isFile || outputFile.length() == 0L) {
                             if (outputFile.exists() && !outputFile.delete()) {
                                 throw IOException(
-                                    "Failed to replace ${outputFile.name}"
+                                    "Failed to replace ${outputFile.name}",
                                 )
                             }
                             downloadAsset(url, outputFile)

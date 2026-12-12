@@ -43,7 +43,7 @@ class FilterFileFormatTest {
             val error =
                 assertThrows(IllegalArgumentException::class.java) {
                     validateFilterFileFormat(
-                        "||working.example^\r\n! comment $character"
+                        "||working.example^\r\n! comment $character",
                     )
                 }
             assertTrue(error.message!!.contains("Line 2:"))

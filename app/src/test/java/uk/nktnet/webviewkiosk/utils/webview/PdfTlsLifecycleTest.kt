@@ -180,7 +180,7 @@ class PdfTlsLifecycleTest {
     @Suppress("UNCHECKED_CAST")
     private fun sources(): MutableMap<String, Any> =
         Class.forName(
-                "uk.nktnet.webviewkiosk.utils.webview.handlers.HandlePdfSourceRequestKt"
+                "uk.nktnet.webviewkiosk.utils.webview.handlers.HandlePdfSourceRequestKt",
             )
             .getDeclaredField("registeredPdfSources")
             .apply { isAccessible = true }
@@ -202,7 +202,7 @@ class PdfTlsLifecycleTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun clientCertRequests(
-        state: PdfTlsState
+        state: PdfTlsState,
     ): MutableMap<String, ClientCertRequest> =
         state.javaClass
             .getDeclaredField("clientCertRequests")

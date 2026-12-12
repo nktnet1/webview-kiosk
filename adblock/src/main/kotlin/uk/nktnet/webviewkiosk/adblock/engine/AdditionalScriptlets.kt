@@ -182,7 +182,7 @@ internal object AdditionalScriptlets {
                 ScriptletType.SPOOF_CSS ->
                     args.size in setOf(3, 5, 7) &&
                         selector(arg(0)) &&
-                        args.drop(1).chunked(2).all { (name, value) ->
+                        args.drop(1).chunked(2).all { [name, cssValue] ->
                             name in
                                 setOf(
                                     "display",
@@ -200,8 +200,8 @@ internal object AdditionalScriptlets {
                                     "_rectw",
                                     "_recth",
                                 ) &&
-                                value.length in 1..64 &&
-                                value.none { it in "{};<>" } &&
+                                cssValue.length in 1..64 &&
+                                cssValue.none { it in "{};<>" } &&
                                 (name !in
                                     setOf(
                                         "width",
@@ -212,7 +212,7 @@ internal object AdditionalScriptlets {
                                         "_recth",
                                     ) ||
                                     Regex("-?[0-9]+(?:\\.[0-9]+)?(?:px)?")
-                                        .matches(value))
+                                        .matches(cssValue))
                         }
                 ScriptletType.CALL_NOTHROW ->
                     args.size == 1 && ScriptletParser.property(arg(0))

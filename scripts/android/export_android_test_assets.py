@@ -294,20 +294,25 @@ def extract_tar(archive_path, destination):
             archive.extract(member, destination, **options)
 
 
+def gradle_download_spec():
+    version = required_gradle_version()
+    wrapper = PROJECT_ROOT / "gradle/wrapper/gradle-wrapper.properties"
+    properties = dict(line.strip().split("=", 1) for line in wrapper.read_text().splitlines()
+                      if "=" in line and not line.lstrip().startswith(("#", "!")))
+    url = properties.get("distributionUrl", "").replace("\\:", ":")
+    address = urllib.parse.urlsplit(url)
+    if address.scheme != "https" or not address.netloc or address.username or address.password:
+        raise ExportError("Gradle downloads require an HTTPS distributionUrl without embedded credentials")
+    checksum = properties.get("distributionSha256Sum", "")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
+        raise ExportError("Set distributionSha256Sum in gradle-wrapper.properties before downloading Gradle")
+    return f"gradle-{version}-bin.zip", url, checksum.lower()
+
+
 def tool_download_specs(args):
     specs = {}
     if args.download_gradle:
-        wrapper = PROJECT_ROOT / "gradle/wrapper/gradle-wrapper.properties"
-        properties = dict(line.strip().split("=", 1) for line in wrapper.read_text().splitlines()
-                          if "=" in line and not line.lstrip().startswith(("#", "!")))
-        url = properties.get("distributionUrl", "").replace("\\:", ":")
-        address = urllib.parse.urlsplit(url)
-        if address.scheme != "https" or not address.netloc or address.username or address.password:
-            raise ExportError("Gradle downloads require an HTTPS distributionUrl without embedded credentials")
-        checksum = properties.get("distributionSha256Sum", "")
-        if not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
-            raise ExportError("Set distributionSha256Sum in gradle-wrapper.properties before downloading Gradle")
-        specs["gradle"] = (f"gradle-{required_gradle_version()}-bin.zip", url, checksum)
+        specs["gradle"] = gradle_download_spec()
     if args.download_jbr:
         specs["jbr"] = (
             JBR_ARCHIVE, f"https://cache-redirector.jetbrains.com/intellij-jbr/{JBR_ARCHIVE}",
@@ -579,11 +584,11 @@ def export_gradle(args, output, *, env=None):
             env.update(ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk), GRADLE_USER_HOME=str(home))
             ensure_sdk(sdk, work, env, tools_archive=args.sdk_tools_archive,
                        accept_licenses=args.accept_sdk_licenses)
-            say("Resolving Android test, lint, and formatting dependencies (no checks executed)")
+            say("Resolving Android test, lint, code generation, and formatting dependencies (no checks executed)")
             run([gradle, "--no-daemon", "--no-configuration-cache", "--console=plain",
                  "--init-script", PROJECT_ROOT / "scripts/android/resolve-android-test-assets.init.gradle",
                  ":app:resolveAndroidTestAssets"], env=env,
-                message="Gradle could not resolve the required Android test and lint dependencies")
+                message="Gradle could not resolve the required Android test, lint, and code generation dependencies")
             modules = home / "caches/modules-2"
             if not (modules / "files-2.1").is_dir():
                 raise ExportError("Gradle dependency artifacts were not populated")
@@ -636,7 +641,8 @@ Robolectric: API {runtime_sdks} Maven runtime artifacts
 Robolectric export: {export_scope}
 Robolectric runtime JAR bytes (before archive compression): {runtime_bytes:,}
 Robolectric per-SDK JAR sizes: {runtime_breakdown}
-Gradle tests and lint: dependencies resolved only (no tasks executed)
+Gradle tests and lint: dependencies resolved only (no tests, lint, compilation, or code generation executed)
+KSP (when applied): processor and analysis engine classpaths included in gradle-deps
 Gradle deps destination: $GRADLE_USER_HOME/caches/modules-2/ (extract into $GRADLE_USER_HOME/)
 Android SDK destination: $ANDROID_SDK_ROOT/
 Robolectric Maven destination: ~/.m2/repository/ (default)
@@ -676,13 +682,16 @@ def export_docker(args):
                            message="The Docker daemon is unavailable; start Docker and try again")
     if operating_system != "linux":
         raise ExportError("Docker must be configured to run Linux containers")
-    version = required_gradle_version()
+    archive, distribution_url, distribution_sha256 = gradle_download_spec()
+    version = archive.removeprefix("gradle-").removesuffix("-bin.zip")
     image = f"webview-kiosk-android-test-assets:gradle-{version}-jbr21"
     dockerfile = "Dockerfile.android-test-assets"
     cache = "webview-kiosk-android-test-assets-deps:/var/cache/android-test-assets"
     say("Preparing the Linux x86_64 Gradle exporter image (cached after first use)")
     run(["docker", "build", "--platform", "linux/amd64", "--tag", image,
-         "--build-arg", f"GRADLE_IMAGE=gradle:{version}-jdk21-jammy",
+         "--build-arg", f"GRADLE_VERSION={version}",
+         "--build-arg", f"GRADLE_DISTRIBUTION_URL={distribution_url}",
+         "--build-arg", f"GRADLE_DISTRIBUTION_SHA256={distribution_sha256}",
          "--file", PROJECT_ROOT / "scripts/android" / dockerfile, PROJECT_ROOT / "scripts/android"])
     args.output.mkdir(parents=True, exist_ok=True)
     command = ["docker", "run", "--rm", "--platform", "linux/amd64"]

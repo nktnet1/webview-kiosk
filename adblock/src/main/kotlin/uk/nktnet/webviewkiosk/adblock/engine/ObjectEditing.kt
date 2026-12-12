@@ -48,7 +48,7 @@ internal object ObjectEditing {
                             3
                         } else {
                             2
-                        }
+                        },
                     )
                     .orEmpty()
             if (

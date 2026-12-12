@@ -1,4 +1,5 @@
 package uk.nktnet.webviewkiosk.config
+
 sealed class Screen(val route: String) {
     object AdminRestrictionsChanged : Screen("admin/restrictions_changed")
 

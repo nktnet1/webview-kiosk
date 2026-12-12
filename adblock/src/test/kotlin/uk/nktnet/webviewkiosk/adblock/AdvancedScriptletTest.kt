@@ -40,7 +40,7 @@ class AdvancedScriptletTest {
     @Test
     fun everyAliasRequiresTrustedProvenanceAndRevalidatesIdenticallyFromCache() {
         assertEquals(AdvancedScriptlets.aliases.values.toSet(), examples.keys)
-        AdvancedScriptlets.aliases.forEach { (name, type) ->
+        AdvancedScriptlets.aliases.forEach { [name, type] ->
             val example = examples.getValue(type)
             val expected = ScriptletParser.parse("+js($example)", true)!!
             val expression = "+js($name,${example.substringAfter(',')})"
@@ -61,7 +61,7 @@ class AdvancedScriptletTest {
             listOf(
                 FilterSource(source, true),
                 FilterSource(
-                    "sub.site.example#@#+js(trusted-rpnt, script, /advert/g, content, sedCount, 1)"
+                    "sub.site.example#@#+js(trusted-rpnt, script, /advert/g, content, sedCount, 1)",
                 ),
             )
         val file = File(folder.root, "rules.bin")
@@ -106,13 +106,13 @@ class AdvancedScriptletTest {
             ScriptletParser.parse(
                 "+js(trusted-rpnt, script, advert, ${"x".repeat(1024)})",
                 true,
-            )
+            ),
         )
         assertNull(
             ScriptletParser.parse(
                 "+js(set, flag, ${"x".repeat(1024)})",
                 true,
-            )
+            ),
         )
     }
 

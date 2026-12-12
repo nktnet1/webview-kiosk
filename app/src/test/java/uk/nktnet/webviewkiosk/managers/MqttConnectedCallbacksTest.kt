@@ -67,9 +67,11 @@ class MqttConnectedCallbacksTest {
 
     @After
     fun tearDown() {
-        savedFields.forEach { (name, value) -> field(name).set(manager, value) }
+        savedFields.forEach { [name, savedValue] ->
+            field(name).set(manager, savedValue)
+        }
         (field("pendingCancelConnect").get(manager) as AtomicBoolean).set(
-            savedCancellation
+            savedCancellation,
         )
     }
 
@@ -159,7 +161,7 @@ class MqttConnectedCallbacksTest {
         beginConnect(fake, callbacks)
 
         fake.connectResult.completeExceptionally(
-            IOException("broker rejected connection")
+            IOException("broker rejected connection"),
         )
 
         assertEquals(listOf("error:broker rejected connection"), callbacks)
@@ -266,7 +268,7 @@ class MqttConnectedCallbacksTest {
                 "socket lost" to { it.state.set(MqttClientState.DISCONNECTED) },
             )
 
-        for ((name, transition) in transitions) {
+        for ([name, transition] in transitions) {
             cancellation().set(false)
             field("pendingDisconnect").set(manager, null)
             updateEnabled(true)
@@ -414,7 +416,7 @@ class MqttConnectedCallbacksTest {
         manager.javaClass.getDeclaredField(name).apply { isAccessible = true }
 
     private class FakeClient(
-        initialState: MqttClientState = MqttClientState.CONNECTING
+        initialState: MqttClientState = MqttClientState.CONNECTING,
     ) {
         val state = AtomicReference(initialState)
         var onStateRead: (() -> Unit)? = null
@@ -438,7 +440,7 @@ class MqttConnectedCallbacksTest {
                     "toString" -> "RecordingMqttClient"
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT client method: ${method.name}"
+                            "Unexpected MQTT client method: ${method.name}",
                         )
                 }
             } as Mqtt5AsyncClient

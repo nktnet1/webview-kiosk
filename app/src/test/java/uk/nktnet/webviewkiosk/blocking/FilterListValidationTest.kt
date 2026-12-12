@@ -71,7 +71,7 @@ class FilterListValidationTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -79,7 +79,7 @@ class FilterListValidationTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertEquals(1, engine.unsupportedRuleCount())
     }
@@ -94,10 +94,49 @@ class FilterListValidationTest {
     }
 
     @Test
+    fun streamedSyntaxValidationKeepsLineNumbersAcrossDecoderBuffers() {
+        val realStore = FilterListStore(RuntimeEnvironment.getApplication())
+        val header = "!${"x".repeat(DEFAULT_BUFFER_SIZE - 2)}"
+        val text = header + "\r\n||广告.example^\rsite example##.advert\n"
+        val expected =
+            assertThrows(IllegalArgumentException::class.java) {
+                KotlinFilterEngine().validate(text)
+            }
+        val actual =
+            assertThrows(IllegalArgumentException::class.java) {
+                realStore.importFrom("buffered.txt", text.byteInputStream())
+            }
+        assertTrue(expected.message.orEmpty().contains("Line 3:"))
+        assertEquals(expected.message, actual.message)
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun truncatedUtf8AtTheEndOfAReplacementKeepsTheSavedList() {
+        val realStore = FilterListStore(RuntimeEnvironment.getApplication())
+        val item =
+            realStore.importFrom("Original", "||old.example^".byteInputStream())
+        val text = "! comment\n".repeat(2_000) + "||new.example^\n"
+        val bytes = text.toByteArray() + byteArrayOf(0xe2.toByte(), 0x82.toByte())
+
+        val error =
+            assertThrows(IllegalArgumentException::class.java) {
+                realStore.updateFile(item.id, "Uncommitted", bytes.inputStream())
+            }
+        assertEquals("Filter list must be UTF-8 text", error.message)
+        assertEquals(listOf(item), realStore.list())
+        assertEquals("||old.example^", realStore.editableFileText(item.id))
+        assertEquals(
+            listOf("${item.id}.txt"),
+            directory.listFiles().orEmpty().map { it.name },
+        )
+    }
+
+    @Test
     fun malformedImportReportsParserLinesAndLeavesNoFilesOrMetadata() {
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 3: empty redirection"
+                "Invalid filter syntax:\nLine 3: empty redirection",
             )
         val error =
             assertThrows(IllegalArgumentException::class.java) {
@@ -133,7 +172,7 @@ class FilterListValidationTest {
     fun whitespaceAndCommentOnlyErrorsArePreserved() {
         failure =
             IllegalArgumentException(
-                "Filter list has no rules (only comments or blank lines)"
+                "Filter list has no rules (only comments or blank lines)",
             )
         for (text in listOf(" \n\t", "! comment\n# comment\n")) {
             val error =
@@ -155,7 +194,7 @@ class FilterListValidationTest {
         val original = store.list().single()
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateFile(
@@ -215,7 +254,7 @@ class FilterListValidationTest {
         assertFalse(copy.enabled)
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateFile(
@@ -277,7 +316,7 @@ class FilterListValidationTest {
         File(directory, "${item.id}.txt").writeText(invalid)
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.cloneList(item.id)
@@ -294,7 +333,7 @@ class FilterListValidationTest {
             store.importFrom("Working", "||working.example^".byteInputStream())
         failure =
             IllegalStateException(
-                "Filter syntax validation is unavailable; no changes were saved"
+                "Filter syntax validation is unavailable; no changes were saved",
             )
         assertThrows(IllegalStateException::class.java) {
             store.updateFile(item.id, "Changed", "||new.example^".byteInputStream())
@@ -314,7 +353,7 @@ class FilterListValidationTest {
             )
         failure =
             IllegalArgumentException(
-                "Invalid filter syntax:\nLine 1: empty redirection"
+                "Invalid filter syntax:\nLine 1: empty redirection",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateUrl(
@@ -372,7 +411,7 @@ class FilterListValidationTest {
                 "document.csv" to "ad,tracking",
                 "document.yaml" to "ad: true",
             )
-        for ((name, text) in candidates) {
+        for ([name, text] in candidates) {
             val item = store.importFrom(name, text.byteInputStream())
             assertEquals(text, validated.last())
             assertEquals(text, store.editableFileText(item.id))
@@ -393,7 +432,7 @@ class FilterListValidationTest {
                 "document.xml" to "<rules/>",
                 "document.csv" to "ad,tracking",
             )
-        for ((name, text) in candidates) {
+        for ([name, text] in candidates) {
             val error =
                 assertThrows(IllegalArgumentException::class.java) {
                     store.importFrom(name, text.byteInputStream())
@@ -520,7 +559,7 @@ class FilterListValidationTest {
         failure =
             IllegalArgumentException(
                 "Filter list has no supported network rules. " +
-                    "Unsupported rules: 1. No changes were saved."
+                    "Unsupported rules: 1. No changes were saved.",
             )
         val error =
             assertThrows(IllegalArgumentException::class.java) {
@@ -541,7 +580,7 @@ class FilterListValidationTest {
         failure =
             IllegalArgumentException(
                 "Filter list has no supported network rules. " +
-                    "Unsupported rules: 1. No changes were saved."
+                    "Unsupported rules: 1. No changes were saved.",
             )
         assertThrows(IllegalArgumentException::class.java) {
             store.updateFile(

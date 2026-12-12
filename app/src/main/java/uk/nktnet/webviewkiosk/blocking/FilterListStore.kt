@@ -6,10 +6,7 @@ import android.content.SharedPreferences
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +15,6 @@ import uk.nktnet.webviewkiosk.adblock.FilterSkipReason
 import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.inspectFilterList
-import uk.nktnet.webviewkiosk.adblock.validateFilterFileFormat
 
 internal enum class FilterListType {
     FILE,
@@ -77,13 +73,24 @@ internal class FilterListStore(
 ) {
     private val preferences: SharedPreferences =
         context.applicationContext.getSharedPreferences(
-            "content_blocking_lists",
+            PREFS_NAME,
             Context.MODE_PRIVATE,
         )
     private val directory =
         File(context.applicationContext.filesDir, "content-blocking-lists")
+    private val cacheDirectory = context.applicationContext.cacheDir
 
-    @Synchronized
+    fun <T> withDownloadFile(useFile: (File) -> T): T {
+        val file = File.createTempFile("filter-download-", ".tmp", cacheDirectory)
+        try {
+            return useFile(file)
+        } finally {
+            file.delete()
+        }
+    }
+
+    // The metadata is one SharedPreferences value. Reading it must stay responsive
+    // while another caller validates a large list under the store monitor.
     fun list(): List<ImportedFilterList> {
         val json = preferences.getString(INDEX_KEY, null) ?: return emptyList()
         // A damaged index must never crash Settings or activate unknown rules.
@@ -180,7 +187,7 @@ internal class FilterListStore(
         require(
             !trusted ||
                 type == FilterListType.PRESET &&
-                    sourceUrl in SuggestedFilterLists.trustedUrls
+                    sourceUrl in SuggestedFilterLists.trustedUrls,
         ) {
             "Only approved uBlock presets may be trusted"
         }
@@ -189,7 +196,7 @@ internal class FilterListStore(
         }
         require(
             type != FilterListType.PRESET ||
-                SuggestedFilterLists.all.any { it.url == sourceUrl }
+                SuggestedFilterLists.all.any { it.url == sourceUrl },
         ) {
             "Unknown preset filter list"
         }
@@ -198,7 +205,7 @@ internal class FilterListStore(
             type != FilterListType.PRESET ||
                 existing.none {
                     it.type == FilterListType.PRESET && it.sourceUrl == sourceUrl
-                }
+                },
         ) {
             "This preset has already been added"
         }
@@ -206,7 +213,7 @@ internal class FilterListStore(
             type != FilterListType.URL ||
                 existing.none {
                     it.type == FilterListType.URL && it.sourceUrl == sourceUrl
-                }
+                },
         ) {
             "A URL list with this address already exists"
         }
@@ -275,7 +282,7 @@ internal class FilterListStore(
                 } else {
                     it
                 }
-            }
+            },
         )
     }
 
@@ -358,7 +365,7 @@ internal class FilterListStore(
                     } else {
                         it
                     }
-                }
+                },
             )
             return updated
         }
@@ -386,7 +393,7 @@ internal class FilterListStore(
         require(
             !trusted ||
                 item.type == FilterListType.PRESET &&
-                    sourceUrl in SuggestedFilterLists.trustedUrls
+                    sourceUrl in SuggestedFilterLists.trustedUrls,
         ) {
             "Only approved uBlock presets may be trusted"
         }
@@ -418,7 +425,7 @@ internal class FilterListStore(
                     it.id != id &&
                         it.type == FilterListType.URL &&
                         it.sourceUrl == url
-                }
+                },
         ) {
             "A URL list with this address already exists"
         }
@@ -469,7 +476,7 @@ internal class FilterListStore(
                             } else {
                                 it
                             }
-                        }
+                        },
                     )
                 }
             } catch (e: Exception) {
@@ -477,8 +484,8 @@ internal class FilterListStore(
                 if (!backup.renameTo(destination)) {
                     e.addSuppressed(
                         IOException(
-                            "Unable to restore original list; backup retained at ${backup.name}"
-                        )
+                            "Unable to restore original list; backup retained at ${backup.name}",
+                        ),
                     )
                 }
                 throw e
@@ -503,6 +510,7 @@ internal class FilterListStore(
             throw IOException("Cannot create filter-list directory")
         }
         val temporary = File.createTempFile("import-", ".tmp", directory)
+        var validated = false
         try {
             var written = 0L
             input.use { source ->
@@ -525,28 +533,24 @@ internal class FilterListStore(
                 }
             }
             require(written > 0L) { "Filter list is empty" }
-            // Reject malformed text/binary files rather than silently loading bad
-            // UTF-8.
-            val data = temporary.readBytes()
-            val text =
-                try {
-                    StandardCharsets.UTF_8.newDecoder()
-                        .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT)
-                        .decode(ByteBuffer.wrap(data))
-                        .toString()
-                } catch (_: CharacterCodingException) {
-                    throw IllegalArgumentException("Filter list must be UTF-8 text")
-                }
-            require(!data.contains(0)) { "Filter list must be plain text" }
-            validateFilterFileFormat(text)
-            // Imports, edits, replacements, downloads, and clones all pass this gate
-            // before either the index or an existing working file is touched.
-            validator.validateSource(FilterSource(text, trusted))
+            try {
+                // Check encoding and text integrity before rule syntax. Both reads
+                // stream from the staged file and preserve the original bytes.
+                validator.validateSource(temporary::openFilterListReader, trusted)
+            } catch (_: CharacterCodingException) {
+                throw IllegalArgumentException("Filter list must be UTF-8 text")
+            }
+            validated = true
             return temporary
-        } catch (e: Exception) {
-            temporary.delete()
-            throw e
+        } catch (error: OutOfMemoryError) {
+            throw IOException(
+                "Not enough memory to validate this filter list",
+                error,
+            )
+        } finally {
+            if (!validated) {
+                temporary.delete()
+            }
         }
     }
 
@@ -587,7 +591,7 @@ internal class FilterListStore(
         require(
             ids.size == existing.size &&
                 ids.toSet().size == ids.size &&
-                ids.toSet() == existing.map { it.id }.toSet()
+                ids.toSet() == existing.map { it.id }.toSet(),
         ) {
             "Reordered lists must contain every saved list exactly once"
         }
@@ -626,7 +630,7 @@ internal class FilterListStore(
                 val file = fileFor(item.id)
                 if (!file.isFile || file.length() > MAX_LIST_BYTES) {
                     throw IOException(
-                        "Filter list ${item.name} is missing or too large"
+                        "Filter list ${item.name} is missing or too large",
                     )
                 }
                 FilterSource(file.readText(Charsets.UTF_8), item.trusted)
@@ -637,7 +641,7 @@ internal class FilterListStore(
      */
     @Synchronized
     fun info(id: String): FilterListInfo {
-        val (item, file) = infoFile(id)
+        val [item, file] = infoFile(id)
         val size = file.length()
         val counts = inspectFilterList(file.readText(Charsets.UTF_8), item.trusted)
         return FilterListInfo(
@@ -673,7 +677,7 @@ internal class FilterListStore(
     }
 
     @SuppressLint(
-        "UseKtx"
+        "UseKtx",
     ) // KTX edit discards commit()'s result; failed saves must be reported.
     private fun save(lists: List<ImportedFilterList>) {
         val array = JSONArray()
@@ -689,12 +693,22 @@ internal class FilterListStore(
             list.lastRefreshedAt?.let { entry.put("lastRefreshedAt", it) }
             array.put(entry)
         }
+        val previous = preferences.getString(INDEX_KEY, null)
         if (!preferences.edit().putString(INDEX_KEY, array.toString()).commit()) {
-            throw IOException("Cannot persist filter-list settings")
+            // SharedPreferences updates its in-memory value even if the disk write
+            // fails. Restore the index before the caller rolls back the rule file.
+            val failure = IOException("Cannot persist filter-list settings")
+            if (!preferences.edit().putString(INDEX_KEY, previous).commit()) {
+                failure.addSuppressed(
+                    IOException("Cannot restore filter-list settings"),
+                )
+            }
+            throw failure
         }
     }
 
     companion object {
+        private const val PREFS_NAME = "content_blocking_lists"
         private const val INDEX_KEY = "imports"
         private const val MAX_NAME_LENGTH = 100
         internal const val MAX_INLINE_EDIT_BYTES = 128L * 1024
@@ -704,5 +718,21 @@ internal class FilterListStore(
         internal const val MAX_LIST_BYTES = MAX_LIST_MIB * 1024 * 1024
         private const val MAX_TOTAL_BYTES = MAX_TOTAL_MIB * 1024 * 1024
         private val UUID_PATTERN = Regex("[0-9a-fA-F-]{36}")
+
+        private var instance: FilterListStore? = null
+
+        // Settings and the loader must use the same monitor for rule files and
+        // index writes within this application.
+        @Synchronized
+        fun get(context: Context): FilterListStore {
+            val app = context.applicationContext
+            val preferences =
+                app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val store = instance
+            if (store != null && store.preferences === preferences) {
+                return store
+            }
+            return FilterListStore(app).also { instance = it }
+        }
     }
 }

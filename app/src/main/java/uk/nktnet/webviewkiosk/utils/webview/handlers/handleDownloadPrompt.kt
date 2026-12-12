@@ -190,7 +190,7 @@ fun downloadNormal(
             setDescription(context.getString(R.string.ui_downloading_file))
             setTitle(filename)
             setNotificationVisibility(
-                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
             )
             setDestinationInExternalPublicDir(
                 Environment.DIRECTORY_DOWNLOADS,

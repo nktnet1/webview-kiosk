@@ -57,7 +57,7 @@ internal class WebViewStartupGate(
  */
 @OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
 internal fun webViewStartupConfig(
-    backgroundExecutor: Executor
+    backgroundExecutor: Executor,
 ): WebViewStartUpConfig =
     WebViewStartUpConfig.Builder(backgroundExecutor)
         .setShouldRunUiThreadStartUpTasks(true)

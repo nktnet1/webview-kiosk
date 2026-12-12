@@ -25,7 +25,7 @@ class RuntimeIndexCacheTest {
                 $$"*$ping,domain=publisher.*\n" +
                 $$"@@||site.example^$generichide\n" +
                 $$"@@||ads.example/track$redirect-rule\n" +
-                $$"||site.example^$removeparam=track"
+                $$"||site.example^$removeparam=track",
         )
 
     @Test
@@ -51,7 +51,7 @@ class RuntimeIndexCacheTest {
                 "https://site.example/",
                 "script",
                 "GET",
-            )
+            ),
         )
         assertEquals(
             cold.removeQueryParameters(
@@ -82,7 +82,7 @@ class RuntimeIndexCacheTest {
                     "||redirect.example^\n" +
                     $$"@@||redirect.example^$redirect-rule,domain=site.example\n" +
                     "||param.example^\n" +
-                    $$"@@||param.example^$removeparam=track,domain=site.example"
+                    $$"@@||param.example^$removeparam=track,domain=site.example",
             )
         val file = File(folder.root, "contextual.bin")
         repeat(2) { run ->
@@ -108,7 +108,7 @@ class RuntimeIndexCacheTest {
                 blocked(
                     "party-exception.example",
                     "https://party-exception.example/",
-                )
+                ),
             )
             for (host in
                 listOf("hide.example", "redirect.example", "param.example")) {
@@ -172,7 +172,7 @@ class RuntimeIndexCacheTest {
                     "https://site.example/",
                     "script",
                     "GET",
-                )
+                ),
             )
         }
     }

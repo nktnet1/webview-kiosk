@@ -36,9 +36,9 @@ fun AllowLocationSetting() {
 
     var requestFine by remember { mutableStateOf(false) }
 
-    val (fineState, requestFinePermission) =
+    val [fineState, requestFinePermission] =
         rememberPermissionState(Manifest.permission.ACCESS_FINE_LOCATION)
-    val (coarseState, requestCoarsePermission) =
+    val [coarseState, requestCoarsePermission] =
         rememberPermissionState(Manifest.permission.ACCESS_COARSE_LOCATION)
 
     val permissionState =
@@ -107,11 +107,11 @@ fun AllowLocationSetting() {
                         } else if (!permissionState.shouldShowRationale) {
                             if (requestFine) {
                                 stringResource(
-                                    R.string.ui_request_fine_location_permission
+                                    R.string.ui_request_fine_location_permission,
                                 )
                             } else {
                                 stringResource(
-                                    R.string.ui_request_coarse_location_permission
+                                    R.string.ui_request_coarse_location_permission,
                                 )
                             }
                         } else {

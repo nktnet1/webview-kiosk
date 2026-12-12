@@ -135,7 +135,7 @@ fun ImportSettingsDialog(
                             .ui_failed_to_import_base64_you_may_need_to_switch_tabs
                     } else {
                         R.string.ui_failed_to_import_json_you_may_need_to_switch_tabs
-                    }
+                    },
                 ),
             )
         }
@@ -153,7 +153,7 @@ fun ImportSettingsDialog(
 
     val fileLauncher =
         rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument()
+            contract = ActivityResultContracts.OpenDocument(),
         ) { uri ->
             if (uri != null) {
                 scope.launch {
@@ -166,8 +166,8 @@ fun ImportSettingsDialog(
                                     ?: error(
                                         context.getString(
                                             R.string
-                                                .ui_unable_to_open_selected_settings_file
-                                        )
+                                                .ui_unable_to_open_selected_settings_file,
+                                        ),
                                     )
                             }
                         importText = loadedText
@@ -205,7 +205,7 @@ fun ImportSettingsDialog(
         ) {
             Column(
                 modifier =
-                    Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp)
+                    Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp),
             ) {
                 Text(
                     text = stringResource(R.string.ui_import_settings),
@@ -241,13 +241,13 @@ fun ImportSettingsDialog(
                             Text(
                                 if (selectedTab == ImportTab.Base64) {
                                     stringResource(
-                                        R.string.ui_paste_your_base64_config_string
+                                        R.string.ui_paste_your_base64_config_string,
                                     )
                                 } else {
                                     stringResource(
-                                        R.string.ui_paste_your_json_string
+                                        R.string.ui_paste_your_json_string,
                                     )
-                                }
+                                },
                             )
                         },
                         isError = importError,
@@ -295,7 +295,7 @@ fun ImportSettingsDialog(
                             Icon(
                                 painter =
                                     painterResource(
-                                        R.drawable.outline_content_paste_24
+                                        R.drawable.outline_content_paste_24,
                                     ),
                                 contentDescription =
                                     stringResource(R.string.ui_paste),
@@ -316,7 +316,7 @@ fun ImportSettingsDialog(
                         onClick = {
                             try {
                                 fileLauncher.launch(
-                                    arrayOf("text/plain", "application/json")
+                                    arrayOf("text/plain", "application/json"),
                                 )
                                 AuthenticationManager.bypassAuthForWindow()
                             } catch (e: Exception) {
@@ -336,7 +336,7 @@ fun ImportSettingsDialog(
                         },
                         colors =
                             ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.tertiary
+                                contentColor = MaterialTheme.colorScheme.tertiary,
                             ),
                     ) {
                         Text(stringResource(R.string.ui_from_file))
@@ -347,7 +347,7 @@ fun ImportSettingsDialog(
                             onClick = ::dismiss,
                             colors =
                                 ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
+                                    contentColor = MaterialTheme.colorScheme.error,
                                 ),
                         ) {
                             Text(stringResource(R.string.ui_cancel))
@@ -390,7 +390,7 @@ fun ImportSettingsDialog(
                                                         }
                                                         showVerificationError(
                                                             R.string
-                                                                .ui_settings_auth_verification_failed
+                                                                .ui_settings_auth_verification_failed,
                                                         )
                                                     },
                                                     onAuthenticated = {
@@ -406,21 +406,21 @@ fun ImportSettingsDialog(
                                             .Busy -> {
                                             showVerificationError(
                                                 R.string
-                                                    .ui_authentication_already_in_progress
+                                                    .ui_authentication_already_in_progress,
                                             )
                                         }
                                         AuthenticationManager.ReauthenticationRequest
                                             .NoCredentials -> {
                                             showVerificationError(
                                                 R.string
-                                                    .ui_authentication_not_configured
+                                                    .ui_authentication_not_configured,
                                             )
                                         }
                                         AuthenticationManager.ReauthenticationRequest
                                             .Unavailable -> {
                                             showVerificationError(
                                                 R.string
-                                                    .ui_authentication_unavailable
+                                                    .ui_authentication_unavailable,
                                             )
                                         }
                                     }

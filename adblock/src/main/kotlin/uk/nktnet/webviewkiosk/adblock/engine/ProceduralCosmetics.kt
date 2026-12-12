@@ -123,19 +123,19 @@ internal object ProceduralCosmetics {
                                                 }
                                             "if-not" -> "has-not"
                                             else -> "has"
-                                        }
+                                        },
                                     ),
                                     if (plainNot) {
                                         JsonPrimitive(":not($argument)")
                                     } else {
                                         program(argument, depth + 1)
                                     },
-                                )
+                                ),
                             )
                         "upward" -> {
                             require(
                                 argument.toIntOrNull()?.let { it in 1..255 }
-                                    ?: selector(argument)
+                                    ?: selector(argument),
                             )
                             step("upward", argument)
                         }
@@ -158,7 +158,7 @@ internal object ProceduralCosmetics {
                                     JsonPrimitive("attr"),
                                     JsonPrimitive(pattern(attribute)),
                                     JsonPrimitive(value),
-                                )
+                                ),
                             )
                         }
                         "matches-css",
@@ -167,7 +167,7 @@ internal object ProceduralCosmetics {
                             val property = argument.substringBefore(':').trim()
                             require(
                                 Regex("[a-z-]{1,64}").matches(property) &&
-                                    ':' in argument
+                                    ':' in argument,
                             )
                             JsonArray(
                                 listOf(
@@ -177,16 +177,16 @@ internal object ProceduralCosmetics {
                                         pattern(
                                             argument.substringAfter(':').trim(),
                                             false,
-                                        )
+                                        ),
                                     ),
                                     JsonPrimitive(
                                         when (name) {
                                             "matches-css-before" -> "::before"
                                             "matches-css-after" -> "::after"
                                             else -> ""
-                                        }
+                                        },
                                     ),
-                                )
+                                ),
                             )
                         }
                         "matches-path" -> step("path", pattern(argument))
@@ -202,7 +202,7 @@ internal object ProceduralCosmetics {
                                 argument.split(',').all {
                                     it.trim().isEmpty() ||
                                         AdditionalScriptlets.attribute(it.trim())
-                                }
+                                },
                             )
                             step("watch", argument)
                         }
@@ -236,7 +236,7 @@ internal object ProceduralCosmetics {
                 // Inert template nodes are useful in predicates. Styling them
                 // would leak private effects into clones with no restoration data.
                 require(
-                    output.none { (it as JsonArray)[0] == JsonPrimitive("content") }
+                    output.none { (it as JsonArray)[0] == JsonPrimitive("content") },
                 )
             }
             return JsonObject(
@@ -244,7 +244,7 @@ internal object ProceduralCosmetics {
                     "selector" to JsonPrimitive(base),
                     "steps" to JsonArray(output),
                     "action" to (action ?: step("hide", "")),
-                )
+                ),
             )
         }
 
@@ -255,7 +255,7 @@ internal object ProceduralCosmetics {
                         ":scope $value"
                     } else {
                         value
-                    }
+                    },
                 ) &&
                 opening.findAll(value).none {
                     it.groupValues[1] in operators ||
@@ -293,7 +293,7 @@ internal object ProceduralCosmetics {
             require(
                 (value.isNotEmpty() || quoted) &&
                     value.length <= 256 &&
-                    ScriptletParser.pattern(value)
+                    ScriptletParser.pattern(value),
             )
             return value
         }

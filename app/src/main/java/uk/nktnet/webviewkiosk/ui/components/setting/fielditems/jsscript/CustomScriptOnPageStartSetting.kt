@@ -18,7 +18,7 @@ fun CustomScriptOnPageStartSetting() {
     TextSettingFieldItem(
         placeholder =
             stringResource(
-                R.string.ui_e_g_document_body_style_backgroundcolor_green
+                R.string.ui_e_g_document_body_style_backgroundcolor_green,
             ),
         initialValue = userSettings.customScriptOnPageStart,
         settingKey = settingKey,

@@ -36,18 +36,18 @@ class ActivationErrorsTest {
         assertEquals("Activation request failed", result.output)
         assertTrue(
             result.diagnostics.contains(
-                "java.lang.IllegalStateException: Activation request failed"
-            )
+                "java.lang.IllegalStateException: Activation request failed",
+            ),
         )
         assertTrue(
             result.diagnostics.contains(
-                "Caused by: java.lang.IllegalStateException: Device owner does not exist"
-            )
+                "Caused by: java.lang.IllegalStateException: Device owner does not exist",
+            ),
         )
         assertTrue(
             result.diagnostics.contains(
-                "Suppressed: java.lang.IllegalStateException: Cleanup failed"
-            )
+                "Suppressed: java.lang.IllegalStateException: Cleanup failed",
+            ),
         )
         assertTrue(result.diagnostics.contains("\tat "))
     }
@@ -58,7 +58,7 @@ class ActivationErrorsTest {
             val result = activationFailure(IllegalStateException(message))
             assertEquals("Could not activate ownership.", result.output)
             assertTrue(
-                result.diagnostics.contains("java.lang.IllegalStateException")
+                result.diagnostics.contains("java.lang.IllegalStateException"),
             )
         }
     }

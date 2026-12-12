@@ -213,7 +213,9 @@ class ShizukuActivationTest {
         assertEquals(1, access.binds)
         assertEquals(listOf(false to 0), calls)
         assertTrue(
-            app.resources.getBoolean(uk.nktnet.webviewkiosk.R.bool.shizuku_supported)
+            app.resources.getBoolean(
+                uk.nktnet.webviewkiosk.R.bool.shizuku_supported,
+            ),
         )
         assertClean()
     }
@@ -361,7 +363,7 @@ class ShizukuActivationTest {
                             packageName = shizukuPackageName
                             flags = ApplicationInfo.FLAG_INSTALLED
                         }
-                }
+                },
             )
         shadowOf(app.packageManager)
             .addPermissionInfo(
@@ -369,7 +371,7 @@ class ShizukuActivationTest {
                     name = ShizukuProvider.PERMISSION
                     packageName = shizukuPackageName
                     protectionLevel = PermissionInfo.PROTECTION_NORMAL
-                }
+                },
             )
     }
 
@@ -429,13 +431,13 @@ class ShizukuActivationTest {
         override fun permissionDeniedPermanently() = permanentlyDenied
 
         override fun addPermissionListener(
-            listener: Shizuku.OnRequestPermissionResultListener
+            listener: Shizuku.OnRequestPermissionResultListener,
         ) {
             permissions += listener
         }
 
         override fun removePermissionListener(
-            listener: Shizuku.OnRequestPermissionResultListener
+            listener: Shizuku.OnRequestPermissionResultListener,
         ) {
             permissions -= listener
         }

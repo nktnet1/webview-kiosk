@@ -106,7 +106,7 @@ class ScriptletRoutingTest {
                 DomainScope.ANY,
                 true,
                 listOf(
-                    ScriptletTarget("excluded.example", "/path", excluded = true)
+                    ScriptletTarget("excluded.example", "/path", excluded = true),
                 ),
             )
         val rules = listOf(rule, exception)
@@ -120,7 +120,7 @@ class ScriptletRoutingTest {
                         1
                     } else {
                         0
-                    }
+                    },
                 ),
                 table.values.single(),
             )
@@ -138,7 +138,7 @@ class ScriptletRoutingTest {
                     instruction,
                     DomainScope(included = setOf("site.example")),
                     false,
-                )
+                ),
             )
         val routing = ScriptletRouting.build(rules)
         val host = ScriptletBucket.HOST.ordinal
@@ -155,7 +155,7 @@ class ScriptletRoutingTest {
         for (table in malformed) {
             val tables = routing.tables.toMutableList().apply { this[host] = table }
             assertFalse(
-                ScriptletRouting.validFor(RuleBuckets(rules.size, tables), rules)
+                ScriptletRouting.validFor(RuleBuckets(rules.size, tables), rules),
             )
         }
     }

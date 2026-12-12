@@ -82,7 +82,7 @@ class ActionModeSafeWebViewTest {
                 assertNull(view.startActionMode(callback))
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     assertNull(
-                        view.startActionMode(callback, ActionMode.TYPE_FLOATING)
+                        view.startActionMode(callback, ActionMode.TYPE_FLOATING),
                     )
                 }
             }

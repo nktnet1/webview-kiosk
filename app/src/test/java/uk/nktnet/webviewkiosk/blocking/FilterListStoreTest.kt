@@ -1,12 +1,17 @@
 package uk.nktnet.webviewkiosk.blocking
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,6 +70,78 @@ class FilterListStoreTest {
     }
 
     @Test
+    fun contextWrappersShareTheirApplicationStore() {
+        val app = RuntimeEnvironment.getApplication()
+        assertSame(
+            FilterListStore.get(app),
+            FilterListStore.get(ContextWrapper(app)),
+        )
+    }
+
+    @Test
+    fun failedPreferenceCommitRestoresTheSavedIndexAndRules() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs =
+            context.getSharedPreferences(
+                "content_blocking_lists",
+                Context.MODE_PRIVATE,
+            )
+        val source = "https://example.org/original.txt"
+        val original =
+            store.importFrom("Original", "||old.example^".byteInputStream(), source)
+        val originalIndex = prefs.getString("imports", null)
+        var failNextCommit = true
+        val failingPrefs =
+            object : SharedPreferences by prefs {
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = prefs.edit()
+                    return object : SharedPreferences.Editor by editor {
+                        override fun putString(
+                            key: String?,
+                            value: String?,
+                        ): SharedPreferences.Editor {
+                            editor.putString(key, value)
+                            return this
+                        }
+
+                        override fun commit(): Boolean {
+                            val committed = editor.commit()
+                            if (failNextCommit) {
+                                failNextCommit = false
+                                return false
+                            }
+                            return committed
+                        }
+                    }
+                }
+            }
+        val failingContext =
+            object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getSharedPreferences(
+                    name: String?,
+                    mode: Int,
+                ): SharedPreferences = failingPrefs
+            }
+        val updating = FilterListStore(failingContext, validator = {})
+
+        assertThrows(IOException::class.java) {
+            updating.updateUrl(
+                original.id,
+                source,
+                "https://example.org/replacement.txt",
+                "Replacement",
+                "||new.example^".byteInputStream(),
+            )
+        }
+
+        assertEquals(originalIndex, prefs.getString("imports", null))
+        assertEquals(listOf(original), updating.list())
+        assertEquals(listOf("||old.example^"), updating.enabledTexts())
+    }
+
+    @Test
     fun downloadTimesPersistAndArePreservedByMetadataChanges() {
         val context = RuntimeEnvironment.getApplication()
         var time = 1_000L
@@ -90,7 +167,7 @@ class FilterListStoreTest {
         assertNull(
             timed
                 .updateFile(file.id, "Edited", "||edited.example^".byteInputStream())
-                .lastRefreshedAt
+                .lastRefreshedAt,
         )
         assertNull(timed.cloneList(file.id).lastRefreshedAt)
     }
@@ -355,7 +432,7 @@ class FilterListStoreTest {
         assertFalse(
             RuntimeEnvironment.getApplication()
                 .getSharedPreferences("content_blocking_lists", 0)
-                .contains("imports")
+                .contains("imports"),
         )
     }
 
@@ -444,7 +521,7 @@ class FilterListStoreTest {
         assertFalse(
             RuntimeEnvironment.getApplication()
                 .getSharedPreferences("content_blocking_lists", 0)
-                .contains("imports")
+                .contains("imports"),
         )
     }
 
@@ -626,7 +703,7 @@ class FilterListStoreTest {
                         body,
                     )
                 }
-                    .isFailure
+                    .isFailure,
             )
             assertEquals(listOf("||old.example^"), store.enabledTexts())
         }

@@ -58,7 +58,7 @@ class MediaArtworkLoaderTest {
             retrieve.invoke(
                 MediaArtworkLoader.Companion,
                 "https://i.ytimg.com:invalid/cover.jpg",
-            )
+            ),
         )
     }
 
@@ -68,37 +68,37 @@ class MediaArtworkLoaderTest {
             MediaArtworkLoader.isEligibleUrl(
                 "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",
                 "example.com",
-            )
+            ),
         )
         assertTrue(
             MediaArtworkLoader.isEligibleUrl(
                 "https://example.com/images/cover.png",
                 "example.com",
-            )
+            ),
         )
         assertFalse(
             MediaArtworkLoader.isEligibleUrl(
                 "https://other.example.com/private",
                 "example.com",
-            )
+            ),
         )
         assertFalse(
             MediaArtworkLoader.isEligibleUrl(
                 "http://i.ytimg.com/vi/id/default.jpg",
                 "youtube.com",
-            )
+            ),
         )
         assertFalse(
             MediaArtworkLoader.isEligibleUrl(
                 "https://user:password@example.com/a",
                 "example.com",
-            )
+            ),
         )
         assertFalse(
             MediaArtworkLoader.isEligibleUrl(
                 "https://example.com:8443/a",
                 "example.com",
-            )
+            ),
         )
     }
 }

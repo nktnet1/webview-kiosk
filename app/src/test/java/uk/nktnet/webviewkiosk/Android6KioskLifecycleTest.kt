@@ -320,7 +320,7 @@ class Android6KioskLifecycleTest {
         val controller = privateActivity(launch).start().resume()
 
         assertFalse(
-            controller.get().intent.hasExtra(Constants.INTENT_ANDROID6_LOCK_TASK)
+            controller.get().intent.hasExtra(Constants.INTENT_ANDROID6_LOCK_TASK),
         )
         assertTrue(shadowLockTaskStarted(controller.get()))
         controller
@@ -490,21 +490,21 @@ class Android6KioskLifecycleTest {
     }
 
     private fun mainActivity(
-        intent: Intent = launcherIntent()
+        intent: Intent = launcherIntent(),
     ): ActivityController<MainActivity> =
         Robolectric.buildActivity(MainActivity::class.java, intent).create().also {
             activities.add(it)
         }
 
     private fun homeActivity(
-        intent: Intent = homeIntent()
+        intent: Intent = homeIntent(),
     ): ActivityController<HomeActivity> =
         Robolectric.buildActivity(HomeActivity::class.java, intent).create().also {
             activities.add(it)
         }
 
     private fun privateActivity(
-        intent: Intent = Intent(app, Android6KioskActivity::class.java)
+        intent: Intent = Intent(app, Android6KioskActivity::class.java),
     ): ActivityController<Android6KioskActivity> =
         Robolectric.buildActivity(Android6KioskActivity::class.java, intent)
             .create()
@@ -556,12 +556,12 @@ class Android6KioskLifecycleTest {
         "UsePropertyAccessSyntax",
     ) // RecentTaskInfo.id is used on API 23.
     private fun trackTaskForRecents(
-        activity: MainActivity
+        activity: MainActivity,
     ): ActivityManager.AppTask {
         val task = ShadowAppTask.newInstance()
         shadowOf(task)
             .setTaskInfo(
-                ActivityManager.RecentTaskInfo().apply { id = activity.taskId }
+                ActivityManager.RecentTaskInfo().apply { id = activity.taskId },
             )
         val manager =
             app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -577,7 +577,7 @@ class Android6KioskLifecycleTest {
         ReflectionHelpers.callInstanceMethod(activity, "canHandleMqttMessages")
 
     @Suppress(
-        "DEPRECATION"
+        "DEPRECATION",
     ) // Robolectric's lock-task flag has no non-deprecated shadow accessor.
     private fun shadowLockTaskStarted(activity: MainActivity): Boolean =
         shadowOf(activity).isLockTask

@@ -90,14 +90,14 @@ class ScriptletCorpusTest {
         println("CORPUS sha256=$sha counts=$counts")
         println("CORPUS totalScriptlets=${total.values.sum()} types=$total")
         println(
-            "CORPUS supportedScriptlets=${supported.values.sum()} types=$supported"
+            "CORPUS supportedScriptlets=${supported.values.sum()} types=$supported",
         )
         println(
             "CORPUS compileMedianMs=${times[times.size / 2]} " +
                 "lookupMedianUs=${lookup[lookup.size / 2]} busiestHost=$busiest " +
                 "busiestInstructions=${engine.scriptlets("https://$busiest/").size} " +
                 "sourceBytes=${injection.source.toByteArray().size} " +
-                "origins=${injection.allowedOrigins.size}"
+                "origins=${injection.allowedOrigins.size}",
         )
         System.getenv("SCRIPTLET_OUTPUT_DIR")?.let { output ->
             val directory = File(output).apply { mkdirs() }

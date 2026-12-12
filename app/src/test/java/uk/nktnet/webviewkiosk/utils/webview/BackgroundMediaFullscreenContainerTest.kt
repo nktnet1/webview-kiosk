@@ -28,7 +28,7 @@ class BackgroundMediaFullscreenContainerTest {
                     observed.add(visibility)
                     super.onWindowVisibilityChanged(visibility)
                 }
-            }
+            },
         )
 
         container.dispatchWindowVisibilityChanged(View.VISIBLE)
@@ -70,7 +70,7 @@ class BackgroundMediaFullscreenContainerTest {
                         observed.add(visibility)
                         super.onWindowVisibilityChanged(visibility)
                     }
-                }
+                },
             )
             container.dispatchWindowVisibilityChanged(View.GONE)
             assertEquals(listOf(View.GONE), observed)
@@ -88,7 +88,7 @@ class BackgroundMediaFullscreenContainerTest {
                     observed.add(visibility)
                     super.onWindowVisibilityChanged(visibility)
                 }
-            }
+            },
         )
 
         container.dispatchWindowVisibilityChanged(View.GONE)

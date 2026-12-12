@@ -72,7 +72,7 @@ class SettingsNavigationCardsTest {
                 navigatorProvider.addNavigator(ComposeNavigator())
                 graph =
                     createGraph(
-                        startDestination = Screen.SettingsWebBrowsing.route
+                        startDestination = Screen.SettingsWebBrowsing.route,
                     ) {
                         listOf(
                                 Screen.SettingsWebBrowsing,
@@ -159,7 +159,7 @@ class SettingsNavigationCardsTest {
                     it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
         assertTrue(
-            generateSequence(description) { it.parent }.any { it.id == card.id }
+            generateSequence(description) { it.parent }.any { it.id == card.id },
         )
         assertTrue(card.config[SemanticsActions.OnClick].action!!.invoke())
         frames()

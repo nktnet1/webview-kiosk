@@ -75,7 +75,7 @@ class FilterSettingsJsonTest {
                 put(
                     key,
                     JsonArray(
-                        listOf(JsonPrimitive("first"), JsonPrimitive("second"))
+                        listOf(JsonPrimitive("first"), JsonPrimitive("second")),
                     ),
                 )
                 put("other", "first\nsecond")
@@ -94,7 +94,7 @@ class FilterSettingsJsonTest {
                     put("key", key)
                     put("parseAsArray", JsonArray(emptyList()))
                     put("evaluateVariables", buildJsonObject {})
-                }
+                },
             )
 
         assertEquals(

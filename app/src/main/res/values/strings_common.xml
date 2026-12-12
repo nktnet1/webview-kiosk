@@ -77,4 +77,6 @@
     <string name="ui_value_value_2">"%1$s - %2$s"</string>
     <string name="ui_value_value_3">"%1$s · %2$s"</string>
     <string name="ui_value_value_4">"%1$s • %2$s"</string>
+    <string name="ui_history_storage_unavailable">History storage is unavailable. Browsing history will not be saved.</string>
+    <string name="ui_legacy_history_clear_failed">Unable to clear history from the previous app version.</string>
 </resources>

@@ -64,7 +64,7 @@ class ScreenWakeRefreshControllerTest {
         context = RuntimeEnvironment.getApplication()
         shadowOf(RuntimeEnvironment.getApplication())
             .grantPermissions(
-                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
             )
         power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         shadowOf(power).setIsInteractive(true)

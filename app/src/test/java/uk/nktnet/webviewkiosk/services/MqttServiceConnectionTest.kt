@@ -9,21 +9,29 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import com.hivemq.client.mqtt.MqttClientState
+import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -48,17 +56,31 @@ import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.historyIndex
+import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantDiscovery
 import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantSetting
+import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.remote.inbound.InboundStatusRequest
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundScreenOffEvent
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundStatusResponse
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
+import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
+import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryStorage
+import uk.nktnet.webviewkiosk.data.mqtt.mqttDiscoveryBrokerKey
+import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.CustomNotificationChannel
 import uk.nktnet.webviewkiosk.managers.CustomNotificationType
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
+import uk.nktnet.webviewkiosk.managers.HomeAssistantMqttSession
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
+import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
+import uk.nktnet.webviewkiosk.utils.getStatus
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -174,11 +196,11 @@ class MqttServiceConnectionTest {
                 }
             }
         } finally {
-            savedFields.forEach { (name, value) ->
-                field(name).set(MqttManager, value)
+            savedFields.forEach { [name, savedValue] ->
+                field(name).set(MqttManager, savedValue)
             }
             (field("pendingCancelConnect").get(MqttManager) as AtomicBoolean).set(
-                savedCancellation
+                savedCancellation,
             )
             ToastManager.cancel()
         }
@@ -196,7 +218,7 @@ class MqttServiceConnectionTest {
         assertNotNull(
             context
                 .getSystemService(NotificationManager::class.java)
-                .getNotificationChannel(CustomNotificationChannel.MqttService.ID)
+                .getNotificationChannel(CustomNotificationChannel.MqttService.ID),
         )
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
         assertEquals(
@@ -332,7 +354,7 @@ class MqttServiceConnectionTest {
         start()
         assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
         assertTrue(
-            MqttManager.debugLogHistory.any { it.tag == "configuration invalid" }
+            MqttManager.debugLogHistory.any { it.tag == "configuration invalid" },
         )
         settings.mqttWillTopic = "test/will"
 
@@ -495,7 +517,7 @@ class MqttServiceConnectionTest {
         assertTrue(
             MqttManager.debugLogHistory.any {
                 it.tag == "settings error" && it.messageId == "malformed"
-            }
+            },
         )
     }
 
@@ -553,7 +575,7 @@ class MqttServiceConnectionTest {
             context
                 .getSystemService(NotificationManager::class.java)
                 .activeNotifications
-                .none { it.id == CustomNotificationType.MQTT_SERVICE }
+                .none { it.id == CustomNotificationType.MQTT_SERVICE },
         )
     }
 
@@ -606,7 +628,7 @@ class MqttServiceConnectionTest {
             JSONObject(state.payload).getString("currentUrl"),
         )
         assertTrue(
-            awaitPublication(connection, ha.availabilityTopic, "online").retain
+            awaitPublication(connection, ha.availabilityTopic, "online").retain,
         )
 
         val will = requireNotNull(connection.will)
@@ -616,7 +638,7 @@ class MqttServiceConnectionTest {
         assertTrue(will.retain)
         assertNull(will.messageExpiryInterval)
         assertTrue(
-            connection.subscriptions.containsAll(ha.controlTopics + ha.birthTopic)
+            connection.subscriptions.containsAll(ha.controlTopics + ha.birthTopic),
         )
     }
 
@@ -626,11 +648,12 @@ class MqttServiceConnectionTest {
         val first = connect()
         val ha = homeAssistant()
         awaitPublication(first, ha.availabilityTopic, "online")
-        // Old versions remembered retained topics, but not their component IDs.
-        val prefs =
-            context.getSharedPreferences("mqtt_home_assistant", Context.MODE_PRIVATE)
-        val catalogKey = prefs.all.keys.single { it.startsWith("components:") }
-        prefs.edit().remove(catalogKey).commit()
+        // Simulate a previously registered topic whose catalogue is unknown.
+        val brokerKey = currentBrokerKey()
+        discoveryStorage {
+            prepare(brokerKey, ha.configTopic, emptyMap())
+        }
+        assertNull(discoveryStorage { catalog(brokerKey, ha.configTopic) })
 
         MqttManager.restart(context, DisconnectCause.USER_INITIATED_RESTART)
         val second = broker.awaitConnection()
@@ -644,7 +667,7 @@ class MqttServiceConnectionTest {
                 .map { it.payload },
         )
         awaitPublication(second, ha.availabilityTopic, "online")
-        assertTrue(prefs.contains(catalogKey))
+        assertNotNull(discoveryStorage { catalog(brokerKey, ha.configTopic) })
     }
 
     @Test
@@ -653,15 +676,12 @@ class MqttServiceConnectionTest {
         val first = connect()
         val ha = homeAssistant()
         awaitPublication(first, ha.availabilityTopic, "online")
-        val prefs =
-            context.getSharedPreferences("mqtt_home_assistant", Context.MODE_PRIVATE)
-        val catalogKey = prefs.all.keys.single { it.startsWith("components:") }
-        val catalog = JSONObject(requireNotNull(prefs.getString(catalogKey, null)))
-        val currentIds = catalog.keys().asSequence().toSet()
+        val brokerKey = currentBrokerKey()
+        val savedCatalog =
+            requireNotNull(discoveryStorage { catalog(brokerKey, ha.configTopic) })
+        val currentIds = savedCatalog.keys
         val obsoleteComponents =
-            currentIds
-                .asSequence()
-                .map(catalog::getString)
+            savedCatalog.values
                 .distinct()
                 .mapIndexed { index, platform ->
                     "removed_component_$index" to platform
@@ -669,8 +689,15 @@ class MqttServiceConnectionTest {
                 .toMap()
         assertTrue(obsoleteComponents.isNotEmpty())
         assertTrue(obsoleteComponents.keys.intersect(currentIds).isEmpty())
-        obsoleteComponents.forEach { (id, platform) -> catalog.put(id, platform) }
-        prefs.edit().putString(catalogKey, catalog.toString()).commit()
+        assertTrue(
+            discoveryStorage {
+                acknowledge(
+                    brokerKey,
+                    ha.configTopic,
+                    savedCatalog + obsoleteComponents,
+                )
+            },
+        )
 
         MqttManager.restart(context, DisconnectCause.USER_INITIATED_RESTART)
         val second = broker.awaitConnection()
@@ -681,7 +708,7 @@ class MqttServiceConnectionTest {
                 .getJSONObject("components")
         val removedIds = removed.keys().asSequence().toSet()
         assertTrue(removedIds.intersect(currentIds).isEmpty())
-        obsoleteComponents.forEach { (id, platform) ->
+        obsoleteComponents.forEach { [id, platform] ->
             assertEquals(platform, removed.getJSONObject(id).getString("platform"))
             assertEquals(
                 setOf("platform"),
@@ -697,12 +724,10 @@ class MqttServiceConnectionTest {
                 .toSet(),
         )
         awaitPublication(second, ha.availabilityTopic, "online")
-        val updatedCatalog =
-            JSONObject(requireNotNull(prefs.getString(catalogKey, null)))
-        assertEquals(currentIds, updatedCatalog.keys().asSequence().toSet())
-        currentIds.forEach { id ->
-            assertEquals(catalog.getString(id), updatedCatalog.getString(id))
-        }
+        assertEquals(
+            savedCatalog,
+            discoveryStorage { catalog(brokerKey, ha.configTopic) },
+        )
     }
 
     @Test
@@ -749,8 +774,139 @@ class MqttServiceConnectionTest {
         MqttManager.publishScreenOffEvent()
         assertFalse(
             JSONObject(awaitPublication(connection, ha.stateTopic).payload)
-                .getBoolean("isDeviceInteractive")
+                .getBoolean("isDeviceInteractive"),
         )
+    }
+
+    @Test
+    fun homeAssistantEventsDuringStatusInitialisationPreserveEarlierUpdates() {
+        // Use the connected client without starting a second discovery chain.
+        val connection = connect()
+        val config =
+            (field("config").get(MqttManager) as MqttConfig).copy(
+                homeAssistantEnabled = true,
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val initial = runBlocking {
+            getStatus(context)
+        }
+            .copy(isDeviceInteractive = true)
+        val gate = CompletableDeferred<WebviewKioskStatus>()
+        var reads = 0
+        val session =
+            HomeAssistantMqttSession(
+                context,
+                field("client").get(MqttManager) as Mqtt5AsyncClient,
+                config,
+                scope,
+                isActive = MqttManager::isConnected,
+                log = { _, _ -> },
+                readStatus = {
+                    reads++
+                    gate.await()
+                },
+            )
+        try {
+            val url = "https://example.com/changed-during-import"
+            session.onEvent(
+                OutboundUrlChangedEvent(
+                    "url",
+                    config.username,
+                    config.appInstanceId,
+                    OutboundUrlChangedEvent.UrlData(url),
+                ),
+            )
+            session.onEvent(
+                OutboundScreenOffEvent(
+                    "screen",
+                    config.username,
+                    config.appInstanceId,
+                ),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, reads)
+            gate.complete(initial)
+            val state =
+                awaitPublication(
+                    connection,
+                    requireNotNull(session.discovery).stateTopic,
+                ) {
+                    !JSONObject(it.payload).getBoolean("isDeviceInteractive")
+                }
+            assertEquals(url, JSONObject(state.payload).getString("currentUrl"))
+            assertEquals(1, reads)
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun newerStatusResponseWinsWhenAnEarlierUrlEventWaitsForHistory() {
+        val connection = connect()
+        val config =
+            (field("config").get(MqttManager) as MqttConfig).copy(
+                homeAssistantEnabled = true,
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val initial = runBlocking { getStatus(context) }
+        val gate = CompletableDeferred<WebviewKioskStatus>()
+        val session =
+            HomeAssistantMqttSession(
+                context,
+                field("client").get(MqttManager) as Mqtt5AsyncClient,
+                config,
+                scope,
+                isActive = MqttManager::isConnected,
+                log = { _, _ -> },
+                readStatus = { gate.await() },
+            )
+        try {
+            val ha = requireNotNull(session.discovery)
+            val oldUrl = "https://example.com/earlier"
+            val newUrl = "https://example.com/later"
+            session.onEvent(
+                OutboundUrlChangedEvent(
+                    "earlier",
+                    config.username,
+                    config.appInstanceId,
+                    OutboundUrlChangedEvent.UrlData(oldUrl),
+                ),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            val topic = ha.responseTopic("get_status")
+            assertTrue(
+                session.onResponse(
+                    OutboundStatusResponse(
+                        "later",
+                        config.username,
+                        config.appInstanceId,
+                        null,
+                        null,
+                        initial.copy(currentUrl = newUrl),
+                    ),
+                    InboundStatusRequest(responseTopic = topic),
+                ),
+            )
+            awaitPublication(connection, topic)
+            shadowOf(Looper.getMainLooper()).idle()
+            gate.complete(initial)
+
+            awaitCondition {
+                connection.publications.count { it.topic == ha.stateTopic } == 2
+            }
+            assertEquals(
+                listOf(oldUrl, newUrl),
+                connection.publications
+                    .filter { it.topic == ha.stateTopic }
+                    .map {
+                        JSONObject(it.payload).getString("currentUrl")
+                    },
+            )
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
     }
 
     @Test
@@ -832,6 +988,53 @@ class MqttServiceConnectionTest {
     }
 
     @Test
+    fun statusRequestsFromAnEarlierConnectionCannotReplyOnItsReplacement() {
+        fun receiveRequest(connection: LoopbackMqttBroker.Connection, id: String) =
+            runBlocking {
+                withTimeout(5.seconds) {
+                    val delivery =
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            RemoteMessageManager.requestsFlow.first {
+                                it.message.messageId == id
+                            }
+                        }
+                    connection.publish(
+                        "test/requests",
+                        """{"requestType":"get_status","messageId":"$id"}""",
+                    )
+                    delivery.await()
+                }
+            }
+
+        MqttManager.connect(context)
+        val first = broker.awaitConnection()
+        first.acknowledgeConnect()
+        awaitCondition { first.subscriptions.size == 3 }
+        val previous = receiveRequest(first, "previous")
+
+        MqttManager.restart(context, DisconnectCause.USER_INITIATED_RESTART)
+        val second = broker.awaitConnection()
+        second.acknowledgeConnect()
+        awaitCondition { second.subscriptions.size == 3 }
+        val current = receiveRequest(second, "current")
+
+        runBlocking {
+            RemoteInboundHandler.handleInboundMqttRequest(context, previous)
+            RemoteInboundHandler.handleInboundMqttRequest(context, current)
+        }
+        awaitCondition {
+            second.publications.any {
+                JSONObject(it.payload).optString("requestMessageId") == "current"
+            }
+        }
+        assertFalse(
+            second.publications.any {
+                JSONObject(it.payload).optString("requestMessageId") == "previous"
+            },
+        )
+    }
+
+    @Test
     fun automaticReconnectReannouncesDiscoveryWithoutDuplicatingSubscriptions() {
         settings.mqttHomeAssistantEnabled = true
         settings.mqttAutomaticReconnect = true
@@ -895,7 +1098,7 @@ class MqttServiceConnectionTest {
         assertTrue(
             MqttManager.debugLogHistory.any {
                 it.tag == "disconnect event timed out"
-            }
+            },
         )
     }
 
@@ -972,7 +1175,7 @@ class MqttServiceConnectionTest {
         assertFalse(
             connection.publications.any {
                 it.topic == ha.responseTopic("get_status")
-            }
+            },
         )
     }
 
@@ -985,17 +1188,17 @@ class MqttServiceConnectionTest {
         @Suppress("UsePropertyAccessSyntax")
         shadowOf(restrictions)
             .setApplicationRestrictions(
-                Bundle().apply { putInt("device.brightness", 19) }
+                Bundle().apply { putInt("device.brightness", 19) },
             )
         try {
             val connection = connect()
             val ha = homeAssistant()
             val state =
                 JSONObject(
-                    awaitPublication(connection, ha.settingsStateTopic).payload
+                    awaitPublication(connection, ha.settingsStateTopic).payload,
                 )
             assertTrue(
-                state.getJSONObject("managed").getBoolean("device.brightness")
+                state.getJSONObject("managed").getBoolean("device.brightness"),
             )
             connection.publications.clear()
             connection.publish(
@@ -1049,7 +1252,7 @@ class MqttServiceConnectionTest {
         val result =
             JSONObject(
                     awaitPublication(connection, ha.responseTopic("get_settings"))
-                        .payload
+                        .payload,
                 )
                 .getJSONObject("result")
                 .getJSONObject("settings")
@@ -1058,11 +1261,283 @@ class MqttServiceConnectionTest {
         connection.publish(ha.requestTopic, """{"requestType":"invalid"}""")
         assertTrue(
             JSONObject(
-                    awaitPublication(connection, ha.responseTopic("error")).payload
+                    awaitPublication(connection, ha.responseTopic("error")).payload,
                 )
-                .has("error")
+                .has("error"),
         )
     }
+
+    @Test
+    fun discoveryRegistrationPrecedesPublicationAndCatalogueWaitsForPuback() {
+        settings.mqttHomeAssistantEnabled = true
+        val ha = homeAssistant()
+        start()
+        val connection = broker.awaitConnection()
+        connection.shouldAcknowledge = { it.topic != ha.configTopic }
+        connection.acknowledgeConnect()
+        val removal = awaitPublication(connection, ha.configTopic)
+        val brokerKey = currentBrokerKey()
+        assertTrue(ha.configTopic in discoveryStorage { topics(brokerKey) })
+        assertNull(discoveryStorage { catalog(brokerKey, ha.configTopic) })
+        connection.acknowledgePublication(removal)
+        val announcement = awaitDiscovery(connection, ha)
+        assertNull(discoveryStorage { catalog(brokerKey, ha.configTopic) })
+        assertFalse(
+            connection.publications.any {
+                it.topic == ha.availabilityTopic && it.payload == "online"
+            },
+        )
+        connection.acknowledgePublication(announcement)
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        val announced = JSONObject(announcement.payload).getJSONObject("components")
+        assertEquals(
+            announced.keys().asSequence().associateWith {
+                announced.getJSONObject(it).getString("platform")
+            },
+            discoveryStorage { catalog(brokerKey, ha.configTopic) },
+        )
+    }
+
+    @Test
+    fun legacyDiscoveryCleanupWaitsForSuccessfulPubackAndPreservesOtherBrokers() {
+        // Discovery is disabled, but the retained configuration of this broker
+        // still needs cleanup. A different broker's data must not be touched.
+        val ha = homeAssistant()
+        val brokerKey = legacyBrokerKey()
+        val otherBroker = """["other","1883","false","false","","instance"]"""
+        val prefs =
+            context.getSharedPreferences(
+                MqttDiscoveryStorage.LEGACY_PREFS,
+                Context.MODE_PRIVATE,
+            )
+        val saved = mapOf("old" to "sensor")
+        prefs
+            .edit()
+            .putStringSet(brokerKey, setOf(ha.configTopic))
+            .putStringSet(otherBroker, setOf(ha.configTopic))
+            .putString(
+                "components:$brokerKey:${ha.configTopic}",
+                Json.encodeToString(saved),
+            )
+            .putString(
+                "components:$otherBroker:${ha.configTopic}",
+                Json.encodeToString(saved),
+            )
+            .commit()
+        start()
+        val first = broker.awaitConnection()
+        first.shouldAcknowledge = { it.topic != ha.configTopic }
+        first.acknowledgeConnect()
+        val removal = awaitPublication(first, ha.configTopic, "")
+        assertEquals(saved, discoveryStorage { catalog(brokerKey, ha.configTopic) })
+        first.acknowledgePublication(removal, reasonCode = 0x80)
+        awaitCondition {
+            MqttManager.debugLogHistory.any { it.tag == "HA publish failed" }
+        }
+        assertEquals(listOf(ha.configTopic), discoveryStorage { topics(brokerKey) })
+        MqttManager.restart(context, DisconnectCause.USER_INITIATED_RESTART)
+        val second = broker.awaitConnection()
+        second.shouldAcknowledge = { it.topic != ha.configTopic }
+        second.acknowledgeConnect()
+        val retry = awaitPublication(second, ha.configTopic, "")
+        assertEquals(saved, discoveryStorage { catalog(brokerKey, ha.configTopic) })
+        second.acknowledgePublication(retry)
+        awaitCondition { discoveryStorage { topics(brokerKey) }.isEmpty() }
+        assertNull(discoveryStorage { catalog(brokerKey, ha.configTopic) })
+        assertEquals(
+            saved,
+            discoveryStorage { catalog(otherBroker, ha.configTopic) },
+        )
+        assertTrue(prefs.all.isEmpty())
+    }
+
+    @Test
+    fun failedRegistrationDoesNotPublishUntrackedDiscoveryAndOtherMqttOperationsContinue() {
+        settings.mqttHomeAssistantEnabled = true
+        val ha = homeAssistant()
+        // Inject an actual database error before the discovery worker starts.
+        runBlocking(Dispatchers.IO) {
+            WebviewKioskDatabase.get(context)
+                .openHelper
+                .writableDatabase
+                .execSQL(
+                    "CREATE TRIGGER reject_discovery BEFORE INSERT ON mqtt_discovery_registrations BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
+                )
+        }
+        try {
+            val connection = connect()
+            awaitCondition {
+                MqttManager.debugLogHistory.any { it.tag == "HA discovery failed" }
+            }
+            assertTrue(connection.publications.none { it.topic == ha.configTopic })
+            assertTrue(discoveryStorage { topics(currentBrokerKey()) }.isEmpty())
+            assertTrue(MqttManager.isConnected())
+            runBlocking(Dispatchers.IO) {
+                WebviewKioskDatabase.get(context)
+                    .openHelper
+                    .writableDatabase
+                    .execSQL("DROP TRIGGER reject_discovery")
+            }
+            connection.publish(ha.birthTopic, "online")
+            awaitDiscovery(connection, ha)
+            awaitPublication(connection, ha.availabilityTopic, "online")
+        } finally {
+            runBlocking(Dispatchers.IO) {
+                WebviewKioskDatabase.get(context)
+                    .openHelper
+                    .writableDatabase
+                    .execSQL("DROP TRIGGER IF EXISTS reject_discovery")
+            }
+        }
+    }
+
+    @Test
+    fun homeAssistantBirthCanRecoverFromAnUnacknowledgedAnnouncement() {
+        val connection = connect()
+        val config =
+            (field("config").get(MqttManager) as MqttConfig).copy(
+                homeAssistantEnabled = true,
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val logs = CopyOnWriteArrayList<String>()
+        val session =
+            HomeAssistantMqttSession(
+                context,
+                field("client").get(MqttManager) as Mqtt5AsyncClient,
+                config,
+                scope,
+                isActive = MqttManager::isConnected,
+                log = { tag, _ -> logs.add(tag) },
+            )
+        try {
+            val ha = requireNotNull(session.discovery)
+            connection.shouldAcknowledge = { it.topic != ha.configTopic }
+            session.start()
+            awaitPublication(connection, ha.configTopic)
+            assertNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
+            )
+
+            connection.shouldAcknowledge = { true }
+            session.onHomeAssistantBirth()
+            shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.SECONDS)
+
+            awaitDiscovery(connection, ha)
+            awaitPublication(connection, ha.availabilityTopic, "online")
+            assertTrue("HA publish timed out" in logs)
+            assertNotNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
+            )
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun catalogueWriteFailureKeepsSuccessfullyAnnouncedDeviceOnline() {
+        settings.mqttHomeAssistantEnabled = true
+        val ha = homeAssistant()
+        val database = WebviewKioskDatabase.get(context)
+        runBlocking(Dispatchers.IO) {
+            database.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_catalogue BEFORE INSERT ON mqtt_discovery_components BEGIN SELECT RAISE(ABORT, 'test write failure'); END",
+            )
+        }
+        try {
+            val connection = connect()
+            awaitDiscovery(connection, ha)
+            awaitCondition {
+                MqttManager.debugLogHistory.any { it.tag == "HA discovery failed" }
+            }
+
+            awaitPublication(connection, ha.availabilityTopic, "online")
+            assertTrue(
+                ha.configTopic in discoveryStorage { topics(currentBrokerKey()) },
+            )
+            assertNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
+            )
+
+            runBlocking(Dispatchers.IO) {
+                database.openHelper.writableDatabase.execSQL(
+                    "DROP TRIGGER reject_catalogue",
+                )
+            }
+            connection.publications.clear()
+            connection.publish(ha.birthTopic, "online")
+            awaitPublication(connection, ha.configTopic, "")
+            awaitPublication(connection, ha.availabilityTopic, "online")
+            assertNotNull(
+                discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
+            )
+        } finally {
+            runBlocking(Dispatchers.IO) {
+                database.openHelper.writableDatabase.execSQL(
+                    "DROP TRIGGER IF EXISTS reject_catalogue",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun homeAssistantBirthRetriesFailedObsoleteTopicCleanupOnTheSameConnection() {
+        settings.mqttHomeAssistantEnabled = true
+        val ha = homeAssistant()
+        val obsolete = "old-prefix/device/${systemSettings.appInstanceId}/config"
+        val brokerKey = legacyBrokerKey()
+        context
+            .getSharedPreferences(
+                MqttDiscoveryStorage.LEGACY_PREFS,
+                Context.MODE_PRIVATE,
+            )
+            .edit()
+            .putStringSet(brokerKey, setOf(obsolete))
+            .commit()
+
+        start()
+        val connection = broker.awaitConnection()
+        connection.shouldAcknowledge = { it.topic != obsolete }
+        connection.acknowledgeConnect()
+        val firstRemoval = awaitPublication(connection, obsolete, "")
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        connection.acknowledgePublication(firstRemoval, reasonCode = 0x80)
+        awaitCondition {
+            MqttManager.debugLogHistory.any { it.tag == "HA publish failed" }
+        }
+        assertTrue(obsolete in discoveryStorage { topics(brokerKey) })
+        connection.publications.clear()
+
+        connection.publish(ha.birthTopic, "online")
+        val retry = awaitPublication(connection, obsolete, "")
+        assertTrue(obsolete in discoveryStorage { topics(brokerKey) })
+        connection.acknowledgePublication(retry)
+        awaitCondition { obsolete !in discoveryStorage { topics(brokerKey) } }
+    }
+
+    private fun currentBrokerKey(): String =
+        mqttDiscoveryBrokerKey(field("config").get(MqttManager) as MqttConfig)
+
+    // Reproduce the exact pre-Room key without changing the live manager
+    // configuration.
+    private fun legacyBrokerKey(): String =
+        Json.encodeToString(
+            listOf(
+                settings.mqttServerHost,
+                settings.mqttServerPort.toString(),
+                settings.mqttUseTls.toString(),
+                settings.mqttUseWebSocket.toString(),
+                settings.mqttWebSocketServerPath,
+                systemSettings.appInstanceId,
+            ),
+        )
+
+    private fun <T> discoveryStorage(operation: MqttDiscoveryStorage.() -> T): T =
+        runBlocking {
+            withContext(Dispatchers.IO) {
+                MqttDiscoveryStorage(WebviewKioskDatabase.get(context)).operation()
+            }
+        }
 
     private fun homeAssistant() =
         HomeAssistantDiscovery(

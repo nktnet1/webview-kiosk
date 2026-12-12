@@ -35,7 +35,7 @@ class FilterListFeedbackTest {
                     FilterRefreshFailure(
                         "untrusted.example",
                         "Line 243:\nInvalid filter syntax",
-                    )
+                    ),
                 ),
             )
         assertEquals(
@@ -47,7 +47,7 @@ class FilterListFeedbackTest {
             result.feedback(FilterListBatchAction.REFRESH),
         )
         assertFalse(
-            result.feedback(FilterListBatchAction.REFRESH).contains("untrusted")
+            result.feedback(FilterListBatchAction.REFRESH).contains("untrusted"),
         )
     }
 

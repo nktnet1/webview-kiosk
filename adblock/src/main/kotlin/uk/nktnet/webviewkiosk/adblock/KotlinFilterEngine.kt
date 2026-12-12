@@ -1,6 +1,7 @@
 package uk.nktnet.webviewkiosk.adblock
 
 import java.io.File
+import java.io.Reader
 import uk.nktnet.webviewkiosk.adblock.engine.CompiledFilterCache
 import uk.nktnet.webviewkiosk.adblock.engine.CompiledFilters
 import uk.nktnet.webviewkiosk.adblock.engine.FilterCompiler
@@ -108,13 +109,17 @@ class KotlinFilterEngine(cacheFile: File? = null, cacheVersion: Int = 0) :
     }
 
     override fun validate(text: String) {
-        validateFilterFileFormat(text)
-        FilterCompiler.validate(text)
+        validateSource(FilterSource(text))
     }
 
     override fun validateSource(source: FilterSource) {
         validateFilterFileFormat(source.text)
-        FilterCompiler.validate(source.text, source.trusted)
+        FilterCompiler.validate(source.text.lineSequence(), source.trusted)
+    }
+
+    override fun validateSource(openReader: () -> Reader, trusted: Boolean) {
+        openReader().use(::validateFilterFileFormat)
+        openReader().use { FilterCompiler.validate(it.filterLines(), trusted) }
     }
 
     override fun shouldBlock(

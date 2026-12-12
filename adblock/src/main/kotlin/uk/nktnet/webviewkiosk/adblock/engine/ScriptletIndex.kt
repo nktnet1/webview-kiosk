@@ -114,7 +114,7 @@ internal class ScriptletIndex(
         }
         val offsets = IntArray(rules.size)
         val data = buildString {
-            for ((ruleIndex, rule) in rules.withIndex()) {
+            for ([ruleIndex, rule] in rules.withIndex()) {
                 val (instruction, domains, exception, targets) = rule
                 offsets[ruleIndex] = length
                 append('[')
@@ -158,7 +158,7 @@ internal class ScriptletIndex(
             }
         }
         fun table(values: Map<String, IntArray>): String = buildString {
-            for ((name, indexes) in values.toSortedMap()) {
+            for ([name, indexes] in values.toSortedMap()) {
                 append(name).append('\t')
                 append('[')
                 indexes.forEachIndexed { index, id ->
@@ -225,7 +225,7 @@ internal class ScriptletIndex(
         require(
             data.toByteArray().size.toLong() +
                 routes.toByteArray().size +
-                instructions.toByteArray().size <= MAX_ROUTING_BYTES
+                instructions.toByteArray().size <= MAX_ROUTING_BYTES,
         ) {
             "Scriptlet routing data exceeds 16 MiB"
         }

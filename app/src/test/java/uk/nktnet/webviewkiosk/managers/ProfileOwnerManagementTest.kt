@@ -357,7 +357,7 @@ class ProfileOwnerManagementTest {
         // Simulate another policy change while the UI dialog was open.
         dpm.setLockTaskPackages(admin, dpm.getLockTaskPackages(admin) + "late.entry")
         assertTrue(
-            DeviceOwnerManager.editLockTaskPackage(app, "original.app", false)
+            DeviceOwnerManager.editLockTaskPackage(app, "original.app", false),
         )
         assertEquals(
             setOf("not.installed", "new.app", "late.entry"),
@@ -396,7 +396,7 @@ class ProfileOwnerManagementTest {
             assertEquals(
                 LockStateType.LOCK_TASK,
                 LockStateType.fromActivityManager(
-                    app.getSystemService(ActivityManager::class.java)
+                    app.getSystemService(ActivityManager::class.java),
                 ),
             )
             assertTrue(tryUnlockTask(controller.get()))
@@ -755,7 +755,7 @@ class RecordingLockActivity : Activity() {
                     ActivityManager.LOCK_TASK_MODE_LOCKED
                 } else {
                     ActivityManager.LOCK_TASK_MODE_PINNED
-                }
+                },
             )
     }
 

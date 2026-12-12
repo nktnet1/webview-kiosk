@@ -108,8 +108,8 @@ class MqttShutdownTest {
                     }
                 }
             } finally {
-                savedFields.forEach { (name, value) ->
-                    field(name).set(manager, value)
+                savedFields.forEach { [name, savedValue] ->
+                    field(name).set(manager, savedValue)
                 }
                 cancellation().set(savedCancellation)
             }
@@ -266,7 +266,7 @@ class MqttShutdownTest {
         )
         assertEquals(
             listOf(
-                "error:An MQTT connection or cancellation is already in progress."
+                "error:An MQTT connection or cancellation is already in progress.",
             ),
             connectOutcomes,
         )
@@ -590,7 +590,7 @@ class MqttShutdownTest {
                     }
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT client operation: ${method.name}"
+                            "Unexpected MQTT client operation: ${method.name}",
                         )
                 }
             } as Mqtt5AsyncClient
@@ -652,7 +652,7 @@ class MqttShutdownTest {
                     }
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT builder operation: ${method.name}"
+                            "Unexpected MQTT builder operation: ${method.name}",
                         )
                 }
             }

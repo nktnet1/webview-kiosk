@@ -124,8 +124,8 @@ class SettingsAccessAuthSettingsTest {
                 Base64.encodeToString(
                     JSONObject().put(key, "Off").toString().toByteArray(),
                     Base64.NO_WRAP,
-                )
-            )
+                ),
+            ),
         )
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -143,29 +143,29 @@ class SettingsAccessAuthSettingsTest {
 
         assertTrue(settings.manualImportNeedsSettingsReauthentication(off))
         assertTrue(
-            settings.manualImportNeedsSettingsReauthentication(offBase64, true)
+            settings.manualImportNeedsSettingsReauthentication(offBase64, true),
         )
         assertFalse(settings.manualImportNeedsSettingsReauthentication(require))
         assertFalse(settings.manualImportNeedsSettingsReauthentication("{}"))
         assertFalse(settings.manualImportNeedsSettingsReauthentication("not json"))
         assertFalse(
-            settings.manualImportNeedsSettingsReauthentication("not base64", true)
+            settings.manualImportNeedsSettingsReauthentication("not base64", true),
         )
         assertFalse(settings.manualImportNeedsSettingsReauthentication(""))
         assertFalse(
             settings.manualImportNeedsSettingsReauthentication(
-                JSONObject().put(key, "false").toString()
-            )
+                JSONObject().put(key, "false").toString(),
+            ),
         )
 
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
         assertFalse(settings.manualImportNeedsSettingsReauthentication(off))
         assertFalse(settings.manualImportNeedsSettingsReauthentication(require))
         assertFalse(
-            settings.manualImportNeedsSettingsReauthentication(requireBase64, true)
+            settings.manualImportNeedsSettingsReauthentication(requireBase64, true),
         )
         assertFalse(
-            settings.manualImportNeedsSettingsReauthentication(offBase64, true)
+            settings.manualImportNeedsSettingsReauthentication(offBase64, true),
         )
     }
 
@@ -184,7 +184,7 @@ class SettingsAccessAuthSettingsTest {
             settings.manualImportNeedsSettingsReauthentication(
                 Base64.encodeToString(changed.toByteArray(), Base64.NO_WRAP),
                 isBase64 = true,
-            )
+            ),
         )
         assertFalse(settings.manualImportNeedsSettingsReauthentication(unchanged))
         assertFalse(settings.manualImportNeedsSettingsReauthentication("{}"))
@@ -206,8 +206,8 @@ class SettingsAccessAuthSettingsTest {
         assertTrue(settings.manualImportNeedsSettingsReauthentication(addPassword))
         assertTrue(
             settings.requiresReauthenticationToChangeCustomAuthPassword(
-                "new password"
-            )
+                "new password",
+            ),
         )
 
         // Bootstrapping security on an unprotected device cannot authenticate
@@ -216,8 +216,8 @@ class SettingsAccessAuthSettingsTest {
         assertFalse(settings.manualImportNeedsSettingsReauthentication(addPassword))
         assertFalse(
             settings.requiresReauthenticationToChangeCustomAuthPassword(
-                "new password"
-            )
+                "new password",
+            ),
         )
     }
 
@@ -230,8 +230,8 @@ class SettingsAccessAuthSettingsTest {
 
         assertTrue(
             settings.manualImportNeedsSettingsReauthentication(
-                JSONObject().put(passwordKey, "").toString()
-            )
+                JSONObject().put(passwordKey, "").toString(),
+            ),
         )
 
         shadowOf(restrictions)
@@ -239,12 +239,12 @@ class SettingsAccessAuthSettingsTest {
                 Bundle().apply {
                     putString(key, "REQUIRE")
                     putString(passwordKey, "managed")
-                }
+                },
             )
         assertFalse(
             settings.manualImportNeedsSettingsReauthentication(
-                JSONObject().put(passwordKey, "").toString()
-            )
+                JSONObject().put(passwordKey, "").toString(),
+            ),
         )
     }
 
@@ -254,8 +254,8 @@ class SettingsAccessAuthSettingsTest {
             .setApplicationRestrictions(Bundle().apply { putString(key, "REQUIRE") })
         assertFalse(
             settings.manualImportNeedsSettingsReauthentication(
-                JSONObject().put(key, "OFF").toString()
-            )
+                JSONObject().put(key, "OFF").toString(),
+            ),
         )
         assertTrue(settings.importJson(JSONObject().put(key, "OFF").toString()))
         assertEquals(
@@ -310,7 +310,7 @@ class SettingsAccessAuthSettingsTest {
         for (invalidValue in listOf("", "false", "DEFAULT", "UNKNOWN")) {
             shadowOf(restrictions)
                 .setApplicationRestrictions(
-                    Bundle().apply { putString(key, invalidValue) }
+                    Bundle().apply { putString(key, invalidValue) },
                 )
             assertEquals(
                 "Value $invalidValue must not disable access auth",
@@ -322,7 +322,7 @@ class SettingsAccessAuthSettingsTest {
         for (value in listOf(false, true)) {
             shadowOf(restrictions)
                 .setApplicationRestrictions(
-                    Bundle().apply { putBoolean(key, value) }
+                    Bundle().apply { putBoolean(key, value) },
                 )
             assertEquals(
                 SettingsAuthRequirementOption.REQUIRE,

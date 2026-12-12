@@ -54,7 +54,7 @@ class IncrementalFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertTrue(engine.scriptlets("https://site.example/").isEmpty())
         val stages = mutableListOf<RuleLoadStage>()
@@ -66,7 +66,7 @@ class IncrementalFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         engine.replace(listOf(base))
         assertTrue(
@@ -75,7 +75,7 @@ class IncrementalFilterCacheTest {
                 "https://site.example/",
                 "other",
                 "GET",
-            )
+            ),
         )
         assertEquals(1, engine.scriptlets("https://site.example/").size)
     }

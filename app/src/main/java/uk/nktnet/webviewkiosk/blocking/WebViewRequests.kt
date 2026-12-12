@@ -73,7 +73,7 @@ internal constructor(
         withOptionalWebViewFeature(WebViewFeature.DOCUMENT_START_SCRIPT) {
             if (
                 WebViewFeature.isFeatureSupported(
-                    WebViewFeature.DOCUMENT_START_SCRIPT
+                    WebViewFeature.DOCUMENT_START_SCRIPT,
                 )
             ) {
                 runCatching { scriptHandler?.remove() }
@@ -101,7 +101,7 @@ internal constructor(
             return try {
                 if (
                     !WebViewFeature.isFeatureSupported(
-                        WebViewFeature.DOCUMENT_START_SCRIPT
+                        WebViewFeature.DOCUMENT_START_SCRIPT,
                     )
                 ) {
                     return null

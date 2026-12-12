@@ -43,6 +43,8 @@ import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.historyIndex
+import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundClearHistoryCommand
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandMessage
@@ -228,7 +230,7 @@ class UnifiedPushManagerTest {
                 commandPayload(
                     listOf(settings.appInstanceId),
                     listOf("another-user"),
-                )
+                ),
             )
         }
 
@@ -243,7 +245,7 @@ class UnifiedPushManagerTest {
                 commandPayload(
                     listOf("another-device", settings.appInstanceId),
                     listOf("another-user", "operator"),
-                )
+                ),
             )
         }
 
@@ -436,17 +438,17 @@ class UnifiedPushManagerTest {
         assertTrue(
             UnifiedPushManager.debugLogHistory.any {
                 it.tag == "temp unavailable (ignored)"
-            }
+            },
         )
         assertTrue(
             UnifiedPushManager.debugLogHistory.any {
                 it.tag == "register failed (ignored)"
-            }
+            },
         )
         assertTrue(
             UnifiedPushManager.debugLogHistory.none {
                 it.tag == "temp unavailable" || it.tag == "register failed"
-            }
+            },
         )
     }
 
@@ -460,13 +462,13 @@ class UnifiedPushManagerTest {
         )
 
         assertTrue(
-            UnifiedPushManager.debugLogHistory.any { it.tag == "temp unavailable" }
+            UnifiedPushManager.debugLogHistory.any { it.tag == "temp unavailable" },
         )
         assertTrue(
             UnifiedPushManager.debugLogHistory.any {
                 it.tag == "register failed" &&
                     it.message.orEmpty().contains("NETWORK")
-            }
+            },
         )
     }
 
@@ -606,7 +608,7 @@ class UnifiedPushManagerTest {
         .toString()
 
     private fun dispatchCommands(
-        deliver: () -> Unit
+        deliver: () -> Unit,
     ): List<RemoteMessage<InboundCommandMessage>> = runBlocking {
         val marker = "drain-" + UUID.randomUUID()
         val observed = mutableListOf<RemoteMessage<InboundCommandMessage>>()

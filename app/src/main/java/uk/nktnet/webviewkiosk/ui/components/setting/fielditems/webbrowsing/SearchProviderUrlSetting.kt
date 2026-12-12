@@ -87,14 +87,14 @@ fun SearchProviderUrlSetting() {
                 modifier =
                     Modifier.fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(top = 8.dp)
+                        .padding(top = 8.dp),
             ) {
                 searchProviders.chunked(2).forEach { rowProviders ->
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     ) {
-                        rowProviders.forEach { (name, url) ->
+                        rowProviders.forEach { [name, url] ->
                             val isSelected = lastHighlight == url
                             Button(
                                 onClick = {
@@ -126,7 +126,7 @@ fun SearchProviderUrlSetting() {
                                     ),
                                 elevation =
                                     ButtonDefaults.buttonElevation(
-                                        defaultElevation = 0.dp
+                                        defaultElevation = 0.dp,
                                     ),
                             ) {
                                 Text(

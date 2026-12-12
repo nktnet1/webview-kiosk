@@ -63,7 +63,7 @@ fun GenericSettingFieldDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color =
                                 MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = 0.6f
+                                    alpha = 0.6f,
                                 ),
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -114,7 +114,7 @@ fun GenericSettingFieldDialog(
                     Text(
                         text =
                             stringResource(
-                                R.string.ui_this_setting_is_managed_by_your_it_admin
+                                R.string.ui_this_setting_is_managed_by_your_it_admin,
                             ),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
@@ -146,7 +146,7 @@ fun GenericSettingFieldDialog(
                         stringResource(R.string.ui_close)
                     } else {
                         stringResource(R.string.ui_cancel)
-                    }
+                    },
                 )
             }
         },

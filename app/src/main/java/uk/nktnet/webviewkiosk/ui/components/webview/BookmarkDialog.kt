@@ -113,10 +113,11 @@ fun BookmarksDialog(
                                         .clickable {
                                             customLoadUrl(bookmark.url)
                                             onDismiss()
-                                        }
+                                        },
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(16.dp)
+                                    modifier =
+                                        Modifier.fillMaxWidth().padding(16.dp),
                                 ) {
                                     Text(
                                         text =
@@ -125,8 +126,8 @@ fun BookmarksDialog(
                                                     style =
                                                         SpanStyle(
                                                             fontWeight =
-                                                                FontWeight.Bold
-                                                        )
+                                                                FontWeight.Bold,
+                                                        ),
                                                 ) {
                                                     append("[$index] ")
                                                 }
@@ -138,8 +139,8 @@ fun BookmarksDialog(
 
                                                 append(
                                                     boundedBreakableTextPreview(
-                                                        displayText
-                                                    )
+                                                        displayText,
+                                                    ),
                                                 )
                                             },
                                         maxLines = 2,

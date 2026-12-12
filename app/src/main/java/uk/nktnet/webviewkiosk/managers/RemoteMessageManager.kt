@@ -34,7 +34,7 @@ object RemoteMessageManager {
 
     private data class WebViewCommandHandler(
         val canHandle: () -> Boolean,
-        val handle: (InboundCommandMessage) -> Unit,
+        val handle: suspend (InboundCommandMessage) -> Unit,
     )
 
     private val mqttCommandHosts = CopyOnWriteArrayList<MqttCommandHost>()
@@ -44,6 +44,7 @@ object RemoteMessageManager {
     data class RemoteMessage<T>(
         val message: T,
         val source: Source,
+        internal val mqttRequestSession: MqttManager.RequestSession? = null,
     ) {
         enum class Source {
             MQTT,
@@ -59,25 +60,25 @@ object RemoteMessageManager {
     val commandsFlow: SharedFlow<RemoteMessage<InboundCommandMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundCommandMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     val settingsFlow: SharedFlow<RemoteMessage<InboundSettingsMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundSettingsMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     val settingsAppliedFlow: SharedFlow<RemoteMessage<InboundSettingsMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundSettingsMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     val requestsFlow: SharedFlow<RemoteMessage<InboundRequestMessage>>
         field =
             MutableSharedFlow<RemoteMessage<InboundRequestMessage>>(
-                extraBufferCapacity = 100
+                extraBufferCapacity = 100,
             )
 
     fun registerMqttCommandHost(
@@ -91,7 +92,7 @@ object RemoteMessageManager {
 
     fun registerWebViewCommandHandler(
         canHandle: () -> Boolean,
-        handle: (InboundCommandMessage) -> Unit,
+        handle: suspend (InboundCommandMessage) -> Unit,
     ): () -> Unit {
         val handler = WebViewCommandHandler(canHandle, handle)
         webViewCommandHandlers.add(handler)
@@ -233,8 +234,16 @@ object RemoteMessageManager {
         )
     }
 
-    fun emitRequest(request: InboundRequestMessage, source: RemoteMessage.Source) {
-        emitOrdered(requestsFlow, requestsMutex, RemoteMessage(request, source))
+    fun emitRequest(
+        request: InboundRequestMessage,
+        source: RemoteMessage.Source,
+        mqttRequestSession: MqttManager.RequestSession? = null,
+    ) {
+        emitOrdered(
+            requestsFlow,
+            requestsMutex,
+            RemoteMessage(request, source, mqttRequestSession),
+        )
     }
 
     private fun <T> emitOrdered(

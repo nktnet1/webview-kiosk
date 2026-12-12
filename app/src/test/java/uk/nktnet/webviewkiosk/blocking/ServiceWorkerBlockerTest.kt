@@ -68,14 +68,14 @@ class ServiceWorkerBlockerTest {
             ServiceWorkerBlocker.intercept(
                 request(mapOf("rEfErEr" to "https://publisher.example/article")),
                 service,
-            )
+            ),
         )
         assertEquals("https://publisher.example/article", lastSource)
         assertNotNull(
             ServiceWorkerBlocker.intercept(
                 request(mapOf("Origin" to "https://worker.example")),
                 service,
-            )
+            ),
         )
         assertEquals("https://worker.example", lastSource)
     }
@@ -125,7 +125,7 @@ class ServiceWorkerBlockerTest {
                     "POST",
                 ),
                 service,
-            )
+            ),
         )
         assertEquals("https://worker.example:8443", lastSource)
         assertEquals("xmlhttprequest", lastType)
@@ -134,7 +134,7 @@ class ServiceWorkerBlockerTest {
             ServiceWorkerBlocker.intercept(
                 request(mapOf("Sec-Fetch-Site" to "same-origin")),
                 service,
-            )
+            ),
         )
         assertEquals("https://ads.example/", lastSource)
     }

@@ -113,7 +113,7 @@ class FileUtilsTest {
         original.writeText("original")
 
         assertTrue(
-            saveLocalFile(directory, original, "updated.html", "new contents")
+            saveLocalFile(directory, original, "updated.html", "new contents"),
         )
 
         val updated = File(directory, "${original.getUUID()}|updated.html")
@@ -133,7 +133,7 @@ class FileUtilsTest {
         original.writeText("original")
 
         assertFalse(
-            saveLocalFile(directory, original, "updated.txt", "new contents")
+            saveLocalFile(directory, original, "updated.txt", "new contents"),
         )
 
         assertEquals(listOf(original), directory.listFiles().orEmpty().toList())
@@ -181,7 +181,7 @@ class FileUtilsTest {
                 file,
                 "renamed.txt",
                 "é".repeat(512 * 1024 + 1),
-            )
+            ),
         )
 
         assertEquals("original", file.readText())
@@ -415,7 +415,7 @@ class FileUtilsTest {
 
     private fun manualAlias(name: String): Uri =
         Uri.parse(
-            "https://appassets.androidplatform.net/web-content-files/${Uri.encode(name)}"
+            "https://appassets.androidplatform.net/web-content-files/${Uri.encode(name)}",
         )
 
     @Test
@@ -443,13 +443,13 @@ class FileUtilsTest {
         Files.createSymbolicLink(link.toPath(), target.toPath())
         try {
             assertNull(
-                Uri.parse(link.getLocalFileLink()).resolveLocalFileLink(context)
+                Uri.parse(link.getLocalFileLink()).resolveLocalFileLink(context),
             )
             assertNull(
                 Uri.parse(
-                        "https://appassets.androidplatform.net/web-content-files/link.txt"
+                        "https://appassets.androidplatform.net/web-content-files/link.txt",
                     )
-                    .resolveLocalFileLink(context)
+                    .resolveLocalFileLink(context),
             )
         } finally {
             Files.deleteIfExists(link.toPath())
@@ -459,7 +459,8 @@ class FileUtilsTest {
     @Implements(Os::class)
     class ShadowOsWithFailedRename {
         companion object {
-            @Suppress("UNUSED_PARAMETER")
+            // Robolectric invokes this implementation reflectively.
+            @Suppress("unused")
             @JvmStatic
             @Implementation
             fun rename(oldPath: String, newPath: String) {

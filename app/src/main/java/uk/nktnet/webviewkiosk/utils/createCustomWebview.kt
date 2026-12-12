@@ -48,6 +48,10 @@ import androidx.webkit.WebViewClientCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.ServiceWorkerBlocker
@@ -208,7 +212,7 @@ private fun isLocalNetworkPermissionError(error: WebResourceErrorCompat?): Boole
         sdkInt = Build.VERSION.SDK_INT,
         supportsDescription = {
             WebViewFeature.isFeatureSupported(
-                WebViewFeature.WEB_RESOURCE_ERROR_GET_DESCRIPTION
+                WebViewFeature.WEB_RESOURCE_ERROR_GET_DESCRIPTION,
             )
         },
         // Keep the capability check at the getter itself too: compat access
@@ -216,7 +220,7 @@ private fun isLocalNetworkPermissionError(error: WebResourceErrorCompat?): Boole
         getDescription = {
             if (
                 WebViewFeature.isFeatureSupported(
-                    WebViewFeature.WEB_RESOURCE_ERROR_GET_DESCRIPTION
+                    WebViewFeature.WEB_RESOURCE_ERROR_GET_DESCRIPTION,
                 )
             ) {
                 error?.description
@@ -294,6 +298,7 @@ data class WebViewConfig(
     val onPdfUrlRequested: (webView: WebView, url: String) -> Unit,
     val onRenderProcessGone: () -> Unit,
     val onMainFrameLoadFinished: (webView: WebView) -> Unit = {},
+    val canRecordHistory: () -> Boolean = { true },
 )
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -346,7 +351,7 @@ fun createCustomWebview(
 
     val filePickerLauncher =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
+            ActivityResultContracts.StartActivityForResult(),
         ) { result ->
             pendingFileChooserInFlight = false
             completeFileChooser(
@@ -354,13 +359,13 @@ fun createCustomWebview(
                     parseFileChooserResult(context, result.resultCode, result.data)
                 } else {
                     null
-                }
+                },
             )
         }
 
     val captureLauncher =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
+            ActivityResultContracts.StartActivityForResult(),
         ) { result ->
             pendingFileChooserInFlight = false
             completeFileChooser(
@@ -373,7 +378,7 @@ fun createCustomWebview(
                     )
                 } else {
                     null
-                }
+                },
             )
         }
 
@@ -453,7 +458,11 @@ fun createCustomWebview(
         return false
     }
 
-    fun buildWebView(dialogs: WebViewDialogController): WebViewCreation.Success {
+    fun buildWebView(
+        dialogs: WebViewDialogController,
+        navigation: WebViewNavigationSession,
+        certificateScope: CoroutineScope,
+    ): WebViewCreation.Success {
         val blobInterface =
             if (userSettings.allowFileDownload) {
                 BlobInterface(context)
@@ -462,7 +471,6 @@ fun createCustomWebview(
             }
         var hideFullscreen: () -> Unit = {}
         var releaseFullscreenMediaVisibility: () -> Unit = {}
-        val navigation = WebViewNavigationSession(config.isActive)
         val lifetime = WebViewLifetime()
         // Only a main-frame start can reopen progress after completion.
         // WebChromeClient also reports later iframe activity.
@@ -491,13 +499,14 @@ fun createCustomWebview(
             val released =
                 lifetime.release(view, rendererGone) {
                     navigation.dispose()
+                    certificateScope.cancel()
                     (view as? ActionModeSafeWebView)?.disposeActionModes()
                     if (rendererGone && wasActive) {
                         finishLoadingProgress()
                     }
                     hideFullscreen()
                     cancelPdfSourceRequests(
-                        view.getTag(R.id.pdf_source_token) as? String
+                        view.getTag(R.id.pdf_source_token) as? String,
                     )
                     completeFileChooser(null, view)
                     if (wasActive) {
@@ -526,8 +535,8 @@ fun createCustomWebview(
                 return
             }
             scriptlets?.refresh()
-            val currentEntry =
-                systemSettings.historyStack.getOrNull(systemSettings.historyIndex)
+            systemSettings.history.onLoadStarted()
+            val currentEntry = systemSettings.history.state.value.current
             navigation.beginLoad(
                 url,
                 currentEntry?.id,
@@ -544,6 +553,9 @@ fun createCustomWebview(
         }
 
         fun updateAddressBarAndHistory(url: String, originalUrl: String?) {
+            if (!config.canRecordHistory()) {
+                return
+            }
             WebViewNavigation.appendWebviewHistory(
                 systemSettings,
                 url,
@@ -574,7 +586,7 @@ fun createCustomWebview(
                         // The raw host window state is distinct from an
                         // ancestor hiding this WebView for fullscreen video.
                         backgroundPlayback?.onHostBackgroundChanged(
-                            windowVisibility != VISIBLE
+                            windowVisibility != VISIBLE,
                         )
                         val deferred =
                             mediaWindowVisibility.dispatch(
@@ -615,7 +627,7 @@ fun createCustomWebview(
                     fun clearPdfNavigation() {
                         awaitingPdfPageStart = false
                         cancelPdfSourceRequests(
-                            getTag(R.id.pdf_source_token) as? String
+                            getTag(R.id.pdf_source_token) as? String,
                         )
                         setTag(R.id.pdf_source_token, null)
                     }
@@ -753,7 +765,7 @@ fun createCustomWebview(
                             WebViewAssetLoader.Builder()
                                 .setDomain(
                                     Constants.PDF_JS_ASSETS_DUMMY_URL.toUri().host
-                                        ?: ""
+                                        ?: "",
                                 )
                                 .addPathHandler(
                                     "/pdfjs_local/",
@@ -829,11 +841,11 @@ fun createCustomWebview(
                         )
                         NfcBridgeManager.attachWebView(this)
                         withOptionalWebViewFeature(
-                            WebViewFeature.DOCUMENT_START_SCRIPT
+                            WebViewFeature.DOCUMENT_START_SCRIPT,
                         ) {
                             if (
                                 WebViewFeature.isFeatureSupported(
-                                    WebViewFeature.DOCUMENT_START_SCRIPT
+                                    WebViewFeature.DOCUMENT_START_SCRIPT,
                                 )
                             ) {
                                 runCatching {
@@ -848,11 +860,11 @@ fun createCustomWebview(
                     }
                     if (!userSettings.enableVibrationApi) {
                         withOptionalWebViewFeature(
-                            WebViewFeature.DOCUMENT_START_SCRIPT
+                            WebViewFeature.DOCUMENT_START_SCRIPT,
                         ) {
                             if (
                                 WebViewFeature.isFeatureSupported(
-                                    WebViewFeature.DOCUMENT_START_SCRIPT
+                                    WebViewFeature.DOCUMENT_START_SCRIPT,
                                 )
                             ) {
                                 runCatching {
@@ -891,11 +903,15 @@ fun createCustomWebview(
                                     activity = context as? Activity,
                                     context = context,
                                     request = request,
-                                    siteRules =
+                                    siteRules = {
                                         parseMutualTlsRules(userSettings.mutualTls)
-                                            .orEmpty(),
+                                            .orEmpty()
+                                    },
                                     systemSettings = systemSettings,
-                                    scope = scope,
+                                    scope = certificateScope,
+                                    isActive = {
+                                        navigation.isActive() && dialogs.isActive()
+                                    },
                                 )
                             }
 
@@ -935,8 +951,8 @@ fun createCustomWebview(
                                     // viewer's state.
                                     return
                                 }
-                                url?.let {
-                                    navigation.pageStarted(it)
+                                if (url != null && navigation.pageStarted(url)) {
+                                    systemSettings.history.onLoadStarted()
                                 }
                                 startLoadingProgress()
                                 backgroundPlayback?.onNavigationStarted()
@@ -962,7 +978,7 @@ fun createCustomWebview(
                                 ) {
                                     evaluateJavascript(
                                         generatePrefersColorSchemeOverrideScript(
-                                            userSettings.theme
+                                            userSettings.theme,
                                         ),
                                         null,
                                     )
@@ -978,7 +994,7 @@ fun createCustomWebview(
                                 ) {
                                     view?.evaluateJavascript(
                                         wrapJsInIIFE(
-                                            userSettings.customScriptOnPageStart
+                                            userSettings.customScriptOnPageStart,
                                         ),
                                         null,
                                     )
@@ -1049,7 +1065,7 @@ fun createCustomWebview(
                                             view?.evaluateJavascript(
                                                 generateDesktopViewportScript(
                                                     userSettings
-                                                        .applyDesktopViewportWidth
+                                                        .applyDesktopViewportWidth,
                                                 ),
                                                 null,
                                             )
@@ -1058,8 +1074,8 @@ fun createCustomWebview(
                                             view?.evaluateJavascript(
                                                 generateDarkReaderScript(
                                                     context.getString(
-                                                        R.string.app_name
-                                                    )
+                                                        R.string.app_name,
+                                                    ),
                                                 ),
                                                 null,
                                             )
@@ -1068,8 +1084,8 @@ fun createCustomWebview(
                                             view?.evaluateJavascript(
                                                 generateErudaConsoleScript(
                                                     context.getString(
-                                                        R.string.app_name
-                                                    )
+                                                        R.string.app_name,
+                                                    ),
                                                 ),
                                                 null,
                                             )
@@ -1081,7 +1097,7 @@ fun createCustomWebview(
                                             view?.evaluateJavascript(
                                                 wrapJsInIIFE(
                                                     userSettings
-                                                        .customScriptOnPageFinish
+                                                        .customScriptOnPageFinish,
                                                 ),
                                                 null,
                                             )
@@ -1128,7 +1144,7 @@ fun createCustomWebview(
                                                             isCurrentPdfSource(token)
                                                         ) {
                                                             config.onHttpAuthRequest(
-                                                                authRequest
+                                                                authRequest,
                                                             )
                                                         } else {
                                                             authRequest.cancel()
@@ -1161,13 +1177,13 @@ fun createCustomWebview(
                                                             "error" ->
                                                                 config
                                                                     .setLastErrorUrl(
-                                                                        targetUrl
+                                                                        targetUrl,
                                                                     )
                                                             "loaded",
                                                             "authentication" ->
                                                                 config
                                                                     .setLastErrorUrl(
-                                                                        ""
+                                                                        "",
                                                                     )
                                                             "retry" ->
                                                                 config
@@ -1187,20 +1203,29 @@ fun createCustomWebview(
                                                     !post {
                                                         if (
                                                             isCurrentPdfSource(
-                                                                token
+                                                                token,
                                                             ) && dialogs.isActive()
                                                         ) {
                                                             handleMutualTlsRequest(
                                                                 context as? Activity,
                                                                 context,
                                                                 certRequest,
-                                                                parseMutualTlsRules(
-                                                                        userSettings
-                                                                            .mutualTls
-                                                                    )
-                                                                    .orEmpty(),
+                                                                {
+                                                                    parseMutualTlsRules(
+                                                                            userSettings
+                                                                                .mutualTls,
+                                                                        )
+                                                                        .orEmpty()
+                                                                },
                                                                 systemSettings,
-                                                                scope,
+                                                                certificateScope,
+                                                                isActive = {
+                                                                    isCurrentPdfSource(
+                                                                        token,
+                                                                    ) &&
+                                                                        dialogs
+                                                                            .isActive()
+                                                                },
                                                             )
                                                         } else {
                                                             certRequest.ignore()
@@ -1379,7 +1404,7 @@ fun createCustomWebview(
                                     }
                                 }
 
-                                val (schemeType, policyBlockCause) =
+                                val [schemeType, policyBlockCause] =
                                     if (navigationUrl == resolvedUrl) {
                                         resolved.schemeType to resolved.blockCause
                                     } else {
@@ -1468,6 +1493,9 @@ fun createCustomWebview(
                                     return true
                                 }
                                 if (isMainFrame) {
+                                    if (isRedirect != true) {
+                                        systemSettings.history.onLoadStarted()
+                                    }
                                     navigation.mainFrameNavigation(
                                         requestUrl,
                                         isRedirect,
@@ -1570,7 +1598,7 @@ fun createCustomWebview(
 
                                 systemSettings.urlBeingHandled = navigationUrl
 
-                                val (schemeType, blockCause) =
+                                val [schemeType, blockCause] =
                                     getBlockInfo(
                                         url = navigationUrl,
                                         blacklistRegexes = config.blacklistRegexes,
@@ -1634,7 +1662,7 @@ fun createCustomWebview(
                                             handler.proceed(username, password)
                                         },
                                         onCancel = { handler.cancel() },
-                                    )
+                                    ),
                                 )
                             }
 
@@ -1770,13 +1798,13 @@ fun createCustomWebview(
                                         trackLoadingProgress = false
                                     }
                                     config.onProgressChanged(
-                                        newProgress.coerceIn(0, 100)
+                                        newProgress.coerceIn(0, 100),
                                     )
                                 }
                             }
 
                             override fun onPermissionRequest(
-                                request: PermissionRequest
+                                request: PermissionRequest,
                             ) {
                                 if (!navigation.isActive()) {
                                     request.deny()
@@ -1792,7 +1820,7 @@ fun createCustomWebview(
                             }
 
                             override fun onPermissionRequestCanceled(
-                                request: PermissionRequest
+                                request: PermissionRequest,
                             ) {
                                 dialogs.dismiss(request, resolveRequest = false)
                             }
@@ -1896,7 +1924,7 @@ fun createCustomWebview(
 
                                 container?.removeView(view)
                                 (container?.parent as? ViewGroup)?.removeView(
-                                    container
+                                    container,
                                 )
                                 visibility = View.VISIBLE
 
@@ -2106,10 +2134,19 @@ fun createCustomWebview(
 
     val webViewCreationResult =
         remember(recreationKey) {
-            val dialogs = WebViewDialogController(context)
+            val navigation = WebViewNavigationSession(config.isActive)
+            // Pending permission lookups must also belong to the active WebView,
+            // not just to a live Activity.
+            val dialogs = WebViewDialogController(context, navigation::isActive)
+            val certificateScope =
+                CoroutineScope(
+                    scope.coroutineContext +
+                        SupervisorJob(scope.coroutineContext[Job]),
+                )
             try {
-                buildWebView(dialogs)
+                buildWebView(dialogs, navigation, certificateScope)
             } catch (e: Exception) {
+                certificateScope.cancel()
                 dialogs.dispose()
                 Log.e(Constants.APP_SCHEME, "Failed to create WebView", e)
                 WebViewCreation.Failure(e)

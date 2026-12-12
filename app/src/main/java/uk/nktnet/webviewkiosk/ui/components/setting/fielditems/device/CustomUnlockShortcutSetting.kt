@@ -117,7 +117,7 @@ fun CustomUnlockShortcutSetting() {
                             onClick = {
                                 draftValue = ""
                                 isListening = false
-                            }
+                            },
                         ) {
                             Icon(
                                 painter =
@@ -141,10 +141,10 @@ fun CustomUnlockShortcutSetting() {
                                     MaterialTheme.colorScheme.surfaceVariant
                                 } else {
                                     Color.Transparent
-                                }
+                                },
                             )
                             .onPreviewKeyEvent { event ->
-                                val (newDraft, newListening) =
+                                val [newDraft, newListening] =
                                     handleUnlockShortcutKeyEvent(
                                         context,
                                         event.nativeKeyEvent,
@@ -172,7 +172,7 @@ fun CustomUnlockShortcutSetting() {
                                     MaterialTheme.colorScheme.secondary
                                 } else {
                                     MaterialTheme.colorScheme.primary
-                                }
+                                },
                         ),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) {
@@ -181,7 +181,7 @@ fun CustomUnlockShortcutSetting() {
                             stringResource(R.string.ui_listening)
                         } else {
                             stringResource(R.string.ui_scan_keyboard_shortcut)
-                        }
+                        },
                     )
                 }
             }

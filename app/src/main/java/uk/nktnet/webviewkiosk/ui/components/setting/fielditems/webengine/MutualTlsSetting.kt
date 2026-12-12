@@ -14,11 +14,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.SystemSettings
@@ -35,6 +37,7 @@ fun MutualTlsSetting() {
     val context = LocalContext.current
     val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
+    val scope = rememberCoroutineScope()
     val certificateInstallerActivity = LocalActivity.current as? MainActivity
     val settingKey = UserSettingsKeys.WebEngine.MUTUAL_TLS
     TextSettingFieldItem(
@@ -51,7 +54,7 @@ fun MutualTlsSetting() {
         validator = ::validateMutualTls,
         validationMessage =
             stringResource(
-                R.string.ui_use_one_unique_host_port_keychain_alias_entry_per_line
+                R.string.ui_use_one_unique_host_port_keychain_alias_entry_per_line,
             ),
         descriptionFormatter = { value ->
             val count = parseMutualTlsRules(value)?.size ?: 0
@@ -78,23 +81,30 @@ fun MutualTlsSetting() {
                     contentPadding =
                         PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     onClick = {
-                        systemSettings.clearMutualTlsAliases()
+                        val cleared = systemSettings.mutualTlsAliases.clear()
                         try {
                             WebView.clearClientCertPreferences {
-                                ToastManager.show(
-                                    context,
-                                    context.getString(
-                                        R.string
-                                            .ui_client_certificate_preferences_cleared
-                                    ),
-                                )
+                                scope.launch {
+                                    val message =
+                                        if (cleared.await()) {
+                                            R.string
+                                                .ui_client_certificate_preferences_cleared
+                                        } else {
+                                            R.string
+                                                .ui_unable_to_clear_client_certificate_preferences
+                                        }
+                                    ToastManager.show(
+                                        context,
+                                        context.getString(message),
+                                    )
+                                }
                             }
                         } catch (_: Exception) {
                             ToastManager.show(
                                 context,
                                 context.getString(
                                     R.string
-                                        .ui_unable_to_clear_client_certificate_preferences
+                                        .ui_unable_to_clear_client_certificate_preferences,
                                 ),
                             )
                         }
@@ -103,7 +113,7 @@ fun MutualTlsSetting() {
                     Text(
                         text =
                             stringResource(
-                                R.string.ui_clear_certificate_preferences
+                                R.string.ui_clear_certificate_preferences,
                             ),
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.labelMedium,
@@ -125,7 +135,7 @@ fun MutualTlsSetting() {
                                     context,
                                     context.getString(
                                         R.string
-                                            .ui_unable_to_open_certificate_file_picker
+                                            .ui_unable_to_open_certificate_file_picker,
                                     ),
                                 )
                             }
@@ -134,7 +144,7 @@ fun MutualTlsSetting() {
                                 context,
                                 context.getString(
                                     R.string
-                                        .ui_unable_to_open_certificate_file_picker
+                                        .ui_unable_to_open_certificate_file_picker,
                                 ),
                             )
                         }

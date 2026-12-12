@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -108,11 +109,13 @@ fun KioskControlPanel(
     showAppsDialog: () -> Unit,
     webView: WebView,
     customLoadUrl: (newUrl: String) -> Unit,
+    isCurrentWebView: () -> Boolean,
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
+    val historyState by systemSettings.history.state.collectAsState()
     val isLocked by LockStateSingleton.isLocked
 
     val windowInfo = LocalWindowInfo.current
@@ -238,10 +241,10 @@ fun KioskControlPanel(
                     }
                 }
                 false
-            }
+            },
         ) {
             if (tapsLeft in 1..5) {
-                val (boxWidth, boxHeight, boxAlignment) =
+                val [boxWidth, boxHeight, boxAlignment] =
                     when (kioskControlPanelRegion) {
                         KioskControlPanelRegionOption.TOP_LEFT ->
                             Triple(0.5f, 0.5f, Alignment.TopStart)
@@ -263,9 +266,9 @@ fun KioskControlPanel(
                         .fillMaxHeight(boxHeight)
                         .align(boxAlignment)
                         .background(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
                         )
-                        .border(2.dp, MaterialTheme.colorScheme.primary)
+                        .border(2.dp, MaterialTheme.colorScheme.primary),
                 )
             }
         }
@@ -275,12 +278,12 @@ fun KioskControlPanel(
         remember(
             isSticky,
             isLocked,
-            systemSettings.historyIndex,
-            systemSettings.historyStack.size,
+            historyState.canGoBack,
+            historyState.canGoForward,
+            isCurrentWebView,
         ) {
-            val lastIndex = systemSettings.historyStack.lastIndex
-            val canGoForward = systemSettings.historyIndex in 0 until lastIndex
-            val canGoBack = systemSettings.historyIndex in 1..lastIndex
+            val canGoForward = historyState.canGoForward
+            val canGoBack = historyState.canGoBack
 
             mapOf(
                 WebviewControlActionOption.NAVIGATION to
@@ -294,6 +297,7 @@ fun KioskControlPanel(
                                     WebViewNavigation.goBack(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     showDialog = isSticky
                                 },
@@ -303,7 +307,7 @@ fun KioskControlPanel(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_back_24
+                                            R.drawable.baseline_arrow_back_24,
                                         ),
                                     contentDescription =
                                         stringResource(R.string.ui_back),
@@ -321,6 +325,7 @@ fun KioskControlPanel(
                                     WebViewNavigation.goForward(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     showDialog = isSticky
                                 },
@@ -335,7 +340,7 @@ fun KioskControlPanel(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_forward_24
+                                            R.drawable.baseline_arrow_forward_24,
                                         ),
                                     contentDescription =
                                         stringResource(R.string.ui_forward),
@@ -353,6 +358,7 @@ fun KioskControlPanel(
                                 WebViewNavigation.goBack(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 showDialog = isSticky
                             },
@@ -368,6 +374,7 @@ fun KioskControlPanel(
                                 WebViewNavigation.goForward(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 showDialog = isSticky
                             },
@@ -549,7 +556,7 @@ fun KioskControlPanel(
             ) {
                 val scrollState = rememberScrollState()
                 Column(
-                    modifier = Modifier.padding(16.dp).verticalScroll(scrollState)
+                    modifier = Modifier.padding(16.dp).verticalScroll(scrollState),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -566,7 +573,7 @@ fun KioskControlPanel(
                                             1f
                                         } else {
                                             0.5f
-                                        }
+                                        },
                                 ),
                         )
                         IconButton(
@@ -685,7 +692,7 @@ fun KioskControlPanel(
                             onClick = { showDialog = false },
                             colors =
                                 ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
+                                    contentColor = MaterialTheme.colorScheme.error,
                                 ),
                         ) {
                             Text(

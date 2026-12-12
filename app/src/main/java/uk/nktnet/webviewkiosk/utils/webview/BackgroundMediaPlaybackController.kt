@@ -184,7 +184,7 @@ internal class BackgroundMediaPlaybackController(
         withOptionalWebViewFeature(WebViewFeature.DOCUMENT_START_SCRIPT) {
             if (
                 WebViewFeature.isFeatureSupported(
-                    WebViewFeature.DOCUMENT_START_SCRIPT
+                    WebViewFeature.DOCUMENT_START_SCRIPT,
                 )
             ) {
                 WebViewCompat.addDocumentStartJavaScript(
@@ -304,7 +304,7 @@ internal class BackgroundMediaPlaybackController(
         // metadata and notification. Close, navigation and disposal end it.
         if (serviceRequested) {
             BackgroundMediaPlaybackService.updatePlaying(
-                shouldPlay && !pausedByNotification
+                shouldPlay && !pausedByNotification,
             )
         }
     }
@@ -346,7 +346,7 @@ internal class BackgroundMediaPlaybackController(
         currentMediaInfo = info
         if (serviceRequested) {
             BackgroundMediaPlaybackService.updateMediaInfo(
-                currentMediaInfo ?: MediaPlaybackInfo()
+                currentMediaInfo ?: MediaPlaybackInfo(),
             )
         }
     }

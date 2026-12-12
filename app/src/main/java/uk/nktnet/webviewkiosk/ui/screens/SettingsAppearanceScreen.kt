@@ -36,7 +36,7 @@ fun SettingsAppearanceScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -45,7 +45,7 @@ fun SettingsAppearanceScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         ) {
             ThemeSetting()
             FloatingToolbarModeSetting()

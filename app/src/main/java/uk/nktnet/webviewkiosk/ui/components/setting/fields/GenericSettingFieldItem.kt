@@ -59,7 +59,7 @@ fun <T> GenericSettingFieldItem(
                         }
                     },
                 )
-                .padding(top = 8.dp, start = 2.dp, end = 2.dp)
+                .padding(top = 8.dp, start = 2.dp, end = 2.dp),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth(0.9f)) {
@@ -101,7 +101,7 @@ fun <T> GenericSettingFieldItem(
                             R.string.ui_view_setting
                         } else {
                             R.string.ui_edit
-                        }
+                        },
                     ),
                 modifier = Modifier.align(Alignment.CenterEnd),
             )

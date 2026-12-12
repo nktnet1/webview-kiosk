@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.managers
 import android.os.Looper
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,10 +27,18 @@ class RemoteMessageDispatchTest {
     @Test
     fun commandsRunInSubmissionOrderAndFlowObservesCompletedUiWork() = runBlocking {
         val events = mutableListOf<String>()
+        val firstStarted = CompletableDeferred<Unit>()
+        val finishFirst = CompletableDeferred<Unit>()
         val unregister =
             RemoteMessageManager.registerWebViewCommandHandler(
                 canHandle = { true },
-                handle = { command -> events.add("handled:${command.messageId}") },
+                handle = { command ->
+                    if (command.messageId == "first") {
+                        firstStarted.complete(Unit)
+                        finishFirst.await()
+                    }
+                    events.add("handled:${command.messageId}")
+                },
             )
         val collector =
             launch(Dispatchers.Unconfined) {
@@ -45,6 +54,9 @@ class RemoteMessageDispatchTest {
                     Source.UNIFIEDPUSH,
                 )
             }
+            awaitDispatch(firstStarted)
+            assertEquals(emptyList<String>(), events)
+            finishFirst.complete(Unit)
             awaitDispatch(collector)
 
             assertEquals(
@@ -59,6 +71,7 @@ class RemoteMessageDispatchTest {
                 events,
             )
         } finally {
+            finishFirst.complete(Unit)
             unregister()
             collector.cancel()
         }

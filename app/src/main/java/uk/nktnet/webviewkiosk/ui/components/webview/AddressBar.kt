@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -184,6 +185,7 @@ fun AddressBar(
     showAppsDialog: () -> Unit,
     webView: WebView,
     customLoadUrl: (newUrl: String) -> Unit,
+    isCurrentWebView: () -> Boolean,
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -209,13 +211,14 @@ fun AddressBar(
                         context.getString(R.string.ui_page_url),
                         currentUrl,
                     )
-                    .toClipEntry()
+                    .toClipEntry(),
             )
         }
     }
 
     val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
+    val historyState by systemSettings.history.state.collectAsState()
 
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -236,8 +239,8 @@ fun AddressBar(
                         TextRange(
                             start = 0,
                             end = urlBarText.text.length,
-                        )
-                )
+                        ),
+                ),
             )
         }
     }
@@ -253,12 +256,12 @@ fun AddressBar(
     val menuItems: Map<WebviewControlActionOption, @Composable () -> Unit> =
         remember(
             isLocked,
-            systemSettings.historyIndex,
-            systemSettings.historyStack.size,
+            historyState.canGoBack,
+            historyState.canGoForward,
+            isCurrentWebView,
         ) {
-            val lastIndex = systemSettings.historyStack.lastIndex
-            val canGoForward = systemSettings.historyIndex in 0 until lastIndex
-            val canGoBack = systemSettings.historyIndex in 1..lastIndex
+            val canGoForward = historyState.canGoForward
+            val canGoBack = historyState.canGoBack
 
             mapOf(
                 WebviewControlActionOption.NAVIGATION to
@@ -280,6 +283,7 @@ fun AddressBar(
                                     WebViewNavigation.goBack(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     menuExpanded = false
                                 },
@@ -288,12 +292,12 @@ fun AddressBar(
                                     modifier = Modifier.padding(start = 8.dp),
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_back_24
+                                            R.drawable.baseline_arrow_back_24,
                                         ),
                                     contentDescription =
                                         stringResource(
                                             WebviewControlActionOption.BACK
-                                                .displayLabelRes
+                                                .displayLabelRes,
                                         ),
                                 )
                             }
@@ -306,6 +310,7 @@ fun AddressBar(
                                     WebViewNavigation.goForward(
                                         customLoadUrl,
                                         systemSettings,
+                                        isCurrentWebView,
                                     )
                                     menuExpanded = false
                                 },
@@ -314,12 +319,12 @@ fun AddressBar(
                                     modifier = Modifier.padding(end = 8.dp),
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_arrow_forward_24
+                                            R.drawable.baseline_arrow_forward_24,
                                         ),
                                     contentDescription =
                                         stringResource(
                                             WebviewControlActionOption.FORWARD
-                                                .displayLabelRes
+                                                .displayLabelRes,
                                         ),
                                 )
                             }
@@ -334,6 +339,7 @@ fun AddressBar(
                                 WebViewNavigation.goBack(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 menuExpanded = false
                             },
@@ -349,6 +355,7 @@ fun AddressBar(
                                 WebViewNavigation.goForward(
                                     customLoadUrl,
                                     systemSettings,
+                                    isCurrentWebView,
                                 )
                                 menuExpanded = false
                             },
@@ -524,7 +531,7 @@ fun AddressBar(
                     modifier =
                         Modifier.weight(1f).fillMaxHeight().clickable(
                             onClickLabel =
-                                stringResource(R.string.ui_enter_a_replacement_url)
+                                stringResource(R.string.ui_enter_a_replacement_url),
                         ) {
                             pastedOversizedUrl = false
                             replacingOversizedUrl = true
@@ -605,7 +612,7 @@ fun AddressBar(
                             if (urlBarText.text.isNotBlank()) {
                                 submitSearch()
                             }
-                        }
+                        },
                     ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox = { innerTextField ->
@@ -616,7 +623,7 @@ fun AddressBar(
                                 .border(
                                     1.dp,
                                     MaterialTheme.colorScheme.onSurface.copy(
-                                        alpha = 0.5f
+                                        alpha = 0.5f,
                                     ),
                                     RoundedCornerShape(50),
                                 )
@@ -634,12 +641,12 @@ fun AddressBar(
                                             oversizedUrl && pastedOversizedUrl ->
                                                 stringResource(
                                                     R.string
-                                                        .ui_long_url_ready_press_search
+                                                        .ui_long_url_ready_press_search,
                                                 )
                                             oversizedUrl ->
                                                 stringResource(
                                                     R.string
-                                                        .ui_enter_a_replacement_url
+                                                        .ui_enter_a_replacement_url,
                                                 )
                                             else ->
                                                 stringResource(R.string.ui_search)
@@ -713,7 +720,7 @@ fun AddressBar(
             Box(
                 modifier =
                     Modifier.padding(2.dp)
-                        .offset(x = userSettings.addressBarSize.paddingDp / 4)
+                        .offset(x = userSettings.addressBarSize.paddingDp / 4),
             ) {
                 IconButton(
                     onClick = {

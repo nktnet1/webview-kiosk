@@ -65,7 +65,7 @@ class WebViewRequestsTest {
                 "wss://ads.example/socket",
                 "https://frame.example/",
                 "websocket",
-            )
+            ),
         )
 
         binding.dispose(rendererGone = true)
@@ -79,7 +79,7 @@ class WebViewRequestsTest {
                 "wss://ads.example/socket",
                 "https://frame.example/",
                 "websocket",
-            )
+            ),
         )
     }
 
@@ -105,28 +105,28 @@ class WebViewRequestsTest {
                 "wss://ads.example/socket",
                 "https://frame.example/",
                 "websocket",
-            )
+            ),
         )
         assertFalse(
             rules.shouldBlock(
                 "wss://ads.example/socket",
                 "https://top.example/",
                 "websocket",
-            )
+            ),
         )
         assertTrue(
             rules.shouldBlock(
                 "https://beacon.example/report",
                 "https://frame.example/",
                 "ping",
-            )
+            ),
         )
         assertFalse(
             rules.shouldBlock(
                 "https://beacon.example/safe",
                 "https://frame.example/",
                 "ping",
-            )
+            ),
         )
         service.setEnabled(false)
         assertFalse(
@@ -134,7 +134,7 @@ class WebViewRequestsTest {
                 "https://beacon.example/report",
                 "https://frame.example/",
                 "ping",
-            )
+            ),
         )
     }
 
@@ -147,21 +147,21 @@ class WebViewRequestsTest {
                 "https://appassets.androidplatform.net/",
             )) {
             assertFalse(
-                rules.shouldBlock("https://beacon.example/report", source, "ping")
+                rules.shouldBlock("https://beacon.example/report", source, "ping"),
             )
         }
         assertFalse(
-            rules.shouldBlock("file:///private", "https://frame.example/", "ping")
+            rules.shouldBlock("file:///private", "https://frame.example/", "ping"),
         )
         assertFalse(
             rules.shouldBlock(
                 "https://beacon.example/report",
                 "https://frame.example/",
                 "document",
-            )
+            ),
         )
         assertFalse(
-            rules.shouldBlock("x".repeat(8193), "https://frame.example/", "ping")
+            rules.shouldBlock("x".repeat(8193), "https://frame.example/", "ping"),
         )
         rules.disposed = true
         assertFalse(
@@ -169,7 +169,7 @@ class WebViewRequestsTest {
                 "wss://ads.example/socket",
                 "https://frame.example/",
                 "websocket",
-            )
+            ),
         )
     }
 
@@ -193,7 +193,7 @@ class WebViewRequestsTest {
                 "https://scoped.example/report",
                 "https://frame.example",
                 "ping",
-            )
+            ),
         )
     }
 

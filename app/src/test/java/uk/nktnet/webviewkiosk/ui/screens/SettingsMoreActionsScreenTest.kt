@@ -69,7 +69,7 @@ class SettingsMoreActionsScreenTest {
                 navigatorProvider.addNavigator(ComposeNavigator())
                 graph =
                     createGraph(
-                        startDestination = Screen.SettingsMoreActions.route
+                        startDestination = Screen.SettingsMoreActions.route,
                     ) {
                         listOf(
                                 Screen.SettingsMoreActions,
@@ -136,7 +136,7 @@ class SettingsMoreActionsScreenTest {
                 message(R.string.settings_more_action_device_owner) to
                     Screen.SettingsDeviceOwner,
             )
-            .forEach { (label, screen) ->
+            .forEach { [label, screen] ->
                 val button =
                     generateSequence(textNode(label)) { it.parent }
                         .first {

@@ -31,7 +31,7 @@ class BackgroundMediaNotificationTest {
                 Build.VERSION_CODES.P,
                 Build.VERSION_CODES.TIRAMISU,
                 Build.VERSION_CODES.CINNAMON_BUN,
-            ]
+            ],
     )
     fun bufferingStopsClockAndDisplaysLoadingUntilPlaybackResumes() {
         val controller =
@@ -51,7 +51,7 @@ class BackgroundMediaNotificationTest {
                     canSeek = true,
                     canNext = true,
                     speed = 1.25f,
-                )
+                ),
             )
             val loading =
                 MediaPlaybackInfo(
@@ -94,7 +94,7 @@ class BackgroundMediaNotificationTest {
                     durationMs = 180_000,
                     positionMs = 250,
                     canSeek = true,
-                )
+                ),
             )
             BackgroundMediaPlaybackService.updatePlaying(true)
             state = ReflectionHelpers.getField(session, "mPlaybackState")
@@ -117,7 +117,7 @@ class BackgroundMediaNotificationTest {
                     durationMs = 180_000,
                     positionMs = 45_000,
                     canSeek = true,
-                )
+                ),
             )
             state = ReflectionHelpers.getField(session, "mPlaybackState")
             assertEquals(PlaybackState.STATE_BUFFERING, state.state)
@@ -150,7 +150,7 @@ class BackgroundMediaNotificationTest {
                                 canMute = true,
                                 canPrevious = previous,
                                 canNext = next,
-                            )
+                            ),
                         )
                         val previousEnabled = previous || position > 0
                         for (playing in listOf(false, true)) {
@@ -159,19 +159,19 @@ class BackgroundMediaNotificationTest {
                             assertEquals(
                                 Notification.MediaStyle::class.java.name,
                                 notification.extras.getString(
-                                    Notification.EXTRA_TEMPLATE
+                                    Notification.EXTRA_TEMPLATE,
                                 ),
                             )
                             assertEquals(
                                 "Test video",
                                 notification.extras.getString(
-                                    Notification.EXTRA_TITLE
+                                    Notification.EXTRA_TITLE,
                                 ),
                             )
                             assertEquals(
                                 "Test channel",
                                 notification.extras.getString(
-                                    Notification.EXTRA_TEXT
+                                    Notification.EXTRA_TEXT,
                                 ),
                             )
                             val labels =
@@ -209,7 +209,7 @@ class BackgroundMediaNotificationTest {
                                 listOf(1, 2, 3),
                                 notification.extras
                                     .getIntArray(
-                                        Notification.EXTRA_COMPACT_ACTIONS
+                                        Notification.EXTRA_COMPACT_ACTIONS,
                                     )!!
                                     .toList(),
                             )
@@ -217,8 +217,8 @@ class BackgroundMediaNotificationTest {
                             assertNotNull(notification.deleteIntent)
                             assertTrue(
                                 notification.extras.containsKey(
-                                    Notification.EXTRA_MEDIA_SESSION
-                                )
+                                    Notification.EXTRA_MEDIA_SESSION,
+                                ),
                             )
                         }
                     }
@@ -256,7 +256,7 @@ class BackgroundMediaNotificationTest {
                                 canMute = true,
                                 canPrevious = previous,
                                 canNext = next,
-                            )
+                            ),
                         )
                         val previousEnabled = previous || position > 0
                         val state: PlaybackState =
@@ -272,7 +272,7 @@ class BackgroundMediaNotificationTest {
                                 0L,
                         )
                         assertTrue(
-                            state.actions and PlaybackState.ACTION_SEEK_TO != 0L
+                            state.actions and PlaybackState.ACTION_SEEK_TO != 0L,
                         )
                         assertEquals(
                             0L,
@@ -323,7 +323,7 @@ class BackgroundMediaNotificationTest {
                 Build.VERSION_CODES.P,
                 Build.VERSION_CODES.TIRAMISU,
                 Build.VERSION_CODES.CINNAMON_BUN,
-            ]
+            ],
     )
     fun muteStateChangesLabelAndIconWithoutMovingOtherControls() {
         val controller =
@@ -342,7 +342,7 @@ class BackgroundMediaNotificationTest {
                         canMute = true,
                         muted = muted,
                         canNext = true,
-                    )
+                    ),
                 )
                 val actions = service.buildNotification().actions
                 assertEquals(5, actions.size)
@@ -353,7 +353,7 @@ class BackgroundMediaNotificationTest {
                             R.string.notification_background_media_unmute
                         } else {
                             R.string.notification_background_media_mute
-                        }
+                        },
                     ),
                     actions[0].title,
                 )
@@ -373,7 +373,7 @@ class BackgroundMediaNotificationTest {
                 assertFalse(
                     state.customActions.any {
                         it.action.endsWith("MEDIA_NEXT_UNAVAILABLE")
-                    }
+                    },
                 )
                 assertEquals(R.drawable.media_close, actions.last().icon)
             }

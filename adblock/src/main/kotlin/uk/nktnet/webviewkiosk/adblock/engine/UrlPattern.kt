@@ -38,7 +38,7 @@ internal fun normalizedHost(value: String, allowPrefix: Boolean = false): String
                 })
                 .split('.')
         if (
-            labels.withIndex().any { (index, label) ->
+            labels.withIndex().any { [index, label] ->
                 label.isEmpty() ||
                     label.length > 63 ||
                     label.startsWith('-') ||
@@ -328,7 +328,7 @@ internal data class UrlPattern(
             // request.
             if (
                 !budget.consume(
-                    (url.length + 1) * maxOf(1, pattern.programSize() / 4)
+                    (url.length + 1) * maxOf(1, pattern.programSize() / 4),
                 )
             ) {
                 return false

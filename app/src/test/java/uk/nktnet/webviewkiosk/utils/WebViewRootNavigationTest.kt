@@ -102,7 +102,7 @@ class WebViewRootNavigationTest {
         assertFalse(
             navController.currentBackStack.value.any {
                 it.destination.route == Screen.AdminRestrictionsChanged.route
-            }
+            },
         )
     }
 

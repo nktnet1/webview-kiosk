@@ -35,7 +35,7 @@ fun AllowNotificationsSetting() {
                     notificationPermission.available -> ""
                     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ->
                         context.getString(
-                            R.string.ui_notifications_disabled_in_android_settings
+                            R.string.ui_notifications_disabled_in_android_settings,
                         )
                     else -> context.getString(R.string.ui_no_permission)
                 }

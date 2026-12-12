@@ -16,8 +16,8 @@ class ScriptletSuffixesTest {
         val stream =
             checkNotNull(
                 javaClass.getResourceAsStream(
-                    "/okhttp3/internal/publicsuffix/PublicSuffixDatabase.list"
-                )
+                    "/okhttp3/internal/publicsuffix/PublicSuffixDatabase.list",
+                ),
             )
         DataInputStream(stream).use { input ->
             fun readList(): String {

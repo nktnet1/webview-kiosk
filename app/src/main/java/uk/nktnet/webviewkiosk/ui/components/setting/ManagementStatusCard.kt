@@ -53,7 +53,7 @@ fun ManagementStatusCard(
         shape = RoundedCornerShape(16.dp),
         colors =
             CardDefaults.outlinedCardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -97,8 +97,8 @@ fun ManagementStatusCard(
                                 R.string.ui_dhizuku
                             } else {
                                 R.string.ui_management_native
-                            }
-                        )
+                            },
+                        ),
                     )
                 }
                 ManagementBadge(stringResource(status.userType.displayLabelRes))
@@ -106,7 +106,7 @@ fun ManagementStatusCard(
             Spacer(Modifier.height(12.dp))
             Text(
                 stringResource(
-                    policyReason ?: R.string.ui_management_lock_task_available
+                    policyReason ?: R.string.ui_management_lock_task_available,
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color =

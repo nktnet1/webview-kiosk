@@ -24,7 +24,7 @@ fun AllowMicrophoneSetting() {
     val userSettings = UserSettings(context)
     val settingKey = UserSettingsKeys.Device.ALLOW_MICROPHONE
 
-    val (permissionState, requestPermission) =
+    val [permissionState, requestPermission] =
         rememberPermissionState(Manifest.permission.RECORD_AUDIO)
 
     BooleanSettingFieldItem(

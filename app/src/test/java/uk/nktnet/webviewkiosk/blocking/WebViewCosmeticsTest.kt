@@ -20,7 +20,7 @@ class WebViewCosmeticsTest {
                 listOf(
                     CosmeticProcedure(".advert", remove = true),
                     CosmeticProcedure(".banner", text = "Sponsored", upward = 2),
-                )
+                ),
             )
         val removal = serialized.getJSONObject(0)
         assertEquals(".advert", removal.getString("selector"))
@@ -36,8 +36,8 @@ class WebViewCosmeticsTest {
                             "#ad",
                             style = "height: 1px !important",
                             upwardSelector = null,
-                        )
-                    )
+                        ),
+                    ),
                 )
                 .getJSONObject(0)
         assertEquals("height: 1px !important", style.getString("style"))
@@ -59,19 +59,19 @@ class WebViewCosmeticsTest {
     @Test
     fun rejectsCrossOriginAndPrivateAssetQueries() {
         assertNull(
-            WebViewCosmetics.parseQuery(query(), Uri.parse("https://other.example"))
+            WebViewCosmetics.parseQuery(query(), Uri.parse("https://other.example")),
         )
         assertNull(
             WebViewCosmetics.parseQuery(
                 query(),
                 Uri.parse("http://publisher.example"),
-            )
+            ),
         )
         assertNull(
             WebViewCosmetics.parseQuery(
                 query(),
                 Uri.parse("https://publisher.example:8443"),
-            )
+            ),
         )
         assertNull(WebViewCosmetics.parseQuery(query(), Uri.parse("null")))
         for (url in
@@ -96,7 +96,7 @@ class WebViewCosmeticsTest {
                     .put("classes", JSONArray(List(257) { "ad" }))
                     .toString(),
                 origin,
-            )
+            ),
         )
         assertNull(
             WebViewCosmetics.parseQuery(
@@ -104,7 +104,7 @@ class WebViewCosmeticsTest {
                     .put("classes", JSONArray().put("a".repeat(129)))
                     .toString(),
                 origin,
-            )
+            ),
         )
         assertNull(
             WebViewCosmetics.parseQuery(
@@ -112,7 +112,7 @@ class WebViewCosmeticsTest {
                     .put("classes", JSONArray().put(JSONObject()))
                     .toString(),
                 origin,
-            )
+            ),
         )
     }
 

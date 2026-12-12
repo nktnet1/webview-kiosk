@@ -52,13 +52,13 @@ class UiStringResourcesTest {
         assertEquals(
             "Content blocking is disabled. The settings below will not take effect.",
             context.getString(
-                R.string.ui_content_blocking_is_disabled_the_settings_below_will_n
+                R.string.ui_content_blocking_is_disabled_the_settings_below_will_n,
             ),
         )
         assertEquals(
             "This list is too large to edit inline. Choose a replacement text file instead.",
             context.getString(
-                R.string.ui_this_list_is_too_large_to_edit_inline_choose_a_replace
+                R.string.ui_this_list_is_too_large_to_edit_inline_choose_a_replace,
             ),
         )
         assertEquals(
@@ -68,7 +68,7 @@ class UiStringResourcesTest {
         assertEquals(
             "(disabled in Android settings)",
             context.getString(
-                R.string.ui_notifications_disabled_in_android_settings
+                R.string.ui_notifications_disabled_in_android_settings,
             ),
         )
     }
@@ -235,7 +235,7 @@ class UiStringResourcesTest {
         assertEquals(
             "e.g. document.body.style.backgroundColor = 'green';",
             context.getString(
-                R.string.ui_e_g_document_body_style_backgroundcolor_green
+                R.string.ui_e_g_document_body_style_backgroundcolor_green,
             ),
         )
     }

@@ -90,12 +90,15 @@ internal object ResponseScriptlets {
                     val options = args.drop(2).chunked(2)
                     if (
                         options.map { it[0] }.distinct().size != options.size ||
-                            options.any { (key, value) ->
+                            options.any { [key, optionValue] ->
                                 when (key) {
                                     "propsToMatch" ->
-                                        value.isNotEmpty() &&
-                                            !ScriptletParser.requestMatch(value)
-                                    "stackToMatch" -> !ScriptletParser.pattern(value)
+                                        optionValue.isNotEmpty() &&
+                                            !ScriptletParser.requestMatch(
+                                                optionValue,
+                                            )
+                                    "stackToMatch" ->
+                                        !ScriptletParser.pattern(optionValue)
                                     else -> true
                                 }
                             }
@@ -216,7 +219,7 @@ internal object ResponseScriptlets {
         }
         var stage = ""
         var mode = ""
-        for ((key, item) in pairs) {
+        for ([key, item] in pairs) {
             when (key) {
                 "runAt" ->
                     stage =
@@ -300,10 +303,10 @@ internal object ResponseScriptlets {
             depth <= 16 &&
                 when (element) {
                     is JsonObject ->
-                        element.all { (name, value) ->
+                        element.all { [name, propertyValue] ->
                             name !in
                                 setOf("__proto__", "prototype", "constructor") &&
-                                bounded(value, depth + 1)
+                                bounded(propertyValue, depth + 1)
                         }
                     is JsonArray -> element.all { bounded(it, depth + 1) }
                     else -> true

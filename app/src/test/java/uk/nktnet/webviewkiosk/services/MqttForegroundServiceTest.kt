@@ -57,6 +57,8 @@ import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.historyIndex
+import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundClearHistoryCommand
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsRequest
@@ -143,7 +145,7 @@ class MqttForegroundServiceTest {
                     "toString" -> "ServiceTestMqttClient"
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT operation: ${method.name}"
+                            "Unexpected MQTT operation: ${method.name}",
                         )
                 }
             } as Mqtt5AsyncClient
@@ -162,8 +164,8 @@ class MqttForegroundServiceTest {
         pollReadGates.values.forEach { it.release.countDown() }
         observedPollJobs.forEach(::awaitPollCompletion)
         awaitSubscriptions(0)
-        savedMqttFields.forEach { (name, value) ->
-            mqttField(name).set(MqttManager, value)
+        savedMqttFields.forEach { [name, savedValue] ->
+            mqttField(name).set(MqttManager, savedValue)
         }
         ToastManager.cancel()
     }
@@ -267,7 +269,7 @@ class MqttForegroundServiceTest {
         assertNotNull(notification.contentIntent)
         val manager = context.getSystemService(NotificationManager::class.java)
         assertNotNull(
-            manager.getNotificationChannel(CustomNotificationChannel.MqttService.ID)
+            manager.getNotificationChannel(CustomNotificationChannel.MqttService.ID),
         )
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
         assertTrue(hasScreenReceiver())
@@ -412,7 +414,7 @@ class MqttForegroundServiceTest {
                                 UserSettingsKeys.WebContent.HOME_URL,
                                 "https://example.com/remote",
                             )
-                        }
+                        },
                     ),
             )
         val received =
@@ -734,7 +736,7 @@ class MqttForegroundServiceTest {
                     "toString" -> "ServiceTestPublishBuilder"
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT builder operation: ${method.name}"
+                            "Unexpected MQTT builder operation: ${method.name}",
                         )
                 }
             }

@@ -132,7 +132,7 @@ class PdfSourceRequestTest {
             isPdfSourceNavigation(
                 token,
                 "$base/other?wk_pdf_token=$token&wk_pdf_url=${Uri.encode(sourceUrl)}",
-            )
+            ),
         )
         assertFalse(isPdfSourceNavigation("missing", sourceUrl))
     }
@@ -216,7 +216,7 @@ class PdfSourceRequestTest {
             incoming.add(
                 listOf("Range", "If-Range", "Accept", "User-Agent").associateWith {
                     exchange.requestHeaders.getFirst(it)
-                }
+                },
             )
             respond(exchange, 206, "PDF bytes", "Content-Range" to "bytes 2-10/20")
         }
@@ -304,7 +304,7 @@ class PdfSourceRequestTest {
         assertTrue(
             response.responseHeaders.keys.none {
                 it.equals("Set-Cookie", ignoreCase = true)
-            }
+            },
         )
         assertEquals(
             "preserved",
@@ -452,7 +452,7 @@ class PdfSourceRequestTest {
         assertTrue(
             response.responseHeaders.keys.none {
                 it.equals("Set-Cookie", ignoreCase = true)
-            }
+            },
         )
         cookies.setAcceptCookie(true)
         assertEquals("session=kept", cookies.getCookie(remote))
@@ -598,7 +598,7 @@ class PdfSourceRequestTest {
             val forwardedAuthorization = CopyOnWriteArrayList<String?>()
             secondServer.createContext("/final.pdf") { exchange ->
                 forwardedAuthorization.add(
-                    exchange.requestHeaders.getFirst("Authorization")
+                    exchange.requestHeaders.getFirst("Authorization"),
                 )
                 respond(exchange, 200, "redirected PDF")
             }
@@ -1574,7 +1574,7 @@ class PdfSourceRequestTest {
         assertStatus(200, load(token, documentUrl = clean))
         assertEquals(listOf("/entry?keep=%2f", "/final.pdf?id=7"), requests)
         engine.replace(
-            listOf($$"*$removeparam=track\n@@|$$remote/entry$removeparam=track")
+            listOf($$"*$removeparam=track\n@@|$$remote/entry$removeparam=track"),
         )
         requests.clear()
         assertStatus(200, load(token, documentUrl = clean))
@@ -1642,7 +1642,7 @@ class PdfSourceRequestTest {
     @Suppress("UNCHECKED_CAST")
     private fun sources(): MutableMap<String, Any> =
         Class.forName(
-                "uk.nktnet.webviewkiosk.utils.webview.handlers.HandlePdfSourceRequestKt"
+                "uk.nktnet.webviewkiosk.utils.webview.handlers.HandlePdfSourceRequestKt",
             )
             .getDeclaredField("registeredPdfSources")
             .apply { isAccessible = true }
@@ -1665,7 +1665,7 @@ class PdfSourceRequestTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun pendingAuthentication(
-        source: Any
+        source: Any,
     ): MutableMap<Any, HttpAuthRequest> =
         source.javaClass
             .getDeclaredField("pendingAuthentication")
@@ -1738,7 +1738,8 @@ class PdfSourceRequestTest {
         vararg headers: Pair<String, String>,
     ) {
         exchange.responseHeaders["Content-Type"] = "application/pdf"
-        for ((name, value) in headers) exchange.responseHeaders[name] = value
+        for ([name, headerValue] in headers) exchange.responseHeaders[name] =
+            headerValue
         val bytes = body.toByteArray()
         exchange.sendResponseHeaders(code, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }

@@ -31,7 +31,7 @@ class BlockPageUtilsTest {
 
         assertTrue(isBlockedUrl("https://example.com/denied", blacklist, whitelist))
         assertFalse(
-            isBlockedUrl("https://example.com/allowed/page", blacklist, whitelist)
+            isBlockedUrl("https://example.com/allowed/page", blacklist, whitelist),
         )
         assertFalse(isBlockedUrl("https://other.example/", blacklist, whitelist))
         assertFalse(isBlockedUrl("https://example.com/", emptyList(), emptyList()))
@@ -82,18 +82,18 @@ class BlockPageUtilsTest {
                 "https://example.com/" + "a".repeat(6000) + "!",
                 emptyList(),
                 listOf("(a+)+$"),
-            )
+            ),
         )
         assertTrue(
             System.nanoTime() - start <
-                java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+                java.util.concurrent.TimeUnit.SECONDS.toNanos(2),
         )
     }
 
     @Test
     fun invalidRegexHasDistinctBlockPageCause() {
         val url = "https://example.com/"
-        for ((blacklist, whitelist) in
+        for ([blacklist, whitelist] in
             listOf(
                 listOf("(") to emptyList(),
                 listOf("example") to listOf("("),
@@ -102,7 +102,7 @@ class BlockPageUtilsTest {
             assertEquals(BlockCause.URL_REGEX_ERROR, cause)
             assertTrue(
                 blockedPageHtml(settings, url, cause!!)
-                    .contains("<p>${BlockCause.URL_REGEX_ERROR.label}</p>")
+                    .contains("<p>${BlockCause.URL_REGEX_ERROR.label}</p>"),
             )
         }
     }
@@ -114,7 +114,7 @@ class BlockPageUtilsTest {
                 "https://example.com/allowed",
                 listOf("("),
                 listOf("/allowed"),
-            )
+            ),
         )
     }
 
@@ -133,7 +133,7 @@ class BlockPageUtilsTest {
         )
         assertNull(
             getBlockInfo("https://other.invalid", blacklist, emptyList(), settings)
-                .second
+                .second,
         )
     }
 
@@ -153,7 +153,7 @@ class BlockPageUtilsTest {
                     emptyList(),
                     settings,
                 )
-                .second
+                .second,
         )
     }
 
@@ -183,7 +183,7 @@ class BlockPageUtilsTest {
         assertTrue(viewerUrl.length > MAX_NAVIGATION_URL_LENGTH)
         assertFalse(isInvalidNavigationUrl(viewerUrl))
         assertNull(
-            getBlockInfo(viewerUrl, emptyList(), emptyList(), settings).second
+            getBlockInfo(viewerUrl, emptyList(), emptyList(), settings).second,
         )
         assertEquals(target, resolve(viewerUrl))
 
@@ -191,7 +191,7 @@ class BlockPageUtilsTest {
         assertTrue(isInvalidNavigationUrl(pdf(tooLong)))
         assertNull(resolve(pdf(tooLong)))
         assertTrue(
-            isInvalidNavigationUrl(viewerUrl.replace("pdf-dummy", "pdf-dummy-evil"))
+            isInvalidNavigationUrl(viewerUrl.replace("pdf-dummy", "pdf-dummy-evil")),
         )
     }
 
@@ -253,8 +253,8 @@ class BlockPageUtilsTest {
         assertFalse(isInvalidNavigationUrl("data:text/plain,hello world"))
         assertFalse(
             isInvalidNavigationUrl(
-                "data:text/plain," + "a".repeat(MAX_NAVIGATION_URL_LENGTH + 1)
-            )
+                "data:text/plain," + "a".repeat(MAX_NAVIGATION_URL_LENGTH + 1),
+            ),
         )
     }
 
@@ -299,7 +299,7 @@ class BlockPageUtilsTest {
         }
         assertEquals(257, rules.cachedRuleCount)
         assertTrue(
-            rules === UrlRegexMatcher.forRules(blacklist.toList(), emptyList())
+            rules === UrlRegexMatcher.forRules(blacklist.toList(), emptyList()),
         )
         for (pattern in blacklist) {
             assertEquals(
@@ -309,7 +309,7 @@ class BlockPageUtilsTest {
         }
         assertEquals(257, rules.cachedRuleCount)
         assertFalse(
-            rules === UrlRegexMatcher.forRules(blacklist.dropLast(1), emptyList())
+            rules === UrlRegexMatcher.forRules(blacklist.dropLast(1), emptyList()),
         )
     }
 
@@ -419,12 +419,12 @@ class BlockPageUtilsTest {
     fun recognizesOnlyTheExactInternalPdfViewerOriginAndPath() {
         val query = "?wk_pdf_url=https%3A%2F%2Fexample.com%2Freport.pdf"
         assertTrue(
-            isPdfViewerUrl(Uri.parse("${Constants.PDF_JS_ASSETS_DUMMY_URL}$query"))
+            isPdfViewerUrl(Uri.parse("${Constants.PDF_JS_ASSETS_DUMMY_URL}$query")),
         )
         assertTrue(
             isPdfViewerUrl(
-                Uri.parse("${Constants.PDF_JS_ASSETS_DUMMY_URL}:443/$query")
-            )
+                Uri.parse("${Constants.PDF_JS_ASSETS_DUMMY_URL}:443/$query"),
+            ),
         )
         val impostors =
             listOf(

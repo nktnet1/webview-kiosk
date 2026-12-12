@@ -110,6 +110,31 @@ gradle.beforeProject { project ->
                     )
                 }
                 if (!engine) {
+                    // KSP resolves processors and its analysis engine separately
+                    // from Android compile and runtime classpaths. Resolve the
+                    // actual task inputs so the plugin selects all versions and
+                    // variants, including release and smokeRelease for lint.
+                    def kspPlugin = project.plugins.findPlugin('com.google.devtools.ksp')
+                    if (kspPlugin != null) {
+                        def kspTaskType = kspPlugin.class.classLoader.loadClass(
+                            'com.google.devtools.ksp.gradle.KspAATask'
+                        )
+                        def kspTasks = project.tasks.withType(kspTaskType)
+                        if (kspTasks.isEmpty()) {
+                            throw new GradleException('KSP is applied but no processing tasks were found')
+                        }
+                        kspTasks.each { kspTask ->
+                            def processors = kspTask.kspConfig.processorClasspath.files
+                            def compiler = kspTask.kspClasspath.files
+                            if (compiler.isEmpty()) {
+                                throw new GradleException("Missing KSP engine for ${kspTask.path}")
+                            }
+                            logger.lifecycle(
+                                "Resolved ${kspTask.path}: ${processors.size()} processor files, " +
+                                "${compiler.size()} engine files"
+                            )
+                        }
+                    }
                     def libraries = project.extensions
                         .getByType(VersionCatalogsExtension).named('libs')
                     def kotlinVersion = libraries.findVersion('kotlin').get().requiredVersion

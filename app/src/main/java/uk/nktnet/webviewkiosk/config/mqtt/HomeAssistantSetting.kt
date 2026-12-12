@@ -69,7 +69,7 @@ data class HomeAssistantSetting(
                             } else {
                                 context.resources.getStringArray(values).toList()
                             },
-                        )
+                        ),
                     )
                 }
             }

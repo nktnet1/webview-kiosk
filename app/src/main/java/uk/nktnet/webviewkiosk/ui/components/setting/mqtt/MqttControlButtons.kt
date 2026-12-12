@@ -87,7 +87,7 @@ fun MqttControlButtons() {
                         text = stringResource(R.string.ui_status),
                         style =
                             MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
                             ),
                         color = MaterialTheme.colorScheme.onBackground,
                     )
@@ -115,7 +115,7 @@ fun MqttControlButtons() {
                                         context,
                                         context.getString(
                                             R.string
-                                                .ui_mqtt_disconnected_successfully
+                                                .ui_mqtt_disconnected_successfully,
                                         ),
                                     )
                                 },
@@ -158,7 +158,7 @@ fun MqttControlButtons() {
                                     ToastManager.show(
                                         context,
                                         context.getString(
-                                            R.string.ui_restarted_successfully
+                                            R.string.ui_restarted_successfully,
                                         ),
                                     )
                                 },
@@ -237,7 +237,7 @@ fun MqttControlButtons() {
                                 ToastManager.show(
                                     context,
                                     context.getString(
-                                        R.string.ui_mqtt_connected_successfully
+                                        R.string.ui_mqtt_connected_successfully,
                                     ),
                                 )
                             },

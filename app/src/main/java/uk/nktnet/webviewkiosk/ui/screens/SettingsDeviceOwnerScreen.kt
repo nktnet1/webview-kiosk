@@ -93,7 +93,7 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -102,7 +102,7 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         ) {
             ManagementStatusCard(deviceOwnerStatus, hasOwnerPermission, capabilities)
 
@@ -199,7 +199,7 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
             LockTaskFeatureSystemInfoSetting(disabledReason = featureReason)
             LockTaskFeatureKeyguardSetting(disabledReason = featureReason)
             LockTaskFeatureBlockActivityStartInTaskSetting(
-                disabledReason = blockActivityReason
+                disabledReason = blockActivityReason,
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -253,7 +253,7 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                                         DeviceOwnerManager.getCapabilities(context)
                                     hasOwnerPermission =
                                         DeviceOwnerManager.hasOwnerPermission(
-                                            context
+                                            context,
                                         )
                                 },
                             )
@@ -305,8 +305,8 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                         stringResource(
                             R.string.ui_confirm_remove_device_owner,
                             stringResource(R.string.app_name),
-                        )
-                    )
+                        ),
+                    ),
                 )
             },
             confirmButton = {
@@ -332,7 +332,7 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                         hasOwnerPermission =
                             DeviceOwnerManager.hasOwnerPermission(context)
                         capabilities = DeviceOwnerManager.getCapabilities(context)
-                    }
+                    },
                 ) {
                     Text(
                         stringResource(R.string.ui_deactivate),
@@ -344,7 +344,7 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                 TextButton(
                     onClick = {
                         showDeviceOwnerRemovalDialog = false
-                    }
+                    },
                 ) {
                     Text(stringResource(R.string.ui_cancel))
                 }

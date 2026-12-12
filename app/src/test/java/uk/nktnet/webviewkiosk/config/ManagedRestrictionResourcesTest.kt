@@ -104,7 +104,7 @@ class ManagedRestrictionResourcesTest {
                                 androidNamespace,
                                 "entries",
                                 0,
-                            )
+                            ),
                         )
                         .toList(),
                 )
@@ -116,7 +116,7 @@ class ManagedRestrictionResourcesTest {
                                 androidNamespace,
                                 "entryValues",
                                 0,
-                            )
+                            ),
                         )
                         .toList(),
                 )

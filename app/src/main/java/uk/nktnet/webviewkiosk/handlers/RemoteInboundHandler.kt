@@ -75,7 +75,8 @@ object RemoteInboundHandler {
                 )
             }
             is InboundClearHistoryCommand -> {
-                WebViewNavigation.clearHistory(systemSettings)
+                systemSettings.history.awaitReady()
+                WebViewNavigation.clearHistory(systemSettings).await()
             }
             is InboundClearCacheCommand -> {
                 WebViewStartup.awaitReady(context.applicationContext)
@@ -92,7 +93,7 @@ object RemoteInboundHandler {
                             context,
                             context.getString(
                                 R.string
-                                    .settings_more_action_toast_cache_clear_failed
+                                    .settings_more_action_toast_cache_clear_failed,
                             ),
                         )
                         Log.e(
@@ -127,7 +128,7 @@ object RemoteInboundHandler {
                         context,
                         context.getString(
                             R.string
-                                .ui_cannot_lock_device_without_device_owner_privileges
+                                .ui_cannot_lock_device_without_device_owner_privileges,
                         ),
                     )
                 }
@@ -143,7 +144,7 @@ object RemoteInboundHandler {
                         context,
                         context.getString(
                             R.string
-                                .ui_cannot_execute_notify_command_notifications_disabled_i
+                                .ui_cannot_execute_notify_command_notifications_disabled_i,
                         ),
                     )
                 }
@@ -152,13 +153,14 @@ object RemoteInboundHandler {
                 try {
                     if (setMediaVolumePercentage(context, command.data.volume)) {
                         MqttManager.publishVolumeChangedEvent(
-                            getMediaVolumePercentage(context)
+                            getMediaVolumePercentage(context),
                         )
                     } else {
                         ToastManager.show(
                             context,
                             context.getString(
-                                R.string.ui_cannot_change_media_volume_on_this_device
+                                R.string
+                                    .ui_cannot_change_media_volume_on_this_device,
                             ),
                         )
                     }
@@ -214,12 +216,17 @@ object RemoteInboundHandler {
         }
     }
 
-    fun handleInboundMqttRequest(
+    suspend fun handleInboundMqttRequest(
         context: Context,
-        request: InboundRequestMessage,
+        delivery: RemoteMessageManager.RemoteMessage<InboundRequestMessage>,
     ) {
+        val request = delivery.message
+        val session = delivery.mqttRequestSession
+        if (!MqttManager.isRequestSessionCurrent(session)) {
+            return
+        }
         try {
-            processInboundMqttRequest(context, request)
+            processInboundMqttRequest(context, request, session)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -232,7 +239,8 @@ object RemoteInboundHandler {
                         correlationData = request.correlationData,
                         payloadStr = request.toString(),
                         error = e.message ?: "Failed to handle MQTT request.",
-                    )
+                    ),
+                    session,
                 )
             } catch (responseError: CancellationException) {
                 throw responseError
@@ -246,9 +254,10 @@ object RemoteInboundHandler {
         }
     }
 
-    private fun processInboundMqttRequest(
+    private suspend fun processInboundMqttRequest(
         context: Context,
         request: InboundRequestMessage,
+        session: MqttManager.RequestSession?,
     ) {
         val userSettings = UserSettings(context)
         when (request) {
@@ -256,16 +265,18 @@ object RemoteInboundHandler {
                 MqttManager.publishStatusResponse(
                     request,
                     getStatus(context),
+                    session,
                 )
             }
             is InboundSettingsRequest -> {
                 val settings = userSettings.exportJson()
-                MqttManager.publishSettingsResponse(request, settings)
+                MqttManager.publishSettingsResponse(request, settings, session)
             }
             is InboundSystemInfoRequest -> {
                 MqttManager.publishSystemInfoResponse(
                     request,
                     getSystemInfo(context),
+                    session,
                 )
             }
             is InboundLaunchablePackagesRequest -> {
@@ -276,6 +287,7 @@ object RemoteInboundHandler {
                             request.data.filterLockTaskPermitted,
                         )
                         .sorted(),
+                    session,
                 )
             }
             is InboundLockTaskPackagesRequest -> {
@@ -283,6 +295,7 @@ object RemoteInboundHandler {
                     MqttManager.publishLockTaskPermittedPackagesResponse(
                         request,
                         AppFlowManager.getLockTaskPackageNames(context).sorted(),
+                        session,
                     )
                 }
             }
@@ -290,10 +303,10 @@ object RemoteInboundHandler {
                 ToastManager.show(
                     context,
                     context.getString(
-                        R.string.ui_mqtt_invalid_request_see_debug_logs
+                        R.string.ui_mqtt_invalid_request_see_debug_logs,
                     ),
                 )
-                MqttManager.publishErrorResponse(request)
+                MqttManager.publishErrorResponse(request, session)
             }
         }
     }

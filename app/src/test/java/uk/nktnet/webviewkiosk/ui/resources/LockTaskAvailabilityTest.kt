@@ -20,7 +20,7 @@ class LockTaskAvailabilityTest {
 
     @Test
     fun unsupportedVersionsExplainTheMinimumVersionEvenWithoutOwnerAccess() {
-        for ((minimum, message) in
+        for ([minimum, message] in
             listOf(
                 Build.VERSION_CODES.O to R.string.ui_lock_task_requires_android_8,
                 Build.VERSION_CODES.P to R.string.ui_lock_task_requires_android_9,
@@ -63,7 +63,7 @@ class LockTaskAvailabilityTest {
                 nativeOwner,
                 hasOwnerPermission = true,
                 policyAccess = true,
-            )
+            ),
         )
     }
 
@@ -123,7 +123,7 @@ class LockTaskAvailabilityTest {
                     nativeOwner.copy(userType = scope),
                     hasOwnerPermission = true,
                     policyAccess = true,
-                )
+                ),
             )
         }
     }

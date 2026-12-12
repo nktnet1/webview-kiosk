@@ -41,6 +41,10 @@ See [docs/README.md](../docs/README.md) for site development.
 
 ## Android Studio inspections
 
+The root Gradle project marks the website directory (`docs/`) as excluded in
+the IDE project model. Sync the project with Gradle to pick up the exclusion. The
+`adblock/docs/` documentation remains part of the IDE project.
+
 Use Australian English (`en-AU`) in documentation and user-facing strings.
 Select the project-level **WebviewKiosk** profile under **Editor > Inspections**
 and again in **Code > Inspect Code**. Use a Git-tracked or Git-ignored-excluding

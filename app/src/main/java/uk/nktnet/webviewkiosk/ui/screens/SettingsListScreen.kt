@@ -97,7 +97,7 @@ fun SettingsListScreen(navController: NavController) {
                         8.dp
                     } else {
                         0.dp
-                    }
+                    },
                 ),
         ) {
             if (query.isBlank()) {
@@ -122,7 +122,7 @@ fun SettingsListScreen(navController: NavController) {
             } else {
                 groupSettingsSearchResults(results).forEachIndexed {
                     index,
-                    (section, matches) ->
+                    [section, matches] ->
                     val sectionTopPadding =
                         if (index == 0) {
                             12.dp
@@ -133,7 +133,7 @@ fun SettingsListScreen(navController: NavController) {
                         Column(
                             modifier =
                                 Modifier.fillMaxWidth()
-                                    .padding(top = sectionTopPadding)
+                                    .padding(top = sectionTopPadding),
                         ) {
                             if (index > 0) {
                                 HorizontalDivider(
@@ -181,7 +181,7 @@ private fun SettingsSearchField(
         singleLine = true,
         textStyle =
             MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -232,7 +232,7 @@ private fun SettingsSearchResultRow(
     result: SettingsSearchResult,
     onClick: () -> Unit,
 ) {
-    val (iconRes, descriptionRes) =
+    val [iconRes, descriptionRes] =
         when (result.kind) {
             SettingsSearchResultKind.SETTING ->
                 R.drawable.baseline_settings_24 to

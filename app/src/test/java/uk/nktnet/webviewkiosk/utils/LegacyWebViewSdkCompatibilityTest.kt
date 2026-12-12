@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
             Build.VERSION_CODES.LOLLIPOP,
             Build.VERSION_CODES.LOLLIPOP_MR1,
             Build.VERSION_CODES.M,
-        ]
+        ],
 )
 class LegacyWebViewSdkCompatibilityTest {
     @Test

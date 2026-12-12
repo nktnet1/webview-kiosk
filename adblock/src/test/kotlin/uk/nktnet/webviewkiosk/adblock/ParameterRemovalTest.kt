@@ -85,7 +85,7 @@ class ParameterRemovalTest {
                 $$"*$removeparam=/^utm_/i\n" +
                     $$"*$removeparam=/^ref=hello world$/\n" +
                     $$"*$removeparam=/^code=[0-9]{2\\,3}$/\n" +
-                    $$"*$removeparam=/^plus=a\\+b$/"
+                    $$"*$removeparam=/^plus=a\\+b$/",
             )
         assertEquals(0, engine.unsupportedRuleCount())
         assertEquals(
@@ -154,7 +154,7 @@ class ParameterRemovalTest {
                 listOf($$"*$removeparam=/^[ab]=/", $$"@@*$removeparam=a") to
                     "https://site.example/?c=3",
             )
-        for ((rules, expected) in cases) {
+        for ([rules, expected] in cases) {
             for (ordered in listOf(rules, rules.reversed())) {
                 assertEquals(
                     ordered.toString(),
@@ -171,7 +171,7 @@ class ParameterRemovalTest {
             engine(
                 $$"||site.example/path$doc,removeparam=track,domain=site.example," +
                     "~third-party,method=GET\n" +
-                    $$"||site.example/other$script,removeparam=track"
+                    $$"||site.example/other$script,removeparam=track",
             )
         val url = "https://site.example/path?track=1&keep=2"
         assertEquals("https://site.example/path?keep=2", clean(engine, url))
@@ -204,7 +204,7 @@ class ParameterRemovalTest {
         val engine =
             engine(
                 $$"/site\\.example\\/path/$removeparam=/^track=[0-9]$/,_\n" +
-                    $$"/ad-$removeparam=/^foo=bar\\d$/,_"
+                    $$"/ad-$removeparam=/^foo=bar\\d$/,_",
             )
         assertEquals(0, engine.unsupportedRuleCount())
         assertEquals(

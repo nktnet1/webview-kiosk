@@ -82,13 +82,13 @@ class ContentBlockingSettingsTest {
             preferences.edit().putBoolean(key, !managed).commit()
             shadowOf(restrictions)
                 .setApplicationRestrictions(
-                    Bundle().apply { putBoolean(key, managed) }
+                    Bundle().apply { putBoolean(key, managed) },
                 )
             assertTrue(settings.isRestricted(key))
             assertEquals(managed, settings.enableContentBlocking)
             settings.enableContentBlocking = !managed
             assertTrue(
-                settings.importJson(JSONObject().put(key, !managed).toString())
+                settings.importJson(JSONObject().put(key, !managed).toString()),
             )
             assertEquals(managed, settings.enableContentBlocking)
             assertEquals(managed, settings.exportJson().getBoolean(key))
@@ -129,7 +129,7 @@ class ContentBlockingSettingsTest {
                     "https://site.example",
                     "other",
                     "GET",
-                )
+                ),
             )
 
             settings.enableContentBlocking = false
@@ -144,7 +144,7 @@ class ContentBlockingSettingsTest {
                     "https://site.example",
                     "other",
                     "GET",
-                )
+                ),
             )
             assertTrue(
                 service
@@ -153,7 +153,7 @@ class ContentBlockingSettingsTest {
                         listOf("sponsor"),
                         emptyList(),
                     )
-                    .isEmpty()
+                    .isEmpty(),
             )
             assertTrue(store.list().single { it.id == list.id }.enabled)
 
@@ -164,10 +164,10 @@ class ContentBlockingSettingsTest {
 
             shadowOf(restrictions)
                 .setApplicationRestrictions(
-                    Bundle().apply { putBoolean(key, false) }
+                    Bundle().apply { putBoolean(key, false) },
                 )
             context.sendBroadcast(
-                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
             )
             shadowOf(Looper.getMainLooper()).idle()
             assertFalse(service.enabled.value)
@@ -176,7 +176,7 @@ class ContentBlockingSettingsTest {
 
             shadowOf(restrictions).setApplicationRestrictions(Bundle())
             context.sendBroadcast(
-                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
             )
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(service.enabled.value)

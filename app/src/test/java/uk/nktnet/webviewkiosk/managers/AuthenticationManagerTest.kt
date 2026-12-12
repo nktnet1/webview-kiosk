@@ -171,7 +171,7 @@ class AuthenticationManagerTest {
             assertFalse(manager.hasValidSession())
             assertEquals(
                 AuthenticationResult.AuthenticationError(
-                    "Authentication cancelled."
+                    "Authentication cancelled.",
                 ),
                 manager.promptResults.value,
             )
@@ -364,7 +364,7 @@ class AuthenticationManagerTest {
                 Build.VERSION_CODES.P,
                 Build.VERSION_CODES.Q,
                 Build.VERSION_CODES.R,
-            ]
+            ],
     )
     fun credentialRoundTripKeepsTheSettingsSessionDuringReauthentication() {
         showPrompt()
@@ -494,7 +494,7 @@ class AuthenticationManagerTest {
         }
         assertTrue(
             manager.requestReauthentication("Retry", "Retry") { changed = true }
-                is AuthenticationManager.ReauthenticationRequest.Started
+                is AuthenticationManager.ReauthenticationRequest.Started,
         )
         prompts.single().succeed()
         assertTrue(changed)
@@ -1012,7 +1012,7 @@ class AuthenticationManagerTest {
         showPrompt()
         val previous = prompts.single()
         previous.succeed(
-            BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL
+            BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL,
         )
         manager.resetAuthentication()
         showPrompt()
@@ -1060,7 +1060,7 @@ class AuthenticationManagerTest {
         assertEquals(1, failed.authenticateCalls)
         assertEquals(1, failed.cancelCalls)
         assertTrue(
-            manager.promptResults.value is AuthenticationResult.AuthenticationError
+            manager.promptResults.value is AuthenticationResult.AuthenticationError,
         )
         assertFalse(manager.hasValidSession())
 
@@ -1080,7 +1080,7 @@ class AuthenticationManagerTest {
         manager.biometricPromptFactory = { _, _ -> error("host unavailable") }
         showPrompt()
         assertTrue(
-            manager.promptResults.value is AuthenticationResult.AuthenticationError
+            manager.promptResults.value is AuthenticationResult.AuthenticationError,
         )
         assertFalse(manager.hasValidSession())
 
@@ -1141,7 +1141,7 @@ class AuthenticationManagerTest {
 
         fun succeed(
             authenticationType: Int =
-                BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC
+                BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC,
         ) {
             val result =
                 ReflectionHelpers.callConstructor(

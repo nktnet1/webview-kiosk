@@ -56,7 +56,7 @@ class AssetLoaderRequestTest {
             "local",
             interceptAssetRequest(
                     Uri.parse(
-                        "https://appassets.androidplatform.net/local/test.txt"
+                        "https://appassets.androidplatform.net/local/test.txt",
                     ),
                     local,
                     pdf,
@@ -92,7 +92,7 @@ class AssetLoaderRequestTest {
                 Uri.parse("https://unrelated.example/local/test.txt"),
                 local,
                 pdf,
-            )
+            ),
         )
     }
 
@@ -113,7 +113,7 @@ class AssetLoaderRequestTest {
             for (url in listOf(file.getLocalFileLink(), alias)) {
                 val response =
                     requireNotNull(
-                        interceptAssetRequest(Uri.parse(url), loader, null, context)
+                        interceptAssetRequest(Uri.parse(url), loader, null, context),
                     )
                 if (url == alias) {
                     assertEquals(
@@ -142,7 +142,7 @@ class AssetLoaderRequestTest {
         val alias =
             Uri.parse(
                 first.getLocalFileLink().substringBeforeLast('/') +
-                    "/policy-test.html"
+                    "/policy-test.html",
             )
         val blacklist = listOf("^${Regex.escape(first.getLocalFileLink())}$")
         fun request() =
@@ -155,14 +155,14 @@ class AssetLoaderRequestTest {
                     localFileBlockCause = {
                         getBlockInfo(it, blacklist, emptyList(), settings).second
                     },
-                )
+                ),
             )
 
         try {
             first.writeText("First file")
             assertNull(
                 getBlockInfo(alias.toString(), blacklist, emptyList(), settings)
-                    .second
+                    .second,
             )
             val denied = request()
             assertEquals(403, denied.statusCode)
@@ -171,7 +171,7 @@ class AssetLoaderRequestTest {
                 denied.data
                     .bufferedReader()
                     .use { it.readText() }
-                    .contains("First file")
+                    .contains("First file"),
             )
 
             second.writeText("Second file")
@@ -200,7 +200,7 @@ class AssetLoaderRequestTest {
             val loader = localFilesLoader(context)
             val alias =
                 Uri.parse(
-                    "https://appassets.androidplatform.net/web-content-files/ambiguous-name-test.txt"
+                    "https://appassets.androidplatform.net/web-content-files/ambiguous-name-test.txt",
                 )
             val response = interceptAssetRequest(alias, loader, null, context)
             assertEquals("text/html", response?.mimeType)
@@ -213,13 +213,13 @@ class AssetLoaderRequestTest {
             assertTrue(html.contains("ol { margin: 0; padding-left: 1.75rem; }"))
             assertTrue(html.contains("li::marker { font-weight: bold; }"))
             assertTrue(
-                html.contains("li { border-top: 1px solid #ddd; padding: 8px 0; }")
+                html.contains("li { border-top: 1px solid #ddd; padding: 8px 0; }"),
             )
             assertTrue(html.contains("gap: 2px 8px; margin: 0; line-height: 1.25;"))
             assertTrue(
                 html.contains(
-                    "<p>2 files are named <strong>ambiguous-name-test.txt</strong>.</p>"
-                )
+                    "<p>2 files are named <strong>ambiguous-name-test.txt</strong>.</p>",
+                ),
             )
             assertFalse(html.contains("<ul>"))
             assertTrue(html.contains("<dt>UUID</dt>"))
@@ -240,7 +240,7 @@ class AssetLoaderRequestTest {
             assertFalse(html.contains("content of first file"))
             assertFalse(html.contains("content of second file"))
 
-            for ((file, content) in
+            for ([file, content] in
                 listOf(
                     first to "content of first file",
                     second to "content of second file",
@@ -286,7 +286,7 @@ class AssetLoaderRequestTest {
             val response =
                 interceptAssetRequest(
                     Uri.parse(
-                        "https://appassets.androidplatform.net/web-content-files/three-matches-test.txt"
+                        "https://appassets.androidplatform.net/web-content-files/three-matches-test.txt",
                     ),
                     localFilesLoader(context),
                     null,
@@ -297,8 +297,8 @@ class AssetLoaderRequestTest {
             assertNotNull(html)
             assertTrue(
                 html!!.contains(
-                    "<p>3 files are named <strong>three-matches-test.txt</strong>.</p>"
-                )
+                    "<p>3 files are named <strong>three-matches-test.txt</strong>.</p>",
+                ),
             )
             assertEquals(3, "<li>".toRegex().findAll(html).count())
             for (file in files) {
@@ -322,7 +322,7 @@ class AssetLoaderRequestTest {
             assertTrue(second.setLastModified(1_750_000_000_000L))
             val alias =
                 Uri.parse(
-                    "https://appassets.androidplatform.net/web-content-files/metadata-chooser-test.txt"
+                    "https://appassets.androidplatform.net/web-content-files/metadata-chooser-test.txt",
                 )
             val response =
                 interceptAssetRequest(
@@ -339,7 +339,7 @@ class AssetLoaderRequestTest {
             assertTrue(html.contains("<h1>$appName</h1>"))
             assertEquals(2, "<li>".toRegex().findAll(html).count())
             assertTrue(
-                html.indexOf(second.getUUID()) < html.indexOf(first.getUUID())
+                html.indexOf(second.getUUID()) < html.indexOf(first.getUUID()),
             )
 
             val dateFormat =
@@ -379,7 +379,7 @@ class AssetLoaderRequestTest {
             val response =
                 interceptAssetRequest(
                     Uri.parse(
-                        "https://appassets.androidplatform.net/web-content-files/ambiguous-pdf-test.pdf"
+                        "https://appassets.androidplatform.net/web-content-files/ambiguous-pdf-test.pdf",
                     ),
                     localFilesLoader(context),
                     null,
@@ -517,7 +517,7 @@ class AssetLoaderRequestTest {
             first.delete()
             assertNull(canonicalUrl.resolveLocalFileLink(context))
             assertNull(
-                interceptAssetRequest(canonicalUrl, loader, null, context)?.data
+                interceptAssetRequest(canonicalUrl, loader, null, context)?.data,
             )
             assertTrue(canonicalUrl.findLocalFileMatches(context).isEmpty())
         } finally {

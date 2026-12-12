@@ -119,7 +119,7 @@ class InputValidationTest {
     @Test
     fun validatesEveryNonBlankRegexLine() {
         assertTrue(
-            validateMultilineRegex("\n ^https://example\\.com/ \n\t\n.*blocked.*\n")
+            validateMultilineRegex("\n ^https://example\\.com/ \n\t\n.*blocked.*\n"),
         )
         assertFalse(validateMultilineRegex(".*\n[\n.*"))
         assertFalse(validateMultilineRegex("(unclosed"))

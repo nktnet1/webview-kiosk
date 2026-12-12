@@ -209,7 +209,7 @@ fun handlePdfSourceRequest(
                 whitelistRegexes = whitelistRegexes,
                 userSettings = userSettings,
             )
-        val (schemeType, blockCause) = blockInfo(sourceUrl)
+        val [schemeType, blockCause] = blockInfo(sourceUrl)
         if (blockCause != null || isDocumentBlocked(sourceUrl)) {
             return errorResponse(403, "PDF source is blocked")
         }
@@ -306,7 +306,7 @@ private fun remotePdfResponse(
         if (!source.isActive(sourceToken)) {
             return errorResponse(410, "PDF viewer closed")
         }
-        val (schemeType, blockCause) =
+        val [schemeType, blockCause] =
             getBlockInfo(
                 url = currentUrl,
                 blacklistRegexes = blacklistRegexes,
@@ -323,7 +323,7 @@ private fun remotePdfResponse(
 
         val cleanedUrl = documentUrl(currentUrl)
         if (cleanedUrl != currentUrl) {
-            val (cleanedScheme, cleanedCause) =
+            val [cleanedScheme, cleanedCause] =
                 getBlockInfo(
                     cleanedUrl,
                     blacklistRegexes,
@@ -460,7 +460,7 @@ private fun remotePdfResponse(
                     connection.errorStream ?: ByteArrayInputStream(ByteArray(0))
                 }
             val responseHeaders = mutableMapOf<String, String>()
-            connection.headerFields.forEach { (name, values) ->
+            connection.headerFields.forEach { [name, values] ->
                 if (
                     name != null &&
                         values != null &&

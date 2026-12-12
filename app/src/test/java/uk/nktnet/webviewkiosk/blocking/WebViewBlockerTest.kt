@@ -62,7 +62,7 @@ class WebViewBlockerTest {
                 emptyMap(),
                 "GET",
                 service,
-            )
+            ),
         )
         assertTrue(
             WebViewBlocker.shouldBlock(
@@ -71,7 +71,7 @@ class WebViewBlockerTest {
                 emptyMap(),
                 "GET",
                 service,
-            )
+            ),
         )
         assertFalse(
             WebViewBlocker.shouldBlock(
@@ -80,7 +80,7 @@ class WebViewBlockerTest {
                 emptyMap(),
                 "GET",
                 service,
-            )
+            ),
         )
         assertFalse(
             WebViewBlocker.shouldBlock(
@@ -89,7 +89,7 @@ class WebViewBlockerTest {
                 emptyMap(),
                 "GET",
                 service,
-            )
+            ),
         )
         assertFalse(
             WebViewBlocker.shouldBlock(
@@ -98,7 +98,7 @@ class WebViewBlockerTest {
                 emptyMap(),
                 "GET",
                 service,
-            )
+            ),
         )
         assertFalse(
             WebViewBlocker.shouldBlock(
@@ -107,7 +107,7 @@ class WebViewBlockerTest {
                 emptyMap(),
                 "GET",
                 service,
-            )
+            ),
         )
     }
 
@@ -154,7 +154,7 @@ class WebViewBlockerTest {
                     "script",
                 ),
                 blocker,
-            )
+            ),
         )
         assertNull(
             WebViewBlocker.intercept(
@@ -164,7 +164,7 @@ class WebViewBlockerTest {
                     mainFrame = true,
                 ),
                 blocker,
-            )
+            ),
         )
     }
 
@@ -264,7 +264,7 @@ class WebViewBlockerTest {
             WebViewBlocker.intercept(
                 request(url, "script"),
                 blocker,
-            )
+            ),
         )
         blocker.setEnabled(false)
         assertEquals(url, WebViewBlocker.documentUrl(url, "GET", blocker))
@@ -275,7 +275,7 @@ class WebViewBlockerTest {
         val blocker =
             realService(
                 $$"||forms.example^$doc,method=POST,domain=forms.example,~third-party\n" +
-                    $$"@@||forms.example/safe$document"
+                    $$"@@||forms.example/safe$document",
             )
         val blocked =
             WebViewBlocker.shouldBlockDocument(
@@ -288,7 +288,7 @@ class WebViewBlockerTest {
             WebViewBlocker.intercept(
                 request("https://forms.example/send", "document", true),
                 blocker,
-            )
+            ),
         )
         val response =
             WebViewBlocker.intercept(
@@ -304,19 +304,19 @@ class WebViewBlockerTest {
             response.data
                 .bufferedReader()
                 .use { it.readText() }
-                .contains("Access Blocked")
+                .contains("Access Blocked"),
         )
         assertNull(
             WebViewBlocker.intercept(
                 request("https://forms.example/safe", "document", true, "POST"),
                 blocker,
-            )
+            ),
         )
         assertNull(
             WebViewBlocker.intercept(
                 request("https://forms.example/send", "document", false, "POST"),
                 blocker,
-            )
+            ),
         )
     }
 
@@ -405,7 +405,7 @@ class WebViewBlockerTest {
                 ),
                 "GET",
                 blocker,
-            )
+            ),
         )
         assertFalse(
             WebViewBlocker.shouldBlock(
@@ -417,7 +417,7 @@ class WebViewBlockerTest {
                 ),
                 "GET",
                 blocker,
-            )
+            ),
         )
         assertFalse(
             WebViewBlocker.shouldBlock(
@@ -426,7 +426,7 @@ class WebViewBlockerTest {
                 mapOf("Sec-Fetch-Dest" to "script"),
                 "GET",
                 blocker,
-            )
+            ),
         )
     }
 
@@ -450,7 +450,7 @@ class WebViewBlockerTest {
             blocked(
                 " https://frame.example ",
                 "https://appassets.androidplatform.net/",
-            )
+            ),
         )
         assertFalse(blocked("https://unrelated.example", "https://frame.example/"))
         assertFalse(blocked("null", "https://frame.example/"))
@@ -511,7 +511,7 @@ class WebViewBlockerTest {
         val blocker =
             realService(
                 $$"||ads.example^$script\n" +
-                    $$"@@||ads.example^$script,domain=allowed.example"
+                    $$"@@||ads.example^$script,domain=allowed.example",
             )
         fun blocked(headers: Map<String, String>) =
             WebViewBlocker.shouldBlock(
@@ -528,8 +528,8 @@ class WebViewBlockerTest {
                 mapOf(
                     "Origin" to "null",
                     "Referer" to "https://unrelated.example/",
-                )
-            )
+                ),
+            ),
         )
     }
 
@@ -553,7 +553,7 @@ class WebViewBlockerTest {
                 mapOf(
                     "Sec-Fetch-Dest" to "empty",
                     "Accept" to "image/png",
-                )
+                ),
             ),
         )
         assertEquals(
@@ -562,7 +562,7 @@ class WebViewBlockerTest {
                 mapOf(
                     "Sec-Fetch-Dest" to "empty",
                     "Sec-Fetch-Mode" to "no-cors",
-                )
+                ),
             ),
         )
         assertEquals(
@@ -575,7 +575,7 @@ class WebViewBlockerTest {
                 mapOf(
                     "x-requested-with" to "XMLHttpRequest",
                     "Sec-Fetch-Dest" to "empty",
-                )
+                ),
             ),
         )
     }

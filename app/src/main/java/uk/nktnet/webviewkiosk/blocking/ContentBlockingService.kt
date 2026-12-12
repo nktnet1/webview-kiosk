@@ -225,6 +225,8 @@ internal class ContentBlockingService(
                     reportError(revision, e)
                 } catch (e: LinkageError) {
                     reportError(revision, e)
+                } catch (e: OutOfMemoryError) {
+                    reportError(revision, e)
                 } finally {
                     val now = SystemClock.elapsedRealtime()
                     stageDurations[currentStage] =
@@ -413,13 +415,13 @@ internal class ContentBlockingService(
                 ?: synchronized(this) {
                     instance
                         ?: ContentBlockingService(
-                                FilterListStore(context.applicationContext),
+                                FilterListStore.get(context),
                                 KotlinFilterEngine(
                                     cacheFile =
                                         File(
                                             context.applicationContext.cacheDir,
                                             "content-blocking/compiled-rules.bin",
-                                        )
+                                        ),
                                 ),
                                 Executors.newSingleThreadExecutor { task ->
                                     Thread(task, "content-blocking-loader").apply {

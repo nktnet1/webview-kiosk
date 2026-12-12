@@ -63,7 +63,7 @@ fun SettingsMqttScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -72,7 +72,7 @@ fun SettingsMqttScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
         ) {
             MqttControlButtons()
             HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
@@ -83,7 +83,7 @@ fun SettingsMqttScreen(navController: NavController) {
             Spacer(modifier = Modifier.height(8.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                settingsItems.forEach { (title, description, route) ->
+                settingsItems.forEach { [title, description, route] ->
                     SettingListItem(title, description) {
                         navController.navigate(route)
                     }

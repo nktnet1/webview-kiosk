@@ -287,13 +287,20 @@ open class MainActivity : AppCompatActivity() {
 
         setContent {
             navController = rememberNavController()
-            val webViewReady by WebViewStartup.ready.collectAsState()
+            val providerReady by WebViewStartup.ready.collectAsState()
+            val historyReady by systemSettings.history.ready.collectAsState()
+            val webViewReady = providerReady && historyReady
             val blocker = remember { ContentBlockingService.get(applicationContext) }
             val ruleLoadStage by blocker.loadStage.collectAsState()
             val rulesReady by blocker.initialLoadComplete.collectAsState()
             val startupMessage =
                 if (webViewReady) {
                     null
+                } else if (!historyReady) {
+                    stringResource(
+                        R.string.ui_loading_value,
+                        stringResource(R.string.ui_history),
+                    )
                 } else if (rulesReady) {
                     stringResource(R.string.ui_starting_webview)
                 } else {
@@ -448,7 +455,7 @@ open class MainActivity : AppCompatActivity() {
                     window?.run {
                         addFlags(
                             WindowManager.LayoutParams
-                                .FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                                .FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
                         )
 
                         // API 21-22 cannot render dark status-bar icons, so a white
@@ -584,7 +591,7 @@ open class MainActivity : AppCompatActivity() {
                 ) {
                     RemoteInboundHandler.handleInboundMqttRequest(
                         this@MainActivity,
-                        request.message,
+                        request,
                     )
                 }
             }
@@ -782,7 +789,7 @@ open class MainActivity : AppCompatActivity() {
         }
         if (!isChangingConfigurations && startedHosts.isEmpty()) {
             AuthenticationManager.resetAuthentication(
-                preserveExternalActivitySession = true
+                preserveExternalActivitySession = true,
             )
             if (MqttForegroundService.isHandlingMessages()) {
                 if (MqttManager.isConnected()) {
@@ -792,7 +799,7 @@ open class MainActivity : AppCompatActivity() {
                 MqttManager.disconnect(
                     cause =
                         OutboundDisconnectingEvent.DisconnectCause
-                            .SYSTEM_ACTIVITY_STOPPED
+                            .SYSTEM_ACTIVITY_STOPPED,
                 )
             }
         }
@@ -903,7 +910,7 @@ open class MainActivity : AppCompatActivity() {
                 MqttManager.disconnect(
                     cause =
                         OutboundDisconnectingEvent.DisconnectCause
-                            .SYSTEM_ACTIVITY_DESTROYED
+                            .SYSTEM_ACTIVITY_DESTROYED,
                 )
             }
             // Keep an opted-in start request queued; an accepted service can restore

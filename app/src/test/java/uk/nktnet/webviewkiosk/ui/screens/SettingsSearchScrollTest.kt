@@ -66,7 +66,7 @@ class SettingsSearchScrollTest {
         // Android grants this declared signature permission to the app's UID.
         shadowOf(context)
             .grantPermissions(
-                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+                "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
             )
         ViewRootForTest.onViewCreatedCallback = { roots += it }
         controller =
@@ -100,8 +100,8 @@ class SettingsSearchScrollTest {
                 CompositionLocalProvider(
                     LocalSettingsSearchTarget provides
                         SettingsSearchTarget(
-                            UserSettingsKeys.Appearance.SHOW_LOADING_PROGRESS_BAR
-                        ) {}
+                            UserSettingsKeys.Appearance.SHOW_LOADING_PROGRESS_BAR,
+                        ) {},
                 ) {
                     SettingsAppearanceScreen(NavController(activity))
                 }
@@ -124,7 +124,7 @@ class SettingsSearchScrollTest {
             nodes
                 .first {
                     it.config.getOrNull(
-                        SemanticsProperties.VerticalScrollAxisRange
+                        SemanticsProperties.VerticalScrollAxisRange,
                     ) != null
                 }
                 .config[SemanticsProperties.VerticalScrollAxisRange]
@@ -151,10 +151,10 @@ class SettingsSearchScrollTest {
                 CompositionLocalProvider(
                     LocalSettingsSearchTarget provides
                         SettingsSearchTarget(
-                            UserSettingsKeys.Appearance.SHOW_LOADING_PROGRESS_BAR
+                            UserSettingsKeys.Appearance.SHOW_LOADING_PROGRESS_BAR,
                         ) {
                             consumed++
-                        }
+                        },
                 ) {
                     SettingsAppearanceScreen(NavController(activity))
                 }
@@ -192,7 +192,7 @@ class SettingsSearchScrollTest {
                     .filter { it.view.isAttachedToWindow }
                     .flatMap {
                         it.semanticsOwner.getAllSemanticsNodes(
-                            mergingEnabled = false
+                            mergingEnabled = false,
                         )
                     }
                     .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
@@ -221,7 +221,7 @@ class SettingsSearchScrollTest {
                     .filter { it.view.isAttachedToWindow }
                     .flatMap {
                         it.semanticsOwner.getAllSemanticsNodes(
-                            mergingEnabled = false
+                            mergingEnabled = false,
                         )
                     }
                     .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
@@ -262,7 +262,7 @@ class SettingsSearchScrollTest {
             MaterialTheme {
                 CompositionLocalProvider(
                     LocalSettingsSearchTarget provides
-                        SettingsSearchTarget("selected") { consumed++ }
+                        SettingsSearchTarget("selected") { consumed++ },
                 ) {
                     androidx.compose.foundation.layout.Column {
                         uk.nktnet.webviewkiosk.ui.components.setting.fields
@@ -312,7 +312,7 @@ class SettingsSearchScrollTest {
             view.setContent {
                 MaterialTheme {
                     CompositionLocalProvider(
-                        LocalSettingsSearchTarget provides target.value
+                        LocalSettingsSearchTarget provides target.value,
                     ) {
                         SettingsListScreen(navigation)
                     }

@@ -22,7 +22,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.jvm.optionals.getOrNull
 import kotlin.text.Charsets.UTF_8
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -114,6 +116,12 @@ object MqttManager {
     // Late callbacks from the earlier session must not be treated as current.
     private val subscriptionEpoch = AtomicLong()
     @Volatile private var homeAssistantSession: HomeAssistantMqttSession? = null
+
+    class RequestSession
+    internal constructor(
+        internal val client: Mqtt5AsyncClient,
+        internal val epoch: Long,
+    )
 
     @SuppressLint("NewApi")
     private class DisconnectOperation(val client: Mqtt5AsyncClient) {
@@ -248,16 +256,16 @@ object MqttManager {
                         require(
                             !config.homeAssistantEnabled ||
                                 HomeAssistantDiscovery.isValidPrefix(
-                                    config.homeAssistantDiscoveryPrefix
-                                )
+                                    config.homeAssistantDiscoveryPrefix,
+                                ),
                         ) {
                             "Invalid Home Assistant discovery prefix."
                         }
                         require(
                             config.homeAssistantEnabled ||
                                 isValidMqttPublishTopic(
-                                    mqttVariableReplacement(config.willTopic)
-                                )
+                                    mqttVariableReplacement(config.willTopic),
+                                ),
                         ) {
                             "Invalid MQTT will topic after variable replacement."
                         }
@@ -295,9 +303,9 @@ object MqttManager {
                                 } else {
                                     "/$path"
                                 }
-                            }
+                            },
                         )
-                        .build()
+                        .build(),
                 )
         }
 
@@ -342,14 +350,14 @@ object MqttManager {
                 .willPublish()
                 .topic(
                     ha?.availabilityTopic
-                        ?: mqttVariableReplacement(config.willTopic)
+                        ?: mqttVariableReplacement(config.willTopic),
                 )
                 .qos(
                     if (ha == null) {
                         config.willQos.toMqttQos()
                     } else {
                         MqttQosOption.AT_LEAST_ONCE.toMqttQos()
-                    }
+                    },
                 )
                 .retain(ha != null || config.willRetain)
                 .delayInterval(
@@ -357,7 +365,7 @@ object MqttManager {
                         config.willDelayInterval.toLong()
                     } else {
                         0L
-                    }
+                    },
                 )
                 .payloadFormatIndicator(Mqtt5PayloadFormatIndicator.UTF_8)
                 .contentType("text/plain")
@@ -367,7 +375,7 @@ object MqttManager {
                         } else {
                             "offline"
                         })
-                        .toByteArray(UTF_8)
+                        .toByteArray(UTF_8),
                 )
                 .userProperties()
                 .add("username", config.username)
@@ -419,15 +427,31 @@ object MqttManager {
                     "connect success",
                     "Client ID: ${connectedContext.clientConfig.clientIdentifier.getOrNull()}",
                 )
-                publishEventMessage(
-                    c,
-                    OutboundConnectedEvent(
-                        messageId = UUID.randomUUID().toString(),
-                        username = config.username,
-                        appInstanceId = config.appInstanceId,
-                        data = getStatus(context),
-                    ),
-                )
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    val status =
+                        try {
+                            getStatus(context)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            addDebugLog(
+                                "Connected event status failed",
+                                error.toString(),
+                            )
+                            return@launch
+                        }
+                    if (subscriptionEpoch.get() == epoch && getReadyClient() === c) {
+                        publishEventMessage(
+                            c,
+                            OutboundConnectedEvent(
+                                messageId = UUID.randomUUID().toString(),
+                                username = config.username,
+                                appInstanceId = config.appInstanceId,
+                                data = status,
+                            ),
+                        )
+                    }
+                }
             }
             .addDisconnectedListener { disconnectedContext ->
                 homeAssistantSession
@@ -454,7 +478,7 @@ object MqttManager {
                     val delayJob = scope.launch {
                         delay(
                             (Constants.MQTT_AUTO_RECONNECT_INTERVAL_SECONDS * 1_000L)
-                                .milliseconds
+                                .milliseconds,
                         )
                         reconnectDelay.complete(null)
                     }
@@ -548,7 +572,7 @@ object MqttManager {
                 onConnected?.invoke()
             } else {
                 onError?.invoke(
-                    "An MQTT connection or cancellation is already in progress."
+                    "An MQTT connection or cancellation is already in progress.",
                 )
             }
             return
@@ -645,10 +669,10 @@ object MqttManager {
             connection
                 .restrictions()
                 .requestProblemInformation(
-                    config.restrictionsRequestProblemInformation
+                    config.restrictionsRequestProblemInformation,
                 )
                 .requestResponseInformation(
-                    config.restrictionsRequestResponseInformation
+                    config.restrictionsRequestResponseInformation,
                 )
 
         if (config.restrictionsReceiveMaximum > 0) {
@@ -890,8 +914,9 @@ object MqttManager {
     fun publishStatusResponse(
         statusRequest: InboundStatusRequest,
         status: WebviewKioskStatus,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val statusMessage =
             OutboundStatusResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -905,14 +930,16 @@ object MqttManager {
             c,
             statusMessage,
             statusRequest,
+            requestSession,
         )
     }
 
     fun publishSettingsResponse(
         settingsRequest: InboundSettingsRequest,
         settings: JSONObject,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val settingsMessage =
             OutboundSettingsResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -922,21 +949,23 @@ object MqttManager {
                 correlationData = settingsRequest.correlationData,
                 data =
                     OutboundSettingsResponse.SettingsResponseData(
-                        filterSettingsJson(settings, settingsRequest.data.settings)
+                        filterSettingsJson(settings, settingsRequest.data.settings),
                     ),
             )
         publishResponseMessage(
             c,
             settingsMessage,
             settingsRequest,
+            requestSession,
         )
     }
 
     fun publishSystemInfoResponse(
         systemInfoRequest: InboundSystemInfoRequest,
         systemInfo: SystemInfo,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val statusMessage =
             OutboundSystemInfoResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -950,14 +979,16 @@ object MqttManager {
             c,
             statusMessage,
             systemInfoRequest,
+            requestSession,
         )
     }
 
     fun publishLaunchablePackagesResponse(
         request: InboundLaunchablePackagesRequest,
         packages: List<String>,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val message =
             OutboundLaunchablePackagesResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -971,14 +1002,16 @@ object MqttManager {
             c,
             message,
             request,
+            requestSession,
         )
     }
 
     fun publishLockTaskPermittedPackagesResponse(
         request: InboundLockTaskPackagesRequest,
         packages: List<String>,
+        requestSession: RequestSession? = null,
     ) {
-        val c = getReadyClient() ?: return
+        val c = responseClient(requestSession) ?: return
         val message =
             OutboundLockTaskPackagesResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -992,11 +1025,15 @@ object MqttManager {
             c,
             message,
             request,
+            requestSession,
         )
     }
 
-    fun publishErrorResponse(errorRequest: InboundErrorRequest) {
-        val c = getReadyClient() ?: return
+    fun publishErrorResponse(
+        errorRequest: InboundErrorRequest,
+        requestSession: RequestSession? = null,
+    ) {
+        val c = responseClient(requestSession) ?: return
         val errorMessage =
             OutboundErrorResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1011,14 +1048,31 @@ object MqttManager {
             c,
             errorMessage,
             errorRequest,
+            requestSession,
         )
     }
+
+    // A request can wait for its Activity or service and for Room history to load.
+    // Keep its reply bound to the broker session that delivered it.
+    internal fun isRequestSessionCurrent(requestSession: RequestSession?): Boolean =
+        requestSession == null || responseClient(requestSession) != null
+
+    private fun responseClient(requestSession: RequestSession?): Mqtt5AsyncClient? =
+        getReadyClient()?.takeIf { client ->
+            requestSession == null ||
+                (client === requestSession.client &&
+                    subscriptionEpoch.get() == requestSession.epoch)
+        }
 
     private fun publishResponseMessage(
         c: Mqtt5AsyncClient,
         responseMessage: OutboundResponseMessage,
         requestMessage: InboundRequestMessage,
+        requestSession: RequestSession?,
     ) {
+        if (responseClient(requestSession) !== c) {
+            return
+        }
         if (
             homeAssistantSession
                 ?.takeIf { it.client === c }
@@ -1031,7 +1085,7 @@ object MqttManager {
                 requestMessage.responseTopic.takeIf { !it.isNullOrEmpty() }
                     ?: config.publishResponseTopic,
                 mapOf(
-                    MqttVariableName.RESPONSE_TYPE.name to responseMessage.getType()
+                    MqttVariableName.RESPONSE_TYPE.name to responseMessage.getType(),
                 ),
             )
 
@@ -1162,7 +1216,12 @@ object MqttManager {
                             ha.settingsCommandTopic ->
                                 handleSettingsMessage(publish, payload)
                             ha.requestTopic ->
-                                handleRequestMessage(publish, payload, ha)
+                                handleRequestMessage(
+                                    subscribingClient,
+                                    publish,
+                                    payload,
+                                    ha,
+                                )
                         }
                     }
                 }
@@ -1218,7 +1277,7 @@ object MqttManager {
                 config.subscribeRequestRetainAsPublished,
             ) { publish, payload ->
                 if (publish.topic.toString() !in haControlTopics) {
-                    handleRequestMessage(publish, payload)
+                    handleRequestMessage(subscribingClient, publish, payload)
                 }
             }
         }
@@ -1264,10 +1323,15 @@ object MqttManager {
     }
 
     private fun handleRequestMessage(
+        receivingClient: Mqtt5AsyncClient,
         publish: Mqtt5Publish,
         payloadStr: String,
         homeAssistant: HomeAssistantDiscovery? = null,
     ) {
+        val requestSession = RequestSession(receivingClient, subscriptionEpoch.get())
+        if (!isRequestSessionCurrent(requestSession)) {
+            return
+        }
         @SuppressLint("NewApi")
         val responseTopic =
             publish.responseTopic.takeIf { it.isPresent }?.get()?.toString()
@@ -1286,7 +1350,7 @@ object MqttManager {
         try {
             val request =
                 InboundRequestJsonParser.decodeFromString<InboundRequestMessage>(
-                    payloadStr
+                    payloadStr,
                 )
 
             val targetInstances = request.targetInstances
@@ -1303,9 +1367,9 @@ object MqttManager {
                     } else {
                         val requestType =
                             InboundRequestJsonParser.encodeToJsonElement<
-                                    InboundRequestMessage
+                                    InboundRequestMessage,
                                 >(
-                                    request
+                                    request,
                                 )
                                 .jsonObject
                                 .getValue("requestType")
@@ -1323,6 +1387,7 @@ object MqttManager {
                 RemoteMessageManager.emitRequest(
                     request,
                     RemoteMessageManager.RemoteMessage.Source.MQTT,
+                    requestSession,
                 )
             } else {
                 addDebugLog(
@@ -1365,6 +1430,7 @@ object MqttManager {
             RemoteMessageManager.emitRequest(
                 errorRequest,
                 RemoteMessageManager.RemoteMessage.Source.MQTT,
+                requestSession,
             )
             addDebugLog("request error", e.message, messageId)
         }
@@ -1374,7 +1440,7 @@ object MqttManager {
         try {
             val command =
                 InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                    payloadStr
+                    payloadStr,
                 )
             val targetInstances = command.targetInstances
             val targetUsernames = command.targetUsernames
@@ -1548,7 +1614,7 @@ object MqttManager {
             "User manually triggered cancellation request.",
         )
         disconnect(
-            OutboundDisconnectingEvent.DisconnectCause.USER_INITIATED_DISCONNECT
+            OutboundDisconnectingEvent.DisconnectCause.USER_INITIATED_DISCONNECT,
         )
         return true
     }
@@ -1613,7 +1679,7 @@ object MqttManager {
                 // disconnect would otherwise suppress the availability Last Will.
                 disconnect =
                     disconnect.reasonCode(
-                        Mqtt5DisconnectReasonCode.DISCONNECT_WITH_WILL_MESSAGE
+                        Mqtt5DisconnectReasonCode.DISCONNECT_WITH_WILL_MESSAGE,
                     )
             }
             @SuppressLint("NewApi")
@@ -1631,7 +1697,7 @@ object MqttManager {
                         } else {
                             throwable
                                 ?: IllegalStateException(
-                                    "MQTT disconnect completed while the client is still connected."
+                                    "MQTT disconnect completed while the client is still connected.",
                                 )
                         },
                     )

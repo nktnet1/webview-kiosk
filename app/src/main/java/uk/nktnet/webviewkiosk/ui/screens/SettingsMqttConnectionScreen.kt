@@ -43,7 +43,7 @@ fun SettingsMqttConnectionScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -52,7 +52,7 @@ fun SettingsMqttConnectionScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
         ) {
             MqttControlButtons()
             HorizontalDivider(modifier = Modifier.padding(top = 8.dp))

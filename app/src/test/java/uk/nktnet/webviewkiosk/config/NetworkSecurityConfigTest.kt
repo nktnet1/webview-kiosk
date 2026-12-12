@@ -98,7 +98,7 @@ class NetworkSecurityConfigTest {
                                 if (inBaseConfig && inTrustAnchors) {
                                     baseTrustAnchors +=
                                         requireNotNull(
-                                            parser.getAttributeValue(null, "src")
+                                            parser.getAttributeValue(null, "src"),
                                         )
                                     pinOverrides +=
                                         parser.getAttributeValue(

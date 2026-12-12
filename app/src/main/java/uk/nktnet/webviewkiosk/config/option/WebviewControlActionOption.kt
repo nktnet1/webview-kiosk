@@ -53,7 +53,7 @@ enum class WebviewControlActionOption(val label: String) {
             )
 
         fun parseFromJsonArray(
-            jsonArray: JSONArray?
+            jsonArray: JSONArray?,
         ): List<WebviewControlActionOption> {
             if (jsonArray == null) {
                 return WebviewControlActionOption

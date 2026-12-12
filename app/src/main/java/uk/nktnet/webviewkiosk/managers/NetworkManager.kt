@@ -27,7 +27,7 @@ object NetworkManager {
                     connectivityManager
                         .getNetworkCapabilities(active)
                         ?.hasCapability(
-                            NetworkCapabilities.NET_CAPABILITY_INTERNET
+                            NetworkCapabilities.NET_CAPABILITY_INTERNET,
                         ) == true
             } else {
                 @Suppress("DEPRECATION")

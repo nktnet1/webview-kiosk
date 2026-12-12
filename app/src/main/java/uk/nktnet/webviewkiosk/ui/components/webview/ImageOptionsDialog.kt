@@ -127,13 +127,14 @@ fun ImageOptionsDialog(
                         Button(
                             onClick = {
                                 webView.evaluateJavascript(
-                                    refreshImageScript(context, imageUrl)
+                                    refreshImageScript(context, imageUrl),
                                 ) { result ->
                                     if (result != "true") {
                                         ToastManager.show(
                                             context,
                                             context.getString(
-                                                R.string.ui_image_refresh_unavailable
+                                                R.string
+                                                    .ui_image_refresh_unavailable,
                                             ),
                                         )
                                     }
@@ -180,7 +181,7 @@ fun ImageOptionsDialog(
                                         ToastManager.show(
                                             context,
                                             context.getString(
-                                                R.string.ui_retrieving_image_details
+                                                R.string.ui_retrieving_image_details,
                                             ),
                                         )
                                         fetchRemoteFileInfo(imageUrl)?.let { info ->

@@ -17,7 +17,7 @@ internal const val WEBVIEW_RECREATION_REQUEST_KEY = "webviewRecreationRequest"
  * with the notice destination and an active entry is available.
  */
 internal fun navigateToAdminRestrictionsChangedIfReady(
-    navController: NavController
+    navController: NavController,
 ): Boolean {
     if (navController.currentBackStackEntry == null) {
         return false

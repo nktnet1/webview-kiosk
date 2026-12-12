@@ -25,13 +25,17 @@ fun handleGeolocationRequest(
     userSettings: UserSettings,
     dialogs: WebViewDialogController,
 ) {
+    fun isAllowed() =
+        userSettings.allowLocation &&
+            hasPermissionForResource(context, Constants.GEOLOCATION_RESOURCE)
+
     var resolved = false
     fun respond(allow: Boolean = false): Boolean {
         if (resolved) {
             return false
         }
         resolved = true
-        val granted = allow && dialogs.isActive()
+        val granted = allow && dialogs.isActive() && isAllowed()
         return try {
             callback?.invoke(origin, granted, false)
             granted
@@ -49,24 +53,87 @@ fun handleGeolocationRequest(
         return
     }
 
-    val isAllowed =
-        (userSettings.allowLocation &&
-            hasPermissionForResource(context, Constants.GEOLOCATION_RESOURCE))
-    if (!isAllowed) {
+    fun handleRemembered(remembered: Set<String>) {
+        if (!isAllowed()) {
+            val prompt =
+                AlertDialog.Builder(context)
+                    .setTitle(context.getString(R.string.ui_permission_blocked))
+                    .setMessage(
+                        context.getString(
+                            R.string.ui_location_permission_not_available,
+                            origin,
+                            context.getString(R.string.app_name),
+                        ),
+                    )
+                    .setPositiveButton(context.getString(R.string.ui_close)) { _, _
+                        ->
+                        respond()
+                    }
+                    .create()
+            val dialog =
+                dialogs.show(prompt, WebViewDialogController.GEOLOCATION_PROMPT) {
+                    resolveRequest ->
+                    if (resolveRequest) {
+                        respond()
+                    } else {
+                        resolved = true
+                    }
+                    UserInteractionStateSingleton.onUserInteraction()
+                } ?: return
+            dialog.setOnKeyListener { _, _, event ->
+                handleKeyEvent(context, event)
+            }
+            return
+        }
+
+        if (remembered.contains(Constants.GEOLOCATION_RESOURCE)) {
+            respond(true)
+            return
+        }
+
+        val checkBox =
+            CheckBox(context).apply {
+                text = context.getString(R.string.ui_remember_my_choice)
+                isEnabled = systemSettings.sitePermissions.isAvailable
+            }
+        checkBox.setOnClickListener {
+            UserInteractionStateSingleton.onUserInteraction()
+        }
+
+        val layout =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(80, 20, 40, 0)
+                addView(checkBox)
+            }
+
         val prompt =
             AlertDialog.Builder(context)
-                .setTitle(context.getString(R.string.ui_permission_blocked))
+                .setTitle(context.getString(R.string.ui_permission_request))
                 .setMessage(
                     context.getString(
-                        R.string.ui_location_permission_not_available,
+                        R.string.ui_value_is_requesting_access_to_your_location,
                         origin,
-                        context.getString(R.string.app_name),
-                    )
+                    ),
                 )
-                .setPositiveButton(context.getString(R.string.ui_close)) { _, _ ->
+                .setView(layout)
+                .setPositiveButton(context.getString(R.string.ui_allow)) { _, _ ->
+                    val granted = respond(true)
+                    if (granted && checkBox.isChecked) {
+                        systemSettings.sitePermissions.enqueueGrant(
+                            origin,
+                            setOf(Constants.GEOLOCATION_RESOURCE),
+                        )
+                    }
+                }
+                .setNegativeButton(context.getString(R.string.ui_deny)) { _, _ ->
+                    respond()
+                }
+                .setOnCancelListener {
                     respond()
                 }
                 .create()
+
         val dialog =
             dialogs.show(prompt, WebViewDialogController.GEOLOCATION_PROMPT) {
                 resolveRequest ->
@@ -77,73 +144,23 @@ fun handleGeolocationRequest(
                 }
                 UserInteractionStateSingleton.onUserInteraction()
             } ?: return
+
         dialog.setOnKeyListener { _, _, event ->
             handleKeyEvent(context, event)
         }
-        return
     }
-
-    val remembered = systemSettings.getSitePermissions(origin)
-
-    if (remembered.contains(Constants.GEOLOCATION_RESOURCE)) {
-        respond(true)
-        return
-    }
-
-    val checkBox =
-        CheckBox(context).apply {
-            text = context.getString(R.string.ui_remember_my_choice)
-        }
-    checkBox.setOnClickListener {
-        UserInteractionStateSingleton.onUserInteraction()
-    }
-
-    val layout =
-        LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(80, 20, 40, 0)
-            addView(checkBox)
-        }
-
-    val prompt =
-        AlertDialog.Builder(context)
-            .setTitle(context.getString(R.string.ui_permission_request))
-            .setMessage(
-                context.getString(
-                    R.string.ui_value_is_requesting_access_to_your_location,
-                    origin,
-                )
-            )
-            .setView(layout)
-            .setPositiveButton(context.getString(R.string.ui_allow)) { _, _ ->
-                val granted = respond(true)
-                if (granted && checkBox.isChecked) {
-                    systemSettings.saveSitePermissions(
-                        origin,
-                        Constants.GEOLOCATION_RESOURCE,
-                    )
-                }
-            }
-            .setNegativeButton(context.getString(R.string.ui_deny)) { _, _ ->
-                respond()
-            }
-            .setOnCancelListener {
-                respond()
-            }
-            .create()
-
-    val dialog =
-        dialogs.show(prompt, WebViewDialogController.GEOLOCATION_PROMPT) {
-            resolveRequest ->
+    dialogs.resolve(
+        key = WebViewDialogController.GEOLOCATION_PROMPT,
+        onDismiss = { resolveRequest ->
             if (resolveRequest) {
                 respond()
             } else {
                 resolved = true
             }
-            UserInteractionStateSingleton.onUserInteraction()
-        } ?: return
-
-    dialog.setOnKeyListener { _, _, event ->
-        handleKeyEvent(context, event)
-    }
+        },
+        start = { complete ->
+            systemSettings.sitePermissions.lookup(origin, complete)
+        },
+        onResult = ::handleRemembered,
+    )
 }

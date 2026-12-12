@@ -53,7 +53,7 @@ class FileChooserUtilsTest {
                 Activity.RESULT_CANCELED,
                 Intent(),
                 capture,
-            )
+            ),
         )
         assertNull(parseFileChooserResult(context, Activity.RESULT_OK, null))
         assertNull(parseFileChooserResult(context, Activity.RESULT_OK, Intent()))
@@ -96,8 +96,8 @@ class FileChooserUtilsTest {
                             PatternMatcher.PATTERN_PREFIX,
                             "example.permission.READ",
                             null,
-                        )
-                    )
+                        ),
+                    ),
             )
 
         assertNull(select(uri))
@@ -113,7 +113,7 @@ class FileChooserUtilsTest {
 
     @Test
     fun rejectsProvidersOwnedByTheAppOrSharingItsUidEvenWithGrants() {
-        for ((packageName, uid) in
+        for ([packageName, uid] in
             listOf(
                 context.packageName to Process.myUid(),
                 "example.shared" to Process.myUid(),
@@ -124,7 +124,7 @@ class FileChooserUtilsTest {
                     contextWithReadGrant(uri),
                     Activity.RESULT_OK,
                     Intent().setData(uri),
-                )
+                ),
             )
         }
     }
@@ -197,7 +197,7 @@ class FileChooserUtilsTest {
                 Activity.RESULT_OK,
                 Intent().setData(substituted),
                 output,
-            )
+            ),
         )
     }
 

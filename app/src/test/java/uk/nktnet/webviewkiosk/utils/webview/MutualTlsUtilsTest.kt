@@ -35,8 +35,8 @@ class MutualTlsUtilsTest {
         val rules =
             requireNotNull(
                 parseMutualTlsRules(
-                    "\n Example.com = work=key \nlocalhost:8443\n[2001:db8::1]:65535 = \n"
-                )
+                    "\n Example.com = work=key \nlocalhost:8443\n[2001:db8::1]:65535 = \n",
+                ),
             )
         assertEquals(
             listOf("example.com:443", "localhost:8443", "[2001:db8::1]:65535"),

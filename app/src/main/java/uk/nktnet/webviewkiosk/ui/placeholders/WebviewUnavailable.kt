@@ -55,7 +55,7 @@ fun WebViewUnavailable(
                             stringResource(
                                 R.string.ui_webview_missing_dependency,
                                 stringResource(R.string.app_name),
-                            )
+                            ),
                         ),
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,

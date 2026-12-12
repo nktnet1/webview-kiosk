@@ -60,7 +60,7 @@ fun InfoItem(@StringRes labelRes: Int, value: String) {
                         context,
                         SettingsSearchResultKind.INFORMATION,
                         labelRes,
-                    )
+                    ),
                 )
                 .padding(vertical = 12.dp)
                 .combinedClickable(
@@ -68,18 +68,18 @@ fun InfoItem(@StringRes labelRes: Int, value: String) {
                         ToastManager.show(
                             context,
                             context.getString(
-                                R.string.ui_tap_and_hold_to_copy_value
+                                R.string.ui_tap_and_hold_to_copy_value,
                             ),
                         )
                     },
                     onLongClick = {
                         scope.launch {
                             clipboard.setClipEntry(
-                                ClipData.newPlainText(label, value).toClipEntry()
+                                ClipData.newPlainText(label, value).toClipEntry(),
                             )
                         }
                     },
-                )
+                ),
     ) {
         Text(
             text = label,
@@ -105,7 +105,7 @@ fun SettingsAboutScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -114,7 +114,7 @@ fun SettingsAboutScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxSize()
+            modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxSize(),
         ) {
             Button(
                 modifier = Modifier.fillMaxWidth(),
@@ -186,21 +186,23 @@ fun SettingsAboutScreen(navController: NavController) {
                 labelRes = R.string.about_app_management_mode,
                 value =
                     stringResource(
-                        managementModeLabelRes(systemInfo.app.managementMode)
+                        managementModeLabelRes(systemInfo.app.managementMode),
                     ),
             )
             InfoItem(
                 labelRes = R.string.about_app_management_owner,
                 value =
                     stringResource(
-                        managementOwnerLabelRes(systemInfo.app.managementOwner)
+                        managementOwnerLabelRes(systemInfo.app.managementOwner),
                     ),
             )
             InfoItem(
                 labelRes = R.string.about_app_management_user_type,
                 value =
                     stringResource(
-                        managementUserTypeLabelRes(systemInfo.app.managementUserType)
+                        managementUserTypeLabelRes(
+                            systemInfo.app.managementUserType,
+                        ),
                     ),
             )
             InfoItem(

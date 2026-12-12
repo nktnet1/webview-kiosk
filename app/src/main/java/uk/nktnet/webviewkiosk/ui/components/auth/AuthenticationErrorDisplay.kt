@@ -41,7 +41,7 @@ fun AuthenticationErrorDisplay(
                     AuthenticationManager.AuthenticationResult
                         .AuthenticationNotSet ->
                         stringResource(
-                            R.string.ui_no_biometric_or_credentials_enrolled
+                            R.string.ui_no_biometric_or_credentials_enrolled,
                         )
                     AuthenticationManager.AuthenticationResult
                         .AuthenticationFailed ->

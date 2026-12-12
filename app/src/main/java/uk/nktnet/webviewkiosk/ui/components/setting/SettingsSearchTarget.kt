@@ -54,10 +54,10 @@ fun Modifier.bringSearchSettingIntoView(id: String?): Modifier {
                 Modifier.testTag("settings_target:$id")
             } else {
                 Modifier
-            }
+            },
         )
         .bringIntoViewRequester(requester)
         .background(
-            MaterialTheme.colorScheme.onSurface.copy(alpha = flashAlpha.value)
+            MaterialTheme.colorScheme.onSurface.copy(alpha = flashAlpha.value),
         )
 }

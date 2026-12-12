@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.adblock
 
+import java.io.Reader
 import uk.nktnet.webviewkiosk.adblock.engine.FilterParser
 import uk.nktnet.webviewkiosk.adblock.engine.ParsedFilter
 
@@ -61,3 +62,12 @@ fun inspectFilterList(text: String, trusted: Boolean = false): FilterRuleCounts 
  */
 fun expandFilterListIncludes(text: String, loader: (String) -> String): String =
     FilterParser.expandIncludes(text, loader)
+
+/** Append the expansion for a source already known to contain an include marker. */
+fun appendExpandedFilterListIncludes(
+    reader: Reader,
+    output: Appendable,
+    appendInclude: (String) -> Unit,
+) {
+    FilterParser.appendExpandedIncludes(reader.filterLines(), output, appendInclude)
+}

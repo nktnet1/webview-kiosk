@@ -20,14 +20,36 @@ import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.Job
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
+
+internal abstract class PdfClientCertRequest : ClientCertRequest() {
+    private val selectionJob = AtomicReference<Job?>()
+
+    abstract val isPending: Boolean
+
+    abstract fun proceed(selection: MutualTlsSelection)
+
+    fun trackSelection(job: Job) {
+        selectionJob.set(job)
+        job.invokeOnCompletion { selectionJob.compareAndSet(job, null) }
+        if (!isPending) {
+            cancelSelection()
+        }
+    }
+
+    protected fun cancelSelection() {
+        selectionJob.getAndSet(null)?.cancel()
+    }
+}
 
 /**
  * TLS decisions belong to one PDF viewer, and never change process-wide TLS
@@ -40,9 +62,23 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
         val error: Int,
     )
 
+    private data class ClientCertApproval(
+        val rule: MutualTlsRule,
+        val revision: Long,
+        val alias: String,
+    )
+
     private val approvals: ConcurrentHashMap<SslApproval, Boolean> =
         ConcurrentHashMap<SslApproval, Boolean>().apply {
             previous?.approvals?.let(::putAll)
+        }
+    private val clientCertApprovals: MutableMap<String, ClientCertApproval> =
+        mutableMapOf<String, ClientCertApproval>().apply {
+            previous?.let {
+                synchronized(it.clientCertApprovals) {
+                    putAll(it.clientCertApprovals)
+                }
+            }
         }
     private val sslRequests = ConcurrentHashMap<SslApproval, SslErrorRequest>()
     private val clientCertRequests = ConcurrentHashMap<String, ClientCertRequest>()
@@ -52,7 +88,10 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
         get() = sslRequests.isNotEmpty() || clientCertRequests.isNotEmpty()
 
     fun cancelPendingRequests() {
-        closed = true
+        synchronized(clientCertApprovals) {
+            closed = true
+            clientCertApprovals.clear()
+        }
         sslRequests.values.toList().forEach { it.cancel() }
         clientCertRequests.values.toList().forEach { it.ignore() }
     }
@@ -76,7 +115,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
 
         val platformTrust =
             TrustManagerFactory.getInstance(
-                    TrustManagerFactory.getDefaultAlgorithm()
+                    TrustManagerFactory.getDefaultAlgorithm(),
                 )
                 .apply {
                     init(null as KeyStore?)
@@ -200,8 +239,29 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     ) {
                         return null
                     }
+                    val aliases = SystemSettings(context).mutualTlsAliases
+                    val revision = aliases.revision
+                    fun selectionActive() =
+                        active() &&
+                            aliases.isCurrent(revision) &&
+                            parseMutualTlsRules(userSettings.mutualTls)?.any {
+                                it == rule
+                            } == true
+                    val viewerApproval =
+                        synchronized(clientCertApprovals) {
+                            clientCertApprovals[site]?.takeIf {
+                                it.rule == rule && it.revision == revision
+                            }
+                        }
+                    // JSSE requires a synchronous result on this connection worker.
+                    // Order persistent reads behind queued writes and clears.
                     val alias =
-                        rule.alias ?: SystemSettings(context).getMutualTlsAlias(site)
+                        rule.alias
+                            ?: viewerApproval?.alias
+                            ?: aliases.lookupBlocking(site, revision)
+                    if (!selectionActive()) {
+                        return null
+                    }
                     val credentials = alias?.let {
                         runCatching {
                             val key = KeyChain.getPrivateKey(context, it)
@@ -214,7 +274,15 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                         }
                             .getOrNull()
                     }
-                    if (credentials != null) {
+                    if (!selectionActive()) {
+                        return null
+                    }
+                    if (
+                        credentials != null &&
+                            (rule.alias != null ||
+                                viewerApproval != null ||
+                                aliases.isAvailable)
+                    ) {
                         privateKey = credentials.first
                         certificateChain = credentials.second
                         return "pdf-client"
@@ -222,7 +290,10 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
 
                     val completed = AtomicBoolean(false)
                     val request =
-                        object : ClientCertRequest() {
+                        object : PdfClientCertRequest() {
+                            override val isPending: Boolean
+                                get() = !completed.get() && selectionActive()
+
                             override fun getHost() = url.host
 
                             override fun getPort() = port
@@ -235,28 +306,52 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                                 key: PrivateKey?,
                                 chain: Array<X509Certificate>?,
                             ) {
-                                if (completed.compareAndSet(false, true)) {
-                                    clientCertRequests.remove(site, this)
-                                    if (
-                                        active() &&
-                                            key != null &&
-                                            !chain.isNullOrEmpty()
-                                    ) {
-                                        onApproved()
+                                if (key == null || chain.isNullOrEmpty()) {
+                                    ignore()
+                                    return
+                                }
+                                proceed(MutualTlsSelection(key to chain))
+                            }
+
+                            override fun proceed(selection: MutualTlsSelection) {
+                                if (!completed.compareAndSet(false, true)) {
+                                    return
+                                }
+                                clientCertRequests.remove(site, this)
+                                synchronized(clientCertApprovals) {
+                                    if (!selectionActive()) {
+                                        return
+                                    }
+                                    val retryAlias = selection.retryAlias
+                                    if (retryAlias == null) {
+                                        clientCertApprovals.remove(site)
+                                    } else {
+                                        clientCertApprovals[site] =
+                                            ClientCertApproval(
+                                                rule,
+                                                revision,
+                                                retryAlias,
+                                            )
                                     }
                                 }
+                                onApproved()
                             }
 
                             override fun ignore() {
                                 if (completed.compareAndSet(false, true)) {
                                     clientCertRequests.remove(site, this)
+                                    cancelSelection()
                                 }
                             }
 
                             override fun cancel() = ignore()
                         }
+                    val previous = clientCertRequests[site] as? PdfClientCertRequest
+                    if (previous?.isPending == false) {
+                        previous.ignore()
+                    }
                     if (clientCertRequests.putIfAbsent(site, request) == null) {
-                        if (active()) {
+                        if (request.isPending) {
                             onClientCertificateRequired(request)
                         } else {
                             request.ignore()

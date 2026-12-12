@@ -94,7 +94,7 @@ class KotlinFilterEngineTest {
         val engine =
             engine(
                 $$"||cdn.example^$script,future-option\n" +
-                    $$"@@||ads.example^$future-option\n||ads.example^"
+                    $$"@@||ads.example^$future-option\n||ads.example^",
             )
         assertFalse(blocked(engine, "https://cdn.example/image.png", type = "image"))
         assertFalse(blocked(engine, "https://cdn.example/a.js", type = "script"))
@@ -110,13 +110,13 @@ class KotlinFilterEngineTest {
                 engine,
                 "https://cdn.example.co.uk/a",
                 "https://www.example.co.uk/",
-            )
+            ),
         )
         assertTrue(
-            blocked(engine, "https://example.co.uk/a", "https://other.co.uk/")
+            blocked(engine, "https://example.co.uk/a", "https://other.co.uk/"),
         )
         assertTrue(
-            blocked(engine, "https://one.github.io/a", "https://two.github.io/")
+            blocked(engine, "https://one.github.io/a", "https://two.github.io/"),
         )
         assertFalse(blocked(engine, "https://127.0.0.1/a", "http://127.0.0.1/"))
         assertTrue(blocked(engine, "https://127.0.0.1/a", "http://127.0.0.2/"))
@@ -236,7 +236,7 @@ class KotlinFilterEngineTest {
                 "https://cdn.example/a",
                 "https://site.example/",
                 "xmlhttprequest",
-            )
+            ),
         )
         assertFalse(
             blocked(
@@ -244,7 +244,7 @@ class KotlinFilterEngineTest {
                 "https://cdn.example/a",
                 "https://site.example/",
                 "image",
-            )
+            ),
         )
         assertFalse(
             blocked(
@@ -252,7 +252,7 @@ class KotlinFilterEngineTest {
                 "https://site.example/a",
                 "https://site.example/",
                 "xmlhttprequest",
-            )
+            ),
         )
         assertFalse(
             blocked(
@@ -260,11 +260,11 @@ class KotlinFilterEngineTest {
                 "https://cdn.example/a",
                 "https://other.example/",
                 "xmlhttprequest",
-            )
+            ),
         )
         val hiding =
             engine(
-                $$"##.ad\nsite.example##.sponsor\n@@$generichide,domain=site.example"
+                $$"##.ad\nsite.example##.sponsor\n@@$generichide,domain=site.example",
             )
         hiding.validate($$"@@$generichide,domain=site.example")
         assertEquals(
@@ -312,7 +312,7 @@ class KotlinFilterEngineTest {
         val engine =
             engine(
                 "##.ad\n###advert\npublisher.example##.sponsor\n" +
-                    "publisher.example#@#.ad\nother.example##.other"
+                    "publisher.example#@#.ad\nother.example##.other",
             )
         assertTrue(engine.hasCosmeticRules())
         assertEquals(
@@ -342,7 +342,7 @@ class KotlinFilterEngineTest {
                     emptyList(),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
     }
 
@@ -352,7 +352,7 @@ class KotlinFilterEngineTest {
             engine(
                 "##.ad\npublisher.example##.sponsor\n" +
                     $$"@@||publisher.example/no-generic$generichide\n" +
-                    $$"@@||publisher.example/no-hiding$elemhide"
+                    $$"@@||publisher.example/no-hiding$elemhide",
             )
         assertEquals(
             setOf(".sponsor"),
@@ -371,12 +371,12 @@ class KotlinFilterEngineTest {
                     listOf("ad"),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         val disabled =
             engine(
                 $$"##.ad\n@@||publisher.example^$generichide\n" +
-                    $$"@@||publisher.example^$badfilter,generichide"
+                    $$"@@||publisher.example^$badfilter,generichide",
             )
         assertEquals(
             listOf(".ad"),
@@ -392,7 +392,7 @@ class KotlinFilterEngineTest {
     fun selectorListsAndComplexSelectorsCannotBeMissedByTokenIndexing() {
         val engine =
             engine(
-                "##.ad, .sponsor\n##div[data-ad]\n##.banner > .inner\n##.first.second"
+                "##.ad, .sponsor\n##div[data-ad]\n##.banner > .inner\n##.first.second",
             )
         assertEquals(
             setOf(".ad, .sponsor", "div[data-ad]"),
@@ -411,7 +411,7 @@ class KotlinFilterEngineTest {
                     listOf("banner", "first"),
                     emptyList(),
                 )
-                .containsAll(listOf(".banner > .inner", ".first.second"))
+                .containsAll(listOf(".banner > .inner", ".first.second")),
         )
     }
 
@@ -435,7 +435,7 @@ class KotlinFilterEngineTest {
                     emptyList(),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
     }
 
@@ -443,7 +443,7 @@ class KotlinFilterEngineTest {
     fun cosmeticExceptionsRespectPositiveAndNegativeScopes() {
         val engine =
             engine(
-                "##.ad\nsite.example,~ads.site.example#@#.ad\n~other.example#@#.ad"
+                "##.ad\nsite.example,~ads.site.example#@#.ad\n~other.example#@#.ad",
             )
         assertTrue(
             engine
@@ -452,7 +452,7 @@ class KotlinFilterEngineTest {
                     listOf("ad"),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         assertTrue(
             engine
@@ -461,7 +461,7 @@ class KotlinFilterEngineTest {
                     listOf("ad"),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         assertEquals(
             listOf(".ad"),
@@ -479,7 +479,7 @@ class KotlinFilterEngineTest {
             engine(
                 "||ads.example^\nsite.example##+js(set, foo, bar)\n" +
                     "site.example##.ad:style(color:red)\n" +
-                    "site.example##.ad:has-text(Ads)\nsite.example##.ad:remove()"
+                    "site.example##.ad:has-text(Ads)\nsite.example##.ad:remove()",
             )
         assertTrue(engine.hasCosmeticRules())
         assertTrue(
@@ -489,7 +489,7 @@ class KotlinFilterEngineTest {
                     listOf("ad"),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         assertEquals(1, engine.unsupportedRuleCount())
         assertEquals(3, engine.cosmeticProcedures("https://site.example/").size)
@@ -525,7 +525,7 @@ class KotlinFilterEngineTest {
         val oversized =
             engine(
                 "!#if ${"!".repeat(200)}env_mobile\n" +
-                    "||unsafe.example^\n!#endif\n||safe.example^"
+                    "||unsafe.example^\n!#endif\n||safe.example^",
             )
         assertFalse(blocked(oversized, "https://unsafe.example/a"))
         assertTrue(blocked(oversized, "https://safe.example/a"))
@@ -537,7 +537,7 @@ class KotlinFilterEngineTest {
             engine(
                 $$"*$script,3p,from=publisher.example," +
                     "denyallow=trusted.example|another.example\n" +
-                    $$"$image,to=allowed.example|~private.allowed.example"
+                    $$"$image,to=allowed.example|~private.allowed.example",
             )
         assertTrue(
             blocked(
@@ -545,7 +545,7 @@ class KotlinFilterEngineTest {
                 "https://ads.example/ad.js",
                 "https://publisher.example/",
                 "script",
-            )
+            ),
         )
         assertFalse(
             blocked(
@@ -553,7 +553,7 @@ class KotlinFilterEngineTest {
                 "https://trusted.example/ad.js",
                 "https://publisher.example/",
                 "script",
-            )
+            ),
         )
         assertFalse(
             blocked(
@@ -561,21 +561,21 @@ class KotlinFilterEngineTest {
                 "https://sub.another.example/ad.js",
                 "https://publisher.example/",
                 "script",
-            )
+            ),
         )
         assertTrue(
             blocked(
                 engine,
                 "https://allowed.example/photo",
                 type = "image",
-            )
+            ),
         )
         assertFalse(
             blocked(
                 engine,
                 "https://private.allowed.example/photo",
                 type = "image",
-            )
+            ),
         )
     }
 
@@ -587,7 +587,7 @@ class KotlinFilterEngineTest {
                     $$"||css.example^$stylesheet,redirect=noopcss\n" +
                     $$"||html.example^$subdocument,redirect=noophtml\n" +
                     $$"||plain.example^$empty\n" +
-                    $$"||special.example^$script,redirect=unlisted-shim.js"
+                    $$"||special.example^$script,redirect=unlisted-shim.js",
             )
         assertEquals(
             BlockingResponse.EMPTY_SCRIPT,
@@ -648,7 +648,7 @@ class KotlinFilterEngineTest {
         )
         val exceptions =
             engine(
-                $$"||ads.example^$script,redirect=noopjs\n@@||ads.example/ok.js$script"
+                $$"||ads.example^$script,redirect=noopjs\n@@||ads.example/ok.js$script",
             )
         assertEquals(
             BlockingResponse.ALLOW,
@@ -667,7 +667,7 @@ class KotlinFilterEngineTest {
             engine(
                 "google.*##.sponsored\n" +
                     "google.*,~mail.google.com##.banner\n" +
-                    "google.*#@#.sponsored"
+                    "google.*#@#.sponsored",
             )
         assertEquals(
             listOf(".banner"),
@@ -705,14 +705,14 @@ class KotlinFilterEngineTest {
                     "sub.site.example#@#.ad-banner:remove()\n" +
                     "##div:has-text(Advertisement)\n" +
                     "site.example##div:has-text(/Ad/i)\n" +
-                    "site.example##.ad:style(color:red)"
+                    "site.example##.ad:style(color:red)",
             )
         val actions = engine.cosmeticProcedures("https://site.example/")
         assertEquals(5, actions.size)
         assertTrue(
             actions.any {
                 it.selector == ".sponsor" && it.text == "Advertisement" && !it.remove
-            }
+            },
         )
         assertTrue(actions.any { it.selector == ".ad-banner" && it.remove })
         assertTrue(actions.any { it.selector == ".ad-label" && it.upward == 2 })
@@ -735,7 +735,7 @@ class KotlinFilterEngineTest {
                 site.example#?#.sponsor:has-text(Sponsored)
                 site.example##.unsafe:style(background:url(https://tracker.example/pixel))
                 """
-                    .trimIndent()
+                    .trimIndent(),
             )
         assertEquals(1, engine.unsupportedRuleCount())
         val business = engine.cosmeticProcedures("https://businesstoday.in/")
@@ -769,7 +769,7 @@ class KotlinFilterEngineTest {
             engine(
                 $$"||ads.example^$script\n" +
                     $$"*$script,redirect-rule=noopjs,domain=site.example\n" +
-                    $$"@@||ads.example/allowed.js$script"
+                    $$"@@||ads.example/allowed.js$script",
             )
         assertEquals(
             BlockingResponse.EMPTY_SCRIPT,
@@ -820,7 +820,7 @@ class KotlinFilterEngineTest {
                     listOf("ad"),
                     emptyList(),
                 )
-                .isEmpty()
+                .isEmpty(),
         )
         assertFalse(blocked(engine, "https://ads.example/a"))
     }
@@ -832,7 +832,7 @@ class KotlinFilterEngineTest {
             assertThrows(IllegalArgumentException::class.java) {
                 engine.validate(
                     $$"\uFEFF! header\r\n\n||ads.example^$domain=\n" +
-                        (0 until 100).joinToString("\n") { "||" }
+                        (0 until 100).joinToString("\n") { "||" },
                 )
             }
         assertTrue(error.message!!.contains("Line 3:"))
@@ -855,7 +855,7 @@ class KotlinFilterEngineTest {
                         engine.validate(text)
                     }
                     .message!!
-                    .contains("no rules")
+                    .contains("no rules"),
             )
         }
         for (text in
@@ -869,7 +869,7 @@ class KotlinFilterEngineTest {
                         engine.validate(text)
                     }
                     .message!!
-                    .contains("no supported")
+                    .contains("no supported"),
             )
         }
         engine.validate($$"||ads.example^\n||cdn.example^$future-option")
@@ -901,10 +901,10 @@ class KotlinFilterEngineTest {
                         Callable {
                             repeat(1000) {
                                 assertFalse(
-                                    blocked(engine, "https://unrelated.example/a")
+                                    blocked(engine, "https://unrelated.example/a"),
                                 )
                             }
-                        }
+                        },
                     )
                 }
             repeat(50) {
@@ -914,8 +914,8 @@ class KotlinFilterEngineTest {
                             "||ads.example^"
                         } else {
                             "||tracker.example^"
-                        }
-                    )
+                        },
+                    ),
                 )
             }
             readers.forEach { it.get() }

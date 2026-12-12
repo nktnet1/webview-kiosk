@@ -11,7 +11,7 @@ class MediaPlaybackInfoTest {
     fun parsesPlayableMetadataAndTransportCapabilities() {
         val info =
             MediaPlaybackInfo.parse(
-                """{"title":"A video","artist":"A channel","artworkUrl":"https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg","durationMs":200000,"positionMs":125000,"canNext":true,"canPrevious":false,"canSeek":true,"canMute":true,"muted":true,"canChangeSpeed":true,"speed":1.25}"""
+                """{"title":"A video","artist":"A channel","artworkUrl":"https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg","durationMs":200000,"positionMs":125000,"canNext":true,"canPrevious":false,"canSeek":true,"canMute":true,"muted":true,"canChangeSpeed":true,"speed":1.25}""",
             )!!
         assertEquals("A video", info.title)
         assertEquals("A channel", info.artist)
@@ -29,7 +29,7 @@ class MediaPlaybackInfoTest {
     fun limitsUntrustedInputAndDisablesUnavailableSeeking() {
         val info =
             MediaPlaybackInfo.parse(
-                """{"title":"${"A".repeat(300)}","durationMs":null,"positionMs":-500,"canSeek":true,"speed":999}"""
+                """{"title":"${"A".repeat(300)}","durationMs":null,"positionMs":-500,"canSeek":true,"speed":999}""",
             )!!
         assertEquals(200, info.title.length)
         assertEquals(-1L, info.durationMs)
@@ -49,13 +49,13 @@ class MediaPlaybackInfoTest {
         assertTrue(progressed.canPreviousOrRestart)
         assertTrue(start.presentationChanged(progressed))
         assertFalse(
-            progressed.presentationChanged(progressed.copy(positionMs = 1_000))
+            progressed.presentationChanged(progressed.copy(positionMs = 1_000)),
         )
         assertTrue(progressed.presentationChanged(start))
         assertFalse(progressed.copy(canSeek = false).canPreviousOrRestart)
         assertFalse(progressed.copy(positionMs = -1).canPreviousOrRestart)
         assertTrue(
-            start.copy(canPrevious = true, canSeek = false).canPreviousOrRestart
+            start.copy(canPrevious = true, canSeek = false).canPreviousOrRestart,
         )
     }
 
@@ -74,7 +74,7 @@ class MediaPlaybackInfoTest {
     fun parsesBufferingWithoutChangingMediaCapabilities() {
         val buffering =
             MediaPlaybackInfo.parse(
-                """{"buffering":true,"positionMs":0,"durationMs":-1,"canNext":true,"canSeek":false,"canMute":true}"""
+                """{"buffering":true,"positionMs":0,"durationMs":-1,"canNext":true,"canSeek":false,"canMute":true}""",
             )!!
         assertTrue(buffering.buffering)
         assertEquals(0L, buffering.positionMs)

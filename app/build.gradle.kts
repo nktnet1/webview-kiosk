@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.android.retrofix)
@@ -65,7 +66,7 @@ android {
                     files(
                         tasks.named("compile${testedVariant}Kotlin").map { task ->
                             task.outputs.files
-                        }
+                        },
                     ) + it.classpath
                 it.jvmArgs(
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
@@ -164,7 +165,7 @@ if (useEnvironmentReleaseSigning) {
                     throw GradleException(
                         "Missing release signing environment variables: " +
                             missing.joinToString(", ") +
-                            ". Gradle does not load .env automatically."
+                            ". Gradle does not load .env automatically.",
                     )
                 }
             }
@@ -212,6 +213,8 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.swiperefreshlayout)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
@@ -247,7 +250,7 @@ afterEvaluate {
             dependencies.addAll(
                 modernRuntime.allDependencies
                     .filterNot { it is ProjectDependency && it.path == project.path }
-                    .map { it.copy() }
+                    .map { it.copy() },
             )
             attributes {
                 fun <T : Any> copyAttribute(key: Attribute<T>) {
@@ -263,8 +266,8 @@ afterEvaluate {
                 substitute(module("org.robolectric:robolectric"))
                     .using(
                         module(
-                            "org.robolectric:robolectric:$legacyRobolectricVersion"
-                        )
+                            "org.robolectric:robolectric:$legacyRobolectricVersion",
+                        ),
                     )
             }
         }

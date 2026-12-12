@@ -35,14 +35,14 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
             Triple(
                 stringResource(R.string.settings_mqtt_topics_publish_event_title),
                 stringResource(
-                    R.string.settings_mqtt_topics_publish_event_description
+                    R.string.settings_mqtt_topics_publish_event_description,
                 ),
                 Screen.SettingsMqttTopicsPublishEvent.route,
             ),
             Triple(
                 stringResource(R.string.settings_mqtt_topics_publish_response_title),
                 stringResource(
-                    R.string.settings_mqtt_topics_publish_response_description
+                    R.string.settings_mqtt_topics_publish_response_description,
                 ),
                 Screen.SettingsMqttTopicsPublishResponse.route,
             ),
@@ -52,28 +52,28 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
         listOf(
             Triple(
                 stringResource(
-                    R.string.settings_mqtt_topics_subscribe_command_title
+                    R.string.settings_mqtt_topics_subscribe_command_title,
                 ),
                 stringResource(
-                    R.string.settings_mqtt_topics_subscribe_command_description
+                    R.string.settings_mqtt_topics_subscribe_command_description,
                 ),
                 Screen.SettingsMqttTopicsSubscribeCommand.route,
             ),
             Triple(
                 stringResource(
-                    R.string.settings_mqtt_topics_subscribe_settings_title
+                    R.string.settings_mqtt_topics_subscribe_settings_title,
                 ),
                 stringResource(
-                    R.string.settings_mqtt_topics_subscribe_settings_description
+                    R.string.settings_mqtt_topics_subscribe_settings_description,
                 ),
                 Screen.SettingsMqttTopicsSubscribeSettings.route,
             ),
             Triple(
                 stringResource(
-                    R.string.settings_mqtt_topics_subscribe_request_title
+                    R.string.settings_mqtt_topics_subscribe_request_title,
                 ),
                 stringResource(
-                    R.string.settings_mqtt_topics_subscribe_request_description
+                    R.string.settings_mqtt_topics_subscribe_request_description,
                 ),
                 Screen.SettingsMqttTopicsSubscribeRequest.route,
             ),
@@ -84,7 +84,7 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 4.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 16.dp),
     ) {
         SettingLabel(
             navController = navController,
@@ -93,7 +93,7 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
         SettingDivider()
 
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
         ) {
             MqttControlButtons()
 
@@ -109,7 +109,7 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
                 DividerDefaults.color,
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                publishTopics.forEach { (title, description, route) ->
+                publishTopics.forEach { [title, description, route] ->
                     SettingListItem(title, description) {
                         navController.navigate(route)
                     }
@@ -129,7 +129,7 @@ fun SettingsMqttTopicsScreen(navController: NavController) {
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                subscribeTopics.forEach { (title, description, route) ->
+                subscribeTopics.forEach { [title, description, route] ->
                     SettingListItem(title, description) {
                         navController.navigate(route)
                     }

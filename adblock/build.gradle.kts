@@ -78,7 +78,7 @@ abstract class GenerateScriptletSuffixes : DefaultTask() {
                                             it in '0'..'9' ||
                                             it == '-' ||
                                             it == '.'
-                                    }
+                                    },
                             )
                             if (wildcard) {
                                 "*.$host"
@@ -113,7 +113,7 @@ val generateScriptletSuffixes =
         description = "Extract OkHttp's public suffix list for scriptlet routing."
         suffixClasspath.from(configurations.runtimeClasspath)
         serializedDestination.set(
-            suffixResources.map { it.file("adblock/publicsuffix-serialized.json") }
+            suffixResources.map { it.file("adblock/publicsuffix-serialized.json") },
         )
     }
 

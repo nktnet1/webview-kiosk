@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
             Build.VERSION_CODES.Q,
             Build.VERSION_CODES.TIRAMISU,
             Build.VERSION_CODES.CINNAMON_BUN,
-        ]
+        ],
 )
 class ProvisioningModeTest {
     @Test
@@ -83,8 +83,8 @@ class ProvisioningModeTest {
             } else {
                 assertFalse(
                     result.resultIntent?.hasExtra(
-                        DevicePolicyManager.EXTRA_PROVISIONING_MODE
-                    ) ?: false
+                        DevicePolicyManager.EXTRA_PROVISIONING_MODE,
+                    ) ?: false,
                 )
             }
         } finally {

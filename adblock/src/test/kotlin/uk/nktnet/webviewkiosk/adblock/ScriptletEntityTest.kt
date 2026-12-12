@@ -23,8 +23,8 @@ class ScriptletEntityTest {
         engine.replace(
             listOf(
                 "ticketmaster.*,other.example,~safe.ticketmaster.*" +
-                    "##+js(set, entityMarker, false)"
-            )
+                    "##+js(set, entityMarker, false)",
+            ),
         )
         val cases =
             linkedMapOf(
@@ -48,7 +48,7 @@ class ScriptletEntityTest {
                 "127.0.0.1" to false,
                 "appassets.androidplatform.net" to false,
             )
-        for ((host, expected) in cases) {
+        for ([host, expected] in cases) {
             assertEquals(
                 host,
                 expected,
@@ -86,8 +86,8 @@ class ScriptletEntityTest {
         engine.replace(
             listOf(
                 "ticketmaster.*##+js(set, entityMarker, false)\n" +
-                    "ticketmaster.*,~safe.ticketmaster.*#@#+js()"
-            )
+                    "ticketmaster.*,~safe.ticketmaster.*#@#+js()",
+            ),
         )
         assertTrue(engine.scriptlets("https://ticketmaster.com/").isEmpty())
         assertEquals(1, engine.scriptlets("https://safe.ticketmaster.fr/").size)
@@ -133,8 +133,8 @@ class ScriptletEntityTest {
             listOf(
                 "zz-scriptlet-entity.*,bücher.*,~safe.zz-scriptlet-entity.*" +
                     "##+js(set, entityMarker, false)\n" +
-                    "skip.zz-scriptlet-entity.*#@#+js()"
-            )
+                    "skip.zz-scriptlet-entity.*#@#+js()",
+            ),
         )
         assertEquals(1, engine.scriptlets("https://bücher.de/").size)
         val cases =

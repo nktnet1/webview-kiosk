@@ -3,8 +3,12 @@ package uk.nktnet.webviewkiosk.utils.webview
 import android.content.Context
 import android.os.Build
 import android.webkit.WebView
+import java.util.concurrent.Executor
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -13,7 +17,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.config.HistoryTestApplication
 import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.config.historyIndex
+import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.ResetActionOption
 
 @RunWith(RobolectricTestRunner::class)
@@ -75,6 +82,43 @@ class WebViewSessionResetTest {
         clearSelectedResetData(recordingWebView, systemSettings, selected)
 
         assertEquals(selected, calls)
+    }
+
+    @Test
+    fun nativeCleanupRunsBeforeWaitingForHistoryToReachDisk() = runBlocking {
+        val app = context as HistoryTestApplication
+        val previousWorker = app.historyWorker
+        val writes = ArrayDeque<Runnable>()
+        val calls = mutableListOf<ResetActionOption>()
+        val recordingWebView =
+            object : WebView(context) {
+                override fun clearHistory() {
+                    calls += ResetActionOption.HISTORY
+                    super.clearHistory()
+                }
+
+                override fun clearCache(includeDiskFiles: Boolean) {
+                    calls += ResetActionOption.CACHE
+                    super.clearCache(includeDiskFiles)
+                }
+            }
+        val actions = listOf(ResetActionOption.HISTORY, ResetActionOption.CACHE)
+        app.historyWorker = Executor(writes::addLast)
+        val reset =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                clearSelectedResetData(recordingWebView, systemSettings, actions)
+            }
+        try {
+            assertFalse(reset.isCompleted)
+            assertEquals(actions, calls)
+            assertEquals(1, writes.size)
+            writes.removeFirst().run()
+            reset.join()
+        } finally {
+            reset.cancel()
+            writes.forEach(Runnable::run)
+            app.historyWorker = previousWorker
+        }
     }
 
     @Test

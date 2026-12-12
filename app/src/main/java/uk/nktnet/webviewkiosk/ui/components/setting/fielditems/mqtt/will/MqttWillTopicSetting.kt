@@ -37,9 +37,9 @@ fun MqttWillTopicSetting() {
                         it,
                         mapOf(
                             MqttVariableName.USERNAME.name to
-                                userSettings.mqttUsername
+                                userSettings.mqttUsername,
                         ),
-                    )
+                    ),
                 )
         },
         descriptionFormatter = {

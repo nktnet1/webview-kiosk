@@ -38,7 +38,7 @@ object AppFlowManager {
                 0,
             )
             .groupBy { it.activityInfo.packageName }
-            .mapValues { (pkg, list) ->
+            .mapValues { [pkg, list] ->
                 list to dpm.isLockTaskPermitted(pkg)
             }
             .filter { !filterLockTaskPermitted || it.value.second }
@@ -70,7 +70,7 @@ object AppFlowManager {
                         packageName = pkg,
                         name = label,
                         icon = icon,
-                    )
+                    ),
                 )
             } catch (_: Exception) {
                 // skip invalid packages
@@ -81,7 +81,7 @@ object AppFlowManager {
                     AppLoadState(
                         currentChunk.toList(),
                         (index + 1).toFloat() / total,
-                    )
+                    ),
                 )
                 currentChunk.clear()
             }
@@ -119,10 +119,10 @@ object AppFlowManager {
 
         val current = mutableListOf<LaunchableAppInfo>()
 
-        for ((pkg, pair) in resolved) {
+        for ([pkg, pair] in resolved) {
             try {
                 val appInfo = pm.getApplicationInfo(pkg, 0)
-                val (list, lockTaskPermitted) = pair
+                val [list, lockTaskPermitted] = pair
                 current.add(
                     LaunchableAppInfo(
                         packageName = pkg,
@@ -136,7 +136,7 @@ object AppFlowManager {
                                 )
                             },
                         isLockTaskPermitted = lockTaskPermitted,
-                    )
+                    ),
                 )
             } catch (e: PackageManager.NameNotFoundException) {
                 // Packages can disappear between the initial query and loading each
@@ -155,7 +155,7 @@ object AppFlowManager {
                     AppLoadState(
                         apps = current.toList(),
                         progress = processed.toFloat() / total,
-                    )
+                    ),
                 )
                 current.clear()
             }
@@ -212,7 +212,7 @@ object AppFlowManager {
                                 deviceAdminInfo.packageName,
                                 deviceAdminInfo.receiverName,
                             ),
-                    )
+                    ),
                 )
             } catch (e: PackageManager.NameNotFoundException) {
                 Log.w(
@@ -227,7 +227,7 @@ object AppFlowManager {
                     AppLoadState(
                         currentChunk.toList(),
                         (index + 1).toFloat() / total,
-                    )
+                    ),
                 )
                 currentChunk.clear()
             }

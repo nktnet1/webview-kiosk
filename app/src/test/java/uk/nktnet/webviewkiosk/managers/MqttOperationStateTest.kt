@@ -95,7 +95,9 @@ class MqttOperationStateTest {
                 }
             }
         } finally {
-            savedFields.forEach { (name, value) -> field(name).set(manager, value) }
+            savedFields.forEach { [name, savedValue] ->
+                field(name).set(manager, savedValue)
+            }
             cancellation().set(savedCancellation)
         }
     }
@@ -169,7 +171,7 @@ class MqttOperationStateTest {
                 "cancel" to { cancellation().set(true) },
                 "disconnect" to { setPendingDisconnect(client) },
             )
-        for ((transitionName, transition) in transitions) {
+        for ([transitionName, transition] in transitions) {
             for (operation in operations()) {
                 cancellation().set(false)
                 field("pendingDisconnect").set(manager, null)
@@ -250,14 +252,14 @@ class MqttOperationStateTest {
 
         assertTrue(
             client.subscriptionAcks[0].complete(
-                subAck(Mqtt5SubAckReasonCode.GRANTED_QOS_0)
-            )
+                subAck(Mqtt5SubAckReasonCode.GRANTED_QOS_0),
+            ),
         )
         assertFalse(client.subscriptionAcks[0].complete(null))
         assertTrue(
             client.subscriptionAcks[1].completeExceptionally(
-                IOException("suback rejected")
-            )
+                IOException("suback rejected"),
+            ),
         )
 
         assertEquals(successesBefore + 1, logCount("subscribe success"))
@@ -272,10 +274,10 @@ class MqttOperationStateTest {
         subscribeToTopics()
 
         client.subscriptionAcks[0].complete(
-            subAck(Mqtt5SubAckReasonCode.NOT_AUTHORIZED)
+            subAck(Mqtt5SubAckReasonCode.NOT_AUTHORIZED),
         )
         client.subscriptionAcks[1].complete(
-            subAck(Mqtt5SubAckReasonCode.GRANTED_QOS_1)
+            subAck(Mqtt5SubAckReasonCode.GRANTED_QOS_1),
         )
 
         assertEquals(successesBefore + 1, logCount("subscribe success"))
@@ -284,7 +286,7 @@ class MqttOperationStateTest {
             manager.debugLogHistory.any {
                 it.tag == "subscribe error" &&
                     it.message.orEmpty().contains("NOT_AUTHORIZED")
-            }
+            },
         )
     }
 
@@ -302,10 +304,10 @@ class MqttOperationStateTest {
             // session.
             epoch.incrementAndGet()
             client.subscriptionAcks[0].complete(
-                subAck(Mqtt5SubAckReasonCode.GRANTED_QOS_0)
+                subAck(Mqtt5SubAckReasonCode.GRANTED_QOS_0),
             )
             client.subscriptionAcks[1].complete(
-                subAck(Mqtt5SubAckReasonCode.NOT_AUTHORIZED)
+                subAck(Mqtt5SubAckReasonCode.NOT_AUTHORIZED),
             )
             assertEquals(successesBefore, logCount("subscribe success"))
             assertEquals(errorsBefore, logCount("subscribe error"))
@@ -331,7 +333,7 @@ class MqttOperationStateTest {
         field("client").set(manager, RecordingClient().api)
         original.subscriptionAcks[0].complete(null)
         original.subscriptionAcks[1].completeExceptionally(
-            IOException("late suback")
+            IOException("late suback"),
         )
         original.subscriptionAcks[2].complete(null)
 
@@ -419,7 +421,7 @@ class MqttOperationStateTest {
                 "getReasonCodes" -> listOf(reason)
                 else ->
                     throw AssertionError(
-                        "Unexpected SUBACK property: ${method.name}"
+                        "Unexpected SUBACK property: ${method.name}",
                     )
             }
         } as Mqtt5SubAck
@@ -509,7 +511,7 @@ class MqttOperationStateTest {
                         InboundErrorRequest(
                             payloadStr = "invalid",
                             error = "bad request",
-                        )
+                        ),
                     )
                 },
             ),
@@ -600,13 +602,13 @@ class MqttOperationStateTest {
                             // State-gate cases stop at the first subscription
                             // builder method.
                             throw IllegalStateException(
-                                "Subscription attempt recorded by state-gate fixture"
+                                "Subscription attempt recorded by state-gate fixture",
                             )
                         }
                     }
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT client operation: ${method.name}"
+                            "Unexpected MQTT client operation: ${method.name}",
                         )
                 }
             } as Mqtt5AsyncClient
@@ -665,7 +667,7 @@ class MqttOperationStateTest {
                     }
                     else ->
                         throw AssertionError(
-                            "Unexpected MQTT builder operation: ${method.name}"
+                            "Unexpected MQTT builder operation: ${method.name}",
                         )
                 }
             }

@@ -45,7 +45,7 @@ class SubscriptionCompatibilityTest {
                     "https://site.example",
                     "script",
                     "GET",
-                )
+                ),
             )
             assertTrue(engine.scriptlets("https://f51rm.com").isEmpty())
             assertEquals(
@@ -94,7 +94,7 @@ class SubscriptionCompatibilityTest {
                 "https://site.example",
                 "document",
                 "GET",
-            )
+            ),
         )
         assertTrue(
             engine.shouldBlock(
@@ -102,7 +102,7 @@ class SubscriptionCompatibilityTest {
                 "https://site.example",
                 "document",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -110,7 +110,7 @@ class SubscriptionCompatibilityTest {
                 "https://site.example",
                 "document",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -118,7 +118,7 @@ class SubscriptionCompatibilityTest {
                 "https://site.example",
                 "xmlhttprequest",
                 "GET",
-            )
+            ),
         )
         assertFalse(
             engine.shouldBlock(
@@ -126,7 +126,7 @@ class SubscriptionCompatibilityTest {
                 "https://site.example",
                 "document",
                 "GET",
-            )
+            ),
         )
     }
 

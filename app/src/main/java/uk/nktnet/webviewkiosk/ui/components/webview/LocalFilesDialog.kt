@@ -102,10 +102,11 @@ fun LocalFilesDialog(
                                         .clickable {
                                             customLoadUrl(file.getLocalFileLink())
                                             onDismiss()
-                                        }
+                                        },
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(16.dp)
+                                    modifier =
+                                        Modifier.fillMaxWidth().padding(16.dp),
                                 ) {
                                     Text(
                                         text =
@@ -114,15 +115,15 @@ fun LocalFilesDialog(
                                                     style =
                                                         SpanStyle(
                                                             fontWeight =
-                                                                FontWeight.Bold
-                                                        )
+                                                                FontWeight.Bold,
+                                                        ),
                                                 ) {
                                                     append("[$index] ")
                                                 }
                                                 append(
                                                     boundedBreakableTextPreview(
-                                                        displayName
-                                                    )
+                                                        displayName,
+                                                    ),
                                                 )
                                             },
                                         maxLines = 2,

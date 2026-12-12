@@ -74,7 +74,7 @@ object CustomNotificationManager {
                 NotificationChannel(
                     CustomNotificationChannel.RemoteNotifyCommand.ID,
                     context.getString(
-                        R.string.notification_remote_notify_command_title
+                        R.string.notification_remote_notify_command_title,
                     ),
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ),
@@ -112,7 +112,7 @@ object CustomNotificationManager {
             .setSilent(true)
             .setOngoing(true)
             .setForegroundServiceBehavior(
-                NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE
+                NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE,
             )
             .build()
     }

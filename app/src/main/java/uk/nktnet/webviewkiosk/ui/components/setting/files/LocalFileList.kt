@@ -161,7 +161,7 @@ fun LocalFileList(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_file_open_24
+                                            R.drawable.baseline_file_open_24,
                                         ),
                                     contentDescription = null,
                                 )
@@ -184,7 +184,7 @@ fun LocalFileList(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_content_copy_24
+                                            R.drawable.baseline_content_copy_24,
                                         ),
                                     contentDescription = null,
                                 )
@@ -214,7 +214,7 @@ fun LocalFileList(
                                 Icon(
                                     painter =
                                         painterResource(
-                                            R.drawable.baseline_clear_24
+                                            R.drawable.baseline_clear_24,
                                         ),
                                     contentDescription = null,
                                 )
@@ -253,14 +253,14 @@ fun LocalFileList(
                     stringResource(
                         R.string.ui_confirm_delete_local_file,
                         file.getDisplayName(),
-                    )
+                    ),
                 )
             },
             confirmButton = {
                 TextButton(
                     colors =
                         ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
+                            contentColor = MaterialTheme.colorScheme.error,
                         ),
                     onClick = {
                         if (file.delete()) {

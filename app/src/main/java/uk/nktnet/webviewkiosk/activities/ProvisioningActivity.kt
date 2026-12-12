@@ -14,7 +14,8 @@ class ProvisioningActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val allowedModes =
                 intent.getIntegerArrayListExtra(
-                    DevicePolicyManager.EXTRA_PROVISIONING_ALLOWED_PROVISIONING_MODES
+                    DevicePolicyManager
+                        .EXTRA_PROVISIONING_ALLOWED_PROVISIONING_MODES,
                 )
             if (
                 allowedModes != null &&
