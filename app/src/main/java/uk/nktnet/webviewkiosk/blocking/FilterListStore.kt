@@ -73,7 +73,7 @@ internal class FilterListStore(
 ) {
     private val preferences: SharedPreferences =
         context.applicationContext.getSharedPreferences(
-            "content_blocking_lists",
+            PREFS_NAME,
             Context.MODE_PRIVATE,
         )
     private val directory =
@@ -89,7 +89,8 @@ internal class FilterListStore(
         }
     }
 
-    @Synchronized
+    // The metadata is one SharedPreferences value. Reading it must stay responsive
+    // while another caller validates a large list under the store monitor.
     fun list(): List<ImportedFilterList> {
         val json = preferences.getString(INDEX_KEY, null) ?: return emptyList()
         // A damaged index must never crash Settings or activate unknown rules.
@@ -692,12 +693,22 @@ internal class FilterListStore(
             list.lastRefreshedAt?.let { entry.put("lastRefreshedAt", it) }
             array.put(entry)
         }
+        val previous = preferences.getString(INDEX_KEY, null)
         if (!preferences.edit().putString(INDEX_KEY, array.toString()).commit()) {
-            throw IOException("Cannot persist filter-list settings")
+            // SharedPreferences updates its in-memory value even if the disk write
+            // fails. Restore the index before the caller rolls back the rule file.
+            val failure = IOException("Cannot persist filter-list settings")
+            if (!preferences.edit().putString(INDEX_KEY, previous).commit()) {
+                failure.addSuppressed(
+                    IOException("Cannot restore filter-list settings"),
+                )
+            }
+            throw failure
         }
     }
 
     companion object {
+        private const val PREFS_NAME = "content_blocking_lists"
         private const val INDEX_KEY = "imports"
         private const val MAX_NAME_LENGTH = 100
         internal const val MAX_INLINE_EDIT_BYTES = 128L * 1024
@@ -707,5 +718,21 @@ internal class FilterListStore(
         internal const val MAX_LIST_BYTES = MAX_LIST_MIB * 1024 * 1024
         private const val MAX_TOTAL_BYTES = MAX_TOTAL_MIB * 1024 * 1024
         private val UUID_PATTERN = Regex("[0-9a-fA-F-]{36}")
+
+        private var instance: FilterListStore? = null
+
+        // Settings and the loader must use the same monitor for rule files and
+        // index writes within this application.
+        @Synchronized
+        fun get(context: Context): FilterListStore {
+            val app = context.applicationContext
+            val preferences =
+                app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val store = instance
+            if (store != null && store.preferences === preferences) {
+                return store
+            }
+            return FilterListStore(app).also { instance = it }
+        }
     }
 }

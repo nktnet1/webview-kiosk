@@ -159,7 +159,7 @@ private fun List<ImportedFilterList>.hasUrlList(
 @Composable
 fun SettingsContentBlockingScreen(navController: NavController) {
     val context = LocalContext.current
-    val store = remember(context) { FilterListStore(context) }
+    val store = remember(context) { FilterListStore.get(context) }
     val blocker = remember(context) { ContentBlockingService.get(context) }
     val downloader = remember { SuggestedFilterListDownloader() }
     val scope = rememberCoroutineScope()

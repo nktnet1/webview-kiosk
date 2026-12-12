@@ -415,7 +415,7 @@ internal class ContentBlockingService(
                 ?: synchronized(this) {
                     instance
                         ?: ContentBlockingService(
-                                FilterListStore(context.applicationContext),
+                                FilterListStore.get(context),
                                 KotlinFilterEngine(
                                     cacheFile =
                                         File(

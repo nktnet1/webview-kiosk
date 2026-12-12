@@ -69,6 +69,114 @@ class SuggestedFilterListDownloaderTest {
                 .build(),
         )
 
+    private fun scriptedDownloader(
+        requested: MutableList<String>,
+        redirects: Map<String, String>,
+        lists: Map<String, String> = emptyMap(),
+    ) =
+        SuggestedFilterListDownloader(
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val url = chain.request().url.toString()
+                    requested += url
+                    val response =
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                    val location = redirects[url]
+                    if (location != null) {
+                        response
+                            .code(302)
+                            .message("Found")
+                            .header("Location", location)
+                            .body("".toResponseBody())
+                    } else {
+                        response
+                            .code(200)
+                            .message("OK")
+                            .body(
+                                lists
+                                    .getValue(url)
+                                    .toResponseBody("text/plain".toMediaType()),
+                            )
+                    }
+                    response.build()
+                }
+                .build(),
+        )
+
+    @Test
+    fun redirectsCannotMakeRequestsOutsideTheSourceOrigin() {
+        val source = "https://lists.example/root.txt"
+        val requested = mutableListOf<String>()
+        val downloader =
+            scriptedDownloader(
+                requested,
+                redirects = mapOf(source to "https://other.example/root.txt"),
+            )
+
+        val error =
+            assertThrows(IllegalArgumentException::class.java) {
+                downloader.downloadUrl(source, "List", store)
+            }
+
+        assertEquals("Filter-list redirect crosses the source origin", error.message)
+        assertEquals(listOf(source), requested)
+        assertTrue(store.list().isEmpty())
+    }
+
+    @Test
+    fun relativeIncludesUseTheUrlThatServedTheList() {
+        val source = "https://lists.example/previous/root.txt"
+        val actual = "https://lists.example/current/root.txt"
+        val include = "https://lists.example/current/extra.txt"
+        val requested = mutableListOf<String>()
+        val downloader =
+            scriptedDownloader(
+                requested,
+                redirects = mapOf(source to "/current/root.txt"),
+                lists =
+                    mapOf(
+                        actual to "!#include extra.txt\n",
+                        include to "||ads.example^",
+                    ),
+            )
+
+        val item = downloader.downloadUrl(source, "List", store)
+
+        assertEquals(source, item.sourceUrl)
+        assertEquals(listOf(source, actual, include), requested)
+        assertTrue("||ads.example^" in store.enabledTexts().single())
+    }
+
+    @Test
+    fun includeRedirectCannotEscapeItsSourceDirectoryOrChangeTheSavedList() {
+        val source = "https://lists.example/filters/root.txt"
+        val include = "https://lists.example/filters/extra.txt"
+        val original =
+            store.importFrom("Original", "||old.example^".byteInputStream(), source)
+        val requested = mutableListOf<String>()
+        val downloader =
+            scriptedDownloader(
+                requested,
+                redirects = mapOf(include to "/other/extra.txt"),
+                lists = mapOf(source to "!#include extra.txt\n"),
+            )
+
+        val error =
+            assertThrows(IllegalArgumentException::class.java) {
+                downloader.refresh(original, store)
+            }
+
+        assertEquals(
+            "Filter-list includes must remain in the source directory",
+            error.message,
+        )
+        assertEquals(listOf(source, include), requested)
+        assertEquals(listOf(original), store.list())
+        assertEquals(listOf("||old.example^"), store.enabledTexts())
+    }
+
     @Test
     fun individualDownloadReportsKnownBytesThenValidationAndSave() {
         val content = buildString {
