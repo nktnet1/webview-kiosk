@@ -30,6 +30,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -45,6 +46,7 @@ import org.robolectric.shadows.ShadowToast
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.KioskControlPanelRegionOption
+import uk.nktnet.webviewkiosk.managers.ToastManager
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -165,7 +167,10 @@ class KioskControlPanelInputTest {
             renderFrames()
 
             val toastsAfterHint = ShadowToast.shownToastCount()
+            val hintBeforeTimeout = shadowOf(ShadowToast.getLatestToast())
             mainLooper.idleFor(Duration.ofMillis(301))
+            renderFrames()
+            assertTrue(hintBeforeTimeout.isCancelled)
             tapRegion()
             assertEquals(toastsAfterHint, ShadowToast.shownToastCount())
 
@@ -173,28 +178,40 @@ class KioskControlPanelInputTest {
             assertEquals(fiveTapsLeft, ShadowToast.getTextOfLatestToast())
             val toastsBeforeSleep = ShadowToast.shownToastCount()
             assertEquals(toastsAfterHint + 1, toastsBeforeSleep)
+            val hintBeforeSleep = shadowOf(ShadowToast.getLatestToast())
             renderFrames()
             ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(2))
             tapRegion()
             assertEquals(toastsBeforeSleep, ShadowToast.shownToastCount())
+            assertTrue(hintBeforeSleep.isCancelled)
 
+            tapRegion(14)
+            val toastsBeforeCountChange = ShadowToast.shownToastCount()
+            assertEquals(toastsBeforeSleep + 1, toastsBeforeCountChange)
+            val hintBeforeCountChange = shadowOf(ShadowToast.getLatestToast())
             requiredTaps = 18
             renderFrames()
+            assertTrue(hintBeforeCountChange.isCancelled)
             tapRegion(12)
-            assertEquals(toastsBeforeSleep, ShadowToast.shownToastCount())
+            assertEquals(toastsBeforeCountChange, ShadowToast.shownToastCount())
             tapRegion()
-            assertEquals(toastsBeforeSleep + 1, ShadowToast.shownToastCount())
+            assertEquals(toastsBeforeCountChange + 1, ShadowToast.shownToastCount())
             assertEquals(fiveTapsLeft, ShadowToast.getTextOfLatestToast())
 
             tapRegion(4)
             renderFrames()
             assertSame(initialDialog, ShadowDialog.getLatestDialog())
+            ToastManager.show(activity, "Unrelated status")
+            mainLooper.idle()
+            val statusToast = shadowOf(ShadowToast.getLatestToast())
             tapRegion()
             renderFrames()
             assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
-            assertEquals(50, page.tapCount)
+            assertFalse(statusToast.isCancelled)
+            assertEquals(64, page.tapCount)
         } finally {
             compose.disposeComposition()
+            ToastManager.cancel()
             recomposer.cancel()
             scope.cancel()
             controller.pause().stop().destroy()

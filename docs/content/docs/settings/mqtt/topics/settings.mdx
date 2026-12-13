@@ -89,5 +89,7 @@ Example Payloads:
 }
 ```
 
-If a key is specified, but its value is invalid (e.g. wrong type), the default
-value for the key (which may differ from the current value) will be used.
+Each setting defines how invalid values are handled.
+For `web_browsing.kiosk_control_panel_taps`, a fractional value or a value of a different
+type leaves the saved tap count in place. The app clamps whole numbers
+outside 10–30 to the nearest bound.

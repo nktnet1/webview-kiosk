@@ -7,11 +7,17 @@ import android.widget.Toast
 
 object ToastManager {
     private var toastRef: Toast? = null
+    private var toastOwner: Any? = null
 
-    fun show(context: Context, text: String, duration: Int = Toast.LENGTH_SHORT) {
+    fun show(
+        context: Context,
+        text: String,
+        duration: Int = Toast.LENGTH_SHORT,
+        owner: Any? = null,
+    ) {
         Handler(context.mainLooper).post {
             try {
-                toastRef?.cancel()
+                cancel()
                 toastRef =
                     Toast.makeText(
                             context,
@@ -21,6 +27,7 @@ object ToastManager {
                         .apply {
                             show()
                         }
+                toastOwner = owner
             } catch (e: Exception) {
                 Log.e(javaClass.simpleName, "Failed to show toast", e)
             }
@@ -29,5 +36,15 @@ object ToastManager {
 
     fun cancel() {
         toastRef?.cancel()
+        toastRef = null
+        toastOwner = null
+    }
+
+    fun cancel(context: Context, owner: Any) {
+        Handler(context.mainLooper).post {
+            if (toastOwner === owner) {
+                cancel()
+            }
+        }
     }
 }

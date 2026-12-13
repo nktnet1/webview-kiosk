@@ -191,7 +191,7 @@ describe("shared remote message editor", () => {
     ).not.toHaveProperty("data.settings.future.custom");
   });
 
-  it("starts the kiosk control panel tap count at 10", () => {
+  it("defaults the kiosk control panel tap count to 10 and validates its range", () => {
     const key = "web_browsing.kiosk_control_panel_taps";
     for (const transport of ["mqtt", "unifiedpush"] as const) {
       const message = addDefaultSetting(
@@ -202,6 +202,25 @@ describe("shared remote message editor", () => {
       expect(
         validateRemotePayload(stringifyPayload(message), transport, "settings"),
       ).toBe(JSON.stringify(message));
+      const atMaximum = changeSetting(message, key, 30);
+      expect(
+        validateRemotePayload(
+          stringifyPayload(atMaximum),
+          transport,
+          "settings",
+        ),
+      ).toBe(JSON.stringify(atMaximum));
+      for (const count of [9, 31]) {
+        const outOfRange = stringifyPayload(changeSetting(message, key, count));
+        expect(
+          assertEditablePayload(outOfRange, transport, "settings").data,
+        ).toMatchObject({ settings: { [key]: count } });
+        expect(() =>
+          validateRemotePayload(outOfRange, transport, "settings"),
+        ).toThrow(
+          "Kiosk Control Panel Taps must be at least 10 and at most 30.",
+        );
+      }
     }
   });
 

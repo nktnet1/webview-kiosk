@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -156,14 +157,21 @@ fun KioskControlPanel(
         remember(requiredTaps, kioskControlPanelRegion) { mutableLongStateOf(0L) }
     val maxInterval = 300L
     val tapHintRange = 1..5
+    val tapHintOwner =
+        remember(context, requiredTaps, kioskControlPanelRegion) { Any() }
 
-    LaunchedEffect(requiredTaps, kioskControlPanelRegion, tapsLeft, lastTapTime) {
-        if (tapsLeft < requiredTaps) {
+    DisposableEffect(tapHintOwner) {
+        onDispose { ToastManager.cancel(context, tapHintOwner) }
+    }
+
+    if (tapsLeft in tapHintRange) {
+        LaunchedEffect(tapHintOwner, tapsLeft, lastTapTime) {
             val timeUntilExpiry =
                 lastTapTime + maxInterval + 1 - SystemClock.elapsedRealtime()
             delay(timeUntilExpiry.coerceAtLeast(0L).milliseconds)
             if (SystemClock.elapsedRealtime() - lastTapTime > maxInterval) {
                 tapsLeft = requiredTaps
+                ToastManager.cancel(context, tapHintOwner)
             }
         }
     }
@@ -224,6 +232,9 @@ fun KioskControlPanel(
 
                 if (inRegion) {
                     if (now - lastTapTime > maxInterval) {
+                        if (tapsLeft in tapHintRange) {
+                            ToastManager.cancel(context, tapHintOwner)
+                        }
                         tapsLeft = requiredTaps
                     }
                     tapsLeft = max(0, tapsLeft - 1)
@@ -231,7 +242,7 @@ fun KioskControlPanel(
                     when {
                         tapsLeft <= 0 -> {
                             tapsLeft = requiredTaps
-                            ToastManager.cancel()
+                            ToastManager.cancel(context, tapHintOwner)
                             enableInteraction = false
                             handleShowDialog()
                             scope.launch {
@@ -247,6 +258,7 @@ fun KioskControlPanel(
                                         .ui_tap_value_more_times_to_open_the_kiosk_control_panel,
                                     tapsLeft.toString(),
                                 ),
+                                owner = tapHintOwner,
                             )
                         }
                     }

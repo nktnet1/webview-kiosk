@@ -6,7 +6,11 @@ import {
   JsonObjectSchema,
   parseJsonObject,
 } from "./json-validation";
-import { defaultSettingValue, SETTINGS_BY_KEY } from "./settings-catalog";
+import {
+  defaultSettingValue,
+  SETTINGS_BY_KEY,
+  type SettingDefinition,
+} from "./settings-catalog";
 
 export type { JsonObject } from "./json-validation";
 export { isJsonObject };
@@ -333,7 +337,10 @@ function isMissingFieldValue(value: unknown): boolean {
 }
 
 /** Returns an error for integer values outside the field's min/max bounds. */
-function fieldRangeError(field: CommandField, value: unknown): string | null {
+function fieldRangeError(
+  field: CommandField | SettingDefinition,
+  value: unknown,
+): string | null {
   if (field.kind !== "integer" || typeof value !== "number") return null;
   const { min, max } = field;
   if (
@@ -498,12 +505,12 @@ export function validateRemotePayload(
     }
     for (const [key, settingValue] of Object.entries(settings)) {
       const setting = SETTINGS_BY_KEY.get(key);
-      if (
-        setting
-        && !isFieldValue(setting.kind, settingValue, setting.options)
-      ) {
+      if (!setting) continue;
+      if (!isFieldValue(setting.kind, settingValue, setting.options)) {
         throw new Error(`${key} has an invalid value.`);
       }
+      const rangeError = fieldRangeError(setting, settingValue);
+      if (rangeError) throw new Error(rangeError);
     }
   }
   return JSON.stringify(message);
