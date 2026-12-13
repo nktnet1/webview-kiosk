@@ -1953,14 +1953,13 @@ class UserSettings(val context: Context) {
                         kioskControlPanelRegion.name,
                     ),
                 )
-            kioskControlPanelRequiredTaps =
-                json
-                    .optLong(
-                        UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS,
-                        kioskControlPanelRequiredTaps.toLong(),
-                    )
-                    .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
-                    .toInt()
+            val panelTapCount =
+                (json.opt(UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS)
+                        as? Number)
+                    ?.toDouble()
+            if (panelTapCount != null && panelTapCount % 1.0 == 0.0) {
+                kioskControlPanelRequiredTaps = panelTapCount.toInt()
+            }
             json
                 .optJSONArray(
                     UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_ACTIONS,

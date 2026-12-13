@@ -28,6 +28,7 @@ fun KioskControlPanelTapsSetting() {
         min = Constants.MIN_KIOSK_CONTROL_PANEL_TAPS,
         max = Constants.MAX_KIOSK_CONTROL_PANEL_TAPS,
         allowZero = false,
+        stripNonDigits = false,
         onSave = { userSettings.kioskControlPanelRequiredTaps = it },
     )
 }

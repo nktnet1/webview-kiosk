@@ -113,10 +113,9 @@ fun intPref(
 ) =
     object : ReadWriteProperty<Any?, Int> {
         override fun getValue(thisRef: Any?, property: KProperty<*>): Int {
-            val restrictions = getRestrictions()
             val raw =
-                if (restrictions?.containsKey(key) == true) {
-                    restrictions.getInt(key, default)
+                if (getRestrictions()?.containsKey(key) == true) {
+                    getRestrictions()?.getInt(key) ?: default
                 } else {
                     try {
                         prefs.getInt(key, default)

@@ -191,6 +191,20 @@ describe("shared remote message editor", () => {
     ).not.toHaveProperty("data.settings.future.custom");
   });
 
+  it("starts the kiosk control panel tap count at 10", () => {
+    const key = "web_browsing.kiosk_control_panel_taps";
+    for (const transport of ["mqtt", "unifiedpush"] as const) {
+      const message = addDefaultSetting(
+        createRemotePayload(transport, "settings"),
+        key,
+      );
+      expect(message.data).toMatchObject({ settings: { [key]: 10 } });
+      expect(
+        validateRemotePayload(stringifyPayload(message), transport, "settings"),
+      ).toBe(JSON.stringify(message));
+    }
+  });
+
   it("rejects malformed form values without silently replacing JSON data", () => {
     const invalid =
       '{ "type": "settings", "data": { "settings": { "appearance.theme": "INVALID" } } }';

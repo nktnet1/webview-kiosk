@@ -73,6 +73,18 @@ class KioskControlPanelTapsSettingsTest {
     }
 
     @Test
+    fun importsWholeNumbersAndIgnoresInvalidTapCounts() {
+        settings.kioskControlPanelRequiredTaps = 27
+        for (value in listOf(19.9, "19", true, JSONObject.NULL)) {
+            assertTrue(settings.importJson(JSONObject().put(key, value).toString()))
+            assertEquals(27, settings.kioskControlPanelRequiredTaps)
+        }
+
+        assertTrue(settings.importJson("""{"$key":19.0}"""))
+        assertEquals(19, settings.kioskControlPanelRequiredTaps)
+    }
+
+    @Test
     fun managedValuesOverrideLocalWritesAndImportsUntilPolicyIsRemoved() {
         settings.kioskControlPanelRequiredTaps = 18
         shadowOf(restrictions)
@@ -85,8 +97,14 @@ class KioskControlPanelTapsSettingsTest {
         assertEquals(30, settings.exportJson().getInt(key))
 
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, "20") })
+            .setApplicationRestrictions(
+                Bundle().apply {
+                    putString(key, "20")
+                    putString(UserSettingsKeys.Mqtt.Connection.SERVER_PORT, "8883")
+                },
+            )
         assertEquals(10, settings.kioskControlPanelRequiredTaps)
+        assertEquals(1, settings.mqttServerPort)
 
         shadowOf(restrictions).setApplicationRestrictions(Bundle())
         assertFalse(settings.isRestricted(key))

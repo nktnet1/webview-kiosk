@@ -34,6 +34,7 @@ fun NumberSettingFieldItem(
     min: Int? = null,
     max: Int? = null,
     allowZero: Boolean = true,
+    stripNonDigits: Boolean = true,
     validationMessage: String? = null,
     descriptionFormatter: ((String) -> String)? = null,
     onSave: (Int) -> Unit,
@@ -120,7 +121,12 @@ fun NumberSettingFieldItem(
                     enabled = !restricted,
                     value = draftValue,
                     onValueChange = {
-                        draftValue = it.filter { ch -> ch.isDigit() }
+                        draftValue =
+                            if (stripNonDigits) {
+                                it.filter(Char::isDigit)
+                            } else {
+                                it
+                            }
                         draftError = !validateNumber(draftValue)
                     },
                     isError = draftError,

@@ -13,9 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
@@ -41,6 +43,7 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowDialog
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Screen
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.ui.components.setting.LocalSettingsSearchTarget
@@ -342,6 +345,75 @@ class SettingsSearchScrollTest {
             )
             view.disposeComposition()
         }
+    }
+
+    @Test
+    fun tapCountSearchResultRejectsInvalidPastedNumbers() {
+        val activity = controller.get()
+        val settings = UserSettings(activity)
+        settings.kioskControlPanelRequiredTaps = 23
+        val title =
+            activity.getString(R.string.web_browsing_kiosk_control_panel_taps_title)
+        val save = activity.getString(R.string.ui_save)
+        view.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalSettingsSearchTarget provides
+                        SettingsSearchTarget(
+                            UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS,
+                        ) {},
+                ) {
+                    SettingsWebBrowsingScreen(NavController(activity))
+                }
+            }
+        }
+        repeat(30) { renderFrame(advanceTime = false) }
+
+        fun nodes() =
+            roots
+                .filter { it.view.isAttachedToWindow }
+                .flatMap {
+                    it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+                }
+
+        fun click(text: String) {
+            val node =
+                nodes().first { candidate ->
+                    candidate.config.getOrNull(SemanticsActions.OnClick) != null &&
+                        candidate.config.getOrNull(SemanticsProperties.Text)?.any {
+                            it.text == text
+                        } == true
+                }
+            assertTrue(
+                node.config[SemanticsActions.OnClick].action?.invoke() == true,
+            )
+            repeat(6) { renderFrame(advanceTime = false) }
+        }
+
+        fun enterText(text: String) {
+            val editor =
+                nodes().first {
+                    it.config.getOrNull(SemanticsActions.SetText) != null
+                }
+            assertTrue(
+                editor.config[SemanticsActions.SetText]
+                    .action
+                    ?.invoke(AnnotatedString(text)) == true,
+            )
+            repeat(6) { renderFrame(advanceTime = false) }
+        }
+
+        click(title)
+        for (value in listOf("1.9", "-19")) {
+            enterText(value)
+            click(save)
+            assertEquals(23, settings.kioskControlPanelRequiredTaps)
+            assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
+        }
+
+        enterText("19")
+        click(save)
+        assertEquals(19, settings.kioskControlPanelRequiredTaps)
     }
 
     private fun renderFrame(advanceTime: Boolean) {

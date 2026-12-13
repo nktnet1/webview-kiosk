@@ -160,9 +160,9 @@ fun KioskControlPanel(
     LaunchedEffect(requiredTaps, kioskControlPanelRegion, tapsLeft, lastTapTime) {
         if (tapsLeft < requiredTaps) {
             val timeUntilExpiry =
-                lastTapTime + maxInterval + 1 - SystemClock.uptimeMillis()
+                lastTapTime + maxInterval + 1 - SystemClock.elapsedRealtime()
             delay(timeUntilExpiry.coerceAtLeast(0L).milliseconds)
-            if (SystemClock.uptimeMillis() - lastTapTime > maxInterval) {
+            if (SystemClock.elapsedRealtime() - lastTapTime > maxInterval) {
                 tapsLeft = requiredTaps
             }
         }
@@ -199,7 +199,7 @@ fun KioskControlPanel(
     if (kioskControlPanelRegion != KioskControlPanelRegionOption.DISABLED) {
         Box(
             Modifier.fillMaxSize().observeKioskPanelTaps { position ->
-                val now = SystemClock.uptimeMillis()
+                val now = SystemClock.elapsedRealtime()
 
                 val inRegion =
                     when (kioskControlPanelRegion) {

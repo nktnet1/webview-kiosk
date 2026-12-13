@@ -40,6 +40,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowToast
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -168,12 +169,21 @@ class KioskControlPanelInputTest {
             tapRegion()
             assertEquals(toastsAfterHint, ShadowToast.shownToastCount())
 
+            tapRegion(14)
+            assertEquals(fiveTapsLeft, ShadowToast.getTextOfLatestToast())
+            val toastsBeforeSleep = ShadowToast.shownToastCount()
+            assertEquals(toastsAfterHint + 1, toastsBeforeSleep)
+            renderFrames()
+            ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(2))
+            tapRegion()
+            assertEquals(toastsBeforeSleep, ShadowToast.shownToastCount())
+
             requiredTaps = 18
             renderFrames()
             tapRegion(12)
-            assertEquals(toastsAfterHint, ShadowToast.shownToastCount())
+            assertEquals(toastsBeforeSleep, ShadowToast.shownToastCount())
             tapRegion()
-            assertEquals(toastsAfterHint + 1, ShadowToast.shownToastCount())
+            assertEquals(toastsBeforeSleep + 1, ShadowToast.shownToastCount())
             assertEquals(fiveTapsLeft, ShadowToast.getTextOfLatestToast())
 
             tapRegion(4)
@@ -182,7 +192,7 @@ class KioskControlPanelInputTest {
             tapRegion()
             renderFrames()
             assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
-            assertEquals(35, page.tapCount)
+            assertEquals(50, page.tapCount)
         } finally {
             compose.disposeComposition()
             recomposer.cancel()

@@ -403,6 +403,10 @@ export const SETTINGS_BY_KEY = new Map(
   SETTINGS_CATALOG.map((setting) => [setting.key, setting]),
 );
 
+const INTEGER_DEFAULTS = new Map([
+  ["web_browsing.kiosk_control_panel_taps", 10],
+]);
+
 export function defaultSettingValue(
   setting: SettingDefinition,
 ): string | number | boolean | string[] {
@@ -410,7 +414,7 @@ export function defaultSettingValue(
     case "boolean":
       return false;
     case "integer":
-      return 0;
+      return INTEGER_DEFAULTS.get(setting.key) ?? 0;
     case "string":
       return "";
     case "choice":
