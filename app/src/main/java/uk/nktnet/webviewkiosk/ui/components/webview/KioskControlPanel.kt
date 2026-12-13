@@ -40,12 +40,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.NavController
@@ -185,62 +190,59 @@ fun KioskControlPanel(
 
     if (kioskControlPanelRegion != KioskControlPanelRegionOption.DISABLED) {
         Box(
-            Modifier.fillMaxSize().pointerInteropFilter { motionEvent ->
-                if (motionEvent.action == MotionEvent.ACTION_DOWN) {
-                    val now = System.currentTimeMillis()
+            Modifier.fillMaxSize().observeKioskPanelTaps { position ->
+                val now = System.currentTimeMillis()
 
-                    val inRegion =
-                        when (kioskControlPanelRegion) {
-                            KioskControlPanelRegionOption.TOP_LEFT ->
-                                motionEvent.x < screenWidthPx / 2f &&
-                                    motionEvent.y < screenHeightPx / 2f
-                            KioskControlPanelRegionOption.TOP_RIGHT ->
-                                motionEvent.x >= screenWidthPx / 2f &&
-                                    motionEvent.y < screenHeightPx / 2f
-                            KioskControlPanelRegionOption.BOTTOM_LEFT ->
-                                motionEvent.x < screenWidthPx / 2f &&
-                                    motionEvent.y >= screenHeightPx / 2f
-                            KioskControlPanelRegionOption.BOTTOM_RIGHT ->
-                                motionEvent.x >= screenWidthPx / 2f &&
-                                    motionEvent.y >= screenHeightPx / 2f
-                            KioskControlPanelRegionOption.TOP ->
-                                motionEvent.y < screenHeightPx / 2f
-                            KioskControlPanelRegionOption.BOTTOM ->
-                                motionEvent.y >= screenHeightPx / 2f
-                            KioskControlPanelRegionOption.FULL -> true
-                        }
+                val inRegion =
+                    when (kioskControlPanelRegion) {
+                        KioskControlPanelRegionOption.TOP_LEFT ->
+                            position.x < screenWidthPx / 2f &&
+                                position.y < screenHeightPx / 2f
+                        KioskControlPanelRegionOption.TOP_RIGHT ->
+                            position.x >= screenWidthPx / 2f &&
+                                position.y < screenHeightPx / 2f
+                        KioskControlPanelRegionOption.BOTTOM_LEFT ->
+                            position.x < screenWidthPx / 2f &&
+                                position.y >= screenHeightPx / 2f
+                        KioskControlPanelRegionOption.BOTTOM_RIGHT ->
+                            position.x >= screenWidthPx / 2f &&
+                                position.y >= screenHeightPx / 2f
+                        KioskControlPanelRegionOption.TOP ->
+                            position.y < screenHeightPx / 2f
+                        KioskControlPanelRegionOption.BOTTOM ->
+                            position.y >= screenHeightPx / 2f
+                        KioskControlPanelRegionOption.FULL -> true
+                    }
 
-                    if (inRegion) {
-                        if (now - lastTapTime > maxInterval) {
+                if (inRegion) {
+                    if (now - lastTapTime > maxInterval) {
+                        tapsLeft = requiredTaps
+                    }
+                    tapsLeft = max(0, tapsLeft - 1)
+                    lastTapTime = now
+                    when {
+                        tapsLeft <= 0 -> {
                             tapsLeft = requiredTaps
+                            ToastManager.cancel()
+                            enableInteraction = false
+                            handleShowDialog()
+                            scope.launch {
+                                delay(600.milliseconds)
+                                enableInteraction = true
+                            }
                         }
-                        tapsLeft = max(0, tapsLeft - 1)
-                        lastTapTime = now
-                        when {
-                            tapsLeft <= 0 -> {
-                                tapsLeft = requiredTaps
-                                ToastManager.cancel()
-                                enableInteraction = false
-                                handleShowDialog()
-                                scope.launch {
-                                    delay(600.milliseconds)
-                                    enableInteraction = true
-                                }
-                            }
-                            tapsLeft <= 5 -> {
-                                ToastManager.show(
-                                    context,
-                                    context.getString(
-                                        R.string
-                                            .ui_tap_value_more_times_to_open_the_kiosk_control_panel,
-                                        tapsLeft.toString(),
-                                    ),
-                                )
-                            }
+                        tapsLeft <= 5 -> {
+                            ToastManager.show(
+                                context,
+                                context.getString(
+                                    R.string
+                                        .ui_tap_value_more_times_to_open_the_kiosk_control_panel,
+                                    tapsLeft.toString(),
+                                ),
+                            )
                         }
                     }
                 }
-                false
             },
         ) {
             if (tapsLeft in 1..5) {
@@ -705,4 +707,39 @@ fun KioskControlPanel(
             }
         }
     }
+}
+
+private fun Modifier.observeKioskPanelTaps(onDown: (Offset) -> Unit): Modifier =
+    then(KioskPanelTapObserverElement(onDown))
+
+private data class KioskPanelTapObserverElement(
+    val onDown: (Offset) -> Unit,
+) : ModifierNodeElement<KioskPanelTapObserver>() {
+    override fun create(): KioskPanelTapObserver = KioskPanelTapObserver(onDown)
+
+    override fun update(node: KioskPanelTapObserver) {
+        node.onDown = onDown
+    }
+}
+
+private class KioskPanelTapObserver(
+    var onDown: (Offset) -> Unit,
+) : Modifier.Node(), PointerInputModifierNode {
+    // Keep the page in the pointer hit path while the overlay counts taps.
+    override fun sharePointerInputWithSiblings(): Boolean = true
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (
+            pass == PointerEventPass.Initial &&
+                pointerEvent.motionEvent?.actionMasked == MotionEvent.ACTION_DOWN
+        ) {
+            pointerEvent.changes.firstOrNull()?.position?.let(onDown)
+        }
+    }
+
+    override fun onCancelPointerInput() = Unit
 }
