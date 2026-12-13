@@ -52,6 +52,8 @@
 
     <string name="web_browsing_kiosk_control_panel_region_title">Kiosk Control Panel Region</string>
 
+    <string name="web_browsing_kiosk_control_panel_taps_title">Kiosk Control Panel Taps</string>
+
     <string name="web_browsing_kiosk_control_panel_actions_title">Kiosk Control Panel Actions</string>
 
     <string name="web_browsing_search_provider_url_title">Search Provider URL</string>

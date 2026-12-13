@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -27,6 +30,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -34,10 +40,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowToast
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.KioskControlPanelRegionOption
+import uk.nktnet.webviewkiosk.managers.ToastManager
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -47,7 +56,7 @@ import uk.nktnet.webviewkiosk.config.option.KioskControlPanelRegionOption
 @LooperMode(LooperMode.Mode.PAUSED)
 class KioskControlPanelInputTest {
     @Test
-    fun repeatedWheelEventsAndTapsReachThePageUnderTheControlPanel() {
+    fun configuredTapCountOpensThePanelAndPreservesPageInput() {
         val controller =
             Robolectric.buildActivity(AppCompatActivity::class.java)
                 .setup()
@@ -55,6 +64,7 @@ class KioskControlPanelInputTest {
         val activity = controller.get()
         UserSettings(activity).kioskControlPanelRegion =
             KioskControlPanelRegionOption.TOP_LEFT
+        var requiredTaps by mutableIntStateOf(20)
         val page = RecordingPageView(activity)
         val webView = WebView(activity)
         val navigation = NavController(activity)
@@ -83,7 +93,7 @@ class KioskControlPanelInputTest {
                         )
                         KioskControlPanel(
                             navController = navigation,
-                            requiredTaps = 6,
+                            requiredTaps = requiredTaps,
                             showFindInPage = {},
                             showHistoryDialog = {},
                             showBookmarkDialog = {},
@@ -97,24 +107,43 @@ class KioskControlPanelInputTest {
                 }
             }
             val mainLooper = shadowOf(Looper.getMainLooper())
-            repeat(5) { frame ->
-                Snapshot.sendApplyNotifications()
-                mainLooper.idle()
-                clock.sendFrame((frame + 1) * 16_000_000L)
-                mainLooper.idle()
-                compose.measure(
-                    View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
-                )
-                compose.layout(0, 0, 400, 480)
-                roots
-                    .filter { it.view.isAttachedToWindow }
-                    .forEach { it.measureAndLayoutForTest() }
+            var frameTime = 0L
+            fun renderFrames() {
+                repeat(5) {
+                    Snapshot.sendApplyNotifications()
+                    mainLooper.idle()
+                    frameTime += 16_000_000L
+                    clock.sendFrame(frameTime)
+                    mainLooper.idle()
+                    compose.measure(
+                        View.MeasureSpec.makeMeasureSpec(
+                            400,
+                            View.MeasureSpec.EXACTLY,
+                        ),
+                        View.MeasureSpec.makeMeasureSpec(
+                            480,
+                            View.MeasureSpec.EXACTLY,
+                        ),
+                    )
+                    compose.layout(0, 0, 400, 480)
+                    roots
+                        .filter { it.view.isAttachedToWindow }
+                        .forEach { it.measureAndLayoutForTest() }
+                }
             }
+            renderFrames()
             val inputRoot = roots.single { it.view.isAttachedToWindow }.view
+            fun tapRegion(times: Int = 1) {
+                repeat(times) {
+                    dispatchTap(inputRoot, x = 120f)
+                    mainLooper.idleFor(Duration.ofMillis(50))
+                }
+            }
+
             val expectedWheelDeltas =
                 listOf(0f to -1f, 0f to -1f, 0.5f to 0f, 0f to 1f)
             val initialToasts = ShadowToast.shownToastCount()
+            val initialDialog = ShadowDialog.getLatestDialog()
             for ((horizontal, vertical) in expectedWheelDeltas) {
                 mainLooper.idleFor(Duration.ofMillis(16))
                 dispatchWheel(inputRoot, horizontal, vertical)
@@ -124,20 +153,65 @@ class KioskControlPanelInputTest {
 
             dispatchTap(inputRoot, x = 280f)
             mainLooper.idle()
-            assertEquals(initialToasts, ShadowToast.shownToastCount())
 
-            dispatchTap(inputRoot, x = 120f)
-            mainLooper.idle()
-            assertEquals(2, page.tapCount)
-            assertEquals(
+            tapRegion(14)
+            assertEquals(15, page.tapCount)
+            assertEquals(initialToasts, ShadowToast.shownToastCount())
+            tapRegion()
+            val fiveTapsLeft =
                 activity.getString(
                     R.string.ui_tap_value_more_times_to_open_the_kiosk_control_panel,
                     5,
-                ),
-                ShadowToast.getTextOfLatestToast(),
-            )
+                )
+            assertEquals(fiveTapsLeft, ShadowToast.getTextOfLatestToast())
+            renderFrames()
+
+            val toastsAfterHint = ShadowToast.shownToastCount()
+            val hintBeforeTimeout = shadowOf(ShadowToast.getLatestToast())
+            mainLooper.idleFor(Duration.ofMillis(301))
+            renderFrames()
+            assertTrue(hintBeforeTimeout.isCancelled)
+            tapRegion()
+            assertEquals(toastsAfterHint, ShadowToast.shownToastCount())
+
+            tapRegion(14)
+            assertEquals(fiveTapsLeft, ShadowToast.getTextOfLatestToast())
+            val toastsBeforeSleep = ShadowToast.shownToastCount()
+            assertEquals(toastsAfterHint + 1, toastsBeforeSleep)
+            val hintBeforeSleep = shadowOf(ShadowToast.getLatestToast())
+            renderFrames()
+            ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(2))
+            tapRegion()
+            assertEquals(toastsBeforeSleep, ShadowToast.shownToastCount())
+            assertTrue(hintBeforeSleep.isCancelled)
+
+            tapRegion(14)
+            val toastsBeforeCountChange = ShadowToast.shownToastCount()
+            assertEquals(toastsBeforeSleep + 1, toastsBeforeCountChange)
+            val hintBeforeCountChange = shadowOf(ShadowToast.getLatestToast())
+            requiredTaps = 18
+            renderFrames()
+            assertTrue(hintBeforeCountChange.isCancelled)
+            tapRegion(12)
+            assertEquals(toastsBeforeCountChange, ShadowToast.shownToastCount())
+            tapRegion()
+            assertEquals(toastsBeforeCountChange + 1, ShadowToast.shownToastCount())
+            assertEquals(fiveTapsLeft, ShadowToast.getTextOfLatestToast())
+
+            tapRegion(4)
+            renderFrames()
+            assertSame(initialDialog, ShadowDialog.getLatestDialog())
+            ToastManager.show(activity, "Unrelated status")
+            mainLooper.idle()
+            val statusToast = shadowOf(ShadowToast.getLatestToast())
+            tapRegion()
+            renderFrames()
+            assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
+            assertFalse(statusToast.isCancelled)
+            assertEquals(64, page.tapCount)
         } finally {
             compose.disposeComposition()
+            ToastManager.cancel()
             recomposer.cancel()
             scope.cancel()
             controller.pause().stop().destroy()

@@ -9,7 +9,7 @@ Create, upload and manage files using \"Web Content -&gt; Manage Local Files\". 
 In Content Blocking, select Add list to choose a preset, enter a URL, or paste or import custom rules."</string>
     <string name="setting_info_home_url" formatted="false">"The URL that can be returned to by:
 
-1. Tapping the configured Kiosk Control Panel region 10 times to open the panel, then choosing Home.
+1. Tapping the configured Kiosk Control Panel region in quick succession to open the panel, then choosing Home.
 2. Using the floating toolbar menu.
 3. Using the address bar menu.
 

@@ -283,6 +283,8 @@ function SettingControl({
       id={id}
       aria-label={`${setting.key} value`}
       type={setting.kind === "integer" ? "number" : "text"}
+      min={setting.min}
+      max={setting.max}
       step={setting.kind === "integer" ? 1 : undefined}
       value={
         typeof value === "string" || typeof value === "number" ? value : ""

@@ -18,6 +18,9 @@ export type SettingDefinition = {
   kind: SettingKind;
   multiline?: boolean;
   options?: readonly string[];
+  defaultValue?: number;
+  min?: number;
+  max?: number;
 };
 
 const KEYS = {
@@ -133,6 +136,7 @@ const KEYS = {
     "unifiedpush.vapid_public_key",
   ],
   integer: [
+    "web_browsing.kiosk_control_panel_taps",
     "web_engine.initial_scale",
     "web_lifecycle.reset_on_inactivity_seconds",
     "web_lifecycle.dim_screen_on_inactivity_seconds",
@@ -385,10 +389,20 @@ function setting(
   };
 }
 
+const INTEGER_SETTINGS = new Map([
+  [
+    "web_browsing.kiosk_control_panel_taps",
+    { defaultValue: 10, min: 10, max: 30 },
+  ],
+]);
+
 export const SETTINGS_CATALOG: readonly SettingDefinition[] = [
   ...KEYS.boolean.map((key) => setting(key, "boolean")),
   ...KEYS.string.map((key) => setting(key, "string")),
-  ...KEYS.integer.map((key) => setting(key, "integer")),
+  ...KEYS.integer.map((key) => ({
+    ...setting(key, "integer"),
+    ...INTEGER_SETTINGS.get(key),
+  })),
   ...Object.entries(OPTIONS).map(([key, options]) =>
     setting(
       key,
@@ -409,7 +423,7 @@ export function defaultSettingValue(
     case "boolean":
       return false;
     case "integer":
-      return 0;
+      return setting.defaultValue ?? 0;
     case "string":
       return "";
     case "choice":

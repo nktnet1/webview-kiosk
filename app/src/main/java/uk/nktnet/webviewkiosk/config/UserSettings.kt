@@ -213,6 +213,15 @@ class UserSettings(val context: Context) {
             KioskControlPanelRegionOption.TOP_LEFT.name,
             fromString = KioskControlPanelRegionOption::fromString,
         )
+    var kioskControlPanelRequiredTaps by
+        intPref(
+            getRestrictions,
+            prefs,
+            UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS,
+            Constants.DEFAULT_KIOSK_CONTROL_PANEL_TAPS,
+            min = Constants.MIN_KIOSK_CONTROL_PANEL_TAPS,
+            max = Constants.MAX_KIOSK_CONTROL_PANEL_TAPS,
+        )
     var kioskControlPanelActions by
         enumListPref(
             getRestrictions,
@@ -1343,6 +1352,10 @@ class UserSettings(val context: Context) {
                     kioskControlPanelRegion.name,
                 )
                 put(
+                    UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS,
+                    kioskControlPanelRequiredTaps,
+                )
+                put(
                     UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_ACTIONS,
                     JSONArray(kioskControlPanelActions.map { it.name }),
                 )
@@ -1940,6 +1953,13 @@ class UserSettings(val context: Context) {
                         kioskControlPanelRegion.name,
                     ),
                 )
+            val panelTapCount =
+                (json.opt(UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS)
+                        as? Number)
+                    ?.toDouble()
+            if (panelTapCount != null && panelTapCount % 1.0 == 0.0) {
+                kioskControlPanelRequiredTaps = panelTapCount.toInt()
+            }
             json
                 .optJSONArray(
                     UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_ACTIONS,

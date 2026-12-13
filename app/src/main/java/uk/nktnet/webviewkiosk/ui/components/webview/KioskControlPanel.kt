@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.ui.components.webview
 
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.webkit.WebView
 import androidx.activity.compose.LocalActivity
@@ -29,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -127,10 +129,6 @@ fun KioskControlPanel(
     val screenWidthPx = windowInfo.containerSize.width.toFloat()
     val screenHeightPx = windowInfo.containerSize.height.toFloat()
 
-    var tapsLeft by remember { mutableIntStateOf(requiredTaps) }
-    var lastTapTime by remember { mutableLongStateOf(0L) }
-    val maxInterval = 300L
-
     val scope = rememberCoroutineScope()
     var enableDismiss by remember { mutableStateOf(false) }
     var enableInteraction by remember { mutableStateOf(true) }
@@ -151,11 +149,29 @@ fun KioskControlPanel(
             userSettings.kioskControlPanelRegion
         }
 
-    LaunchedEffect(tapsLeft, lastTapTime) {
-        if (tapsLeft in 1..5) {
-            delay(maxInterval.milliseconds)
-            if (System.currentTimeMillis() - lastTapTime >= maxInterval) {
+    var tapsLeft by
+        remember(requiredTaps, kioskControlPanelRegion) {
+            mutableIntStateOf(requiredTaps)
+        }
+    var lastTapTime by
+        remember(requiredTaps, kioskControlPanelRegion) { mutableLongStateOf(0L) }
+    val maxInterval = 300L
+    val tapHintRange = 1..5
+    val tapHintOwner =
+        remember(context, requiredTaps, kioskControlPanelRegion) { Any() }
+
+    DisposableEffect(tapHintOwner) {
+        onDispose { ToastManager.cancel(context, tapHintOwner) }
+    }
+
+    if (tapsLeft in tapHintRange) {
+        LaunchedEffect(tapHintOwner, tapsLeft, lastTapTime) {
+            val timeUntilExpiry =
+                lastTapTime + maxInterval + 1 - SystemClock.elapsedRealtime()
+            delay(timeUntilExpiry.coerceAtLeast(0L).milliseconds)
+            if (SystemClock.elapsedRealtime() - lastTapTime > maxInterval) {
                 tapsLeft = requiredTaps
+                ToastManager.cancel(context, tapHintOwner)
             }
         }
     }
@@ -191,7 +207,7 @@ fun KioskControlPanel(
     if (kioskControlPanelRegion != KioskControlPanelRegionOption.DISABLED) {
         Box(
             Modifier.fillMaxSize().observeKioskPanelTaps { position ->
-                val now = System.currentTimeMillis()
+                val now = SystemClock.elapsedRealtime()
 
                 val inRegion =
                     when (kioskControlPanelRegion) {
@@ -216,6 +232,9 @@ fun KioskControlPanel(
 
                 if (inRegion) {
                     if (now - lastTapTime > maxInterval) {
+                        if (tapsLeft in tapHintRange) {
+                            ToastManager.cancel(context, tapHintOwner)
+                        }
                         tapsLeft = requiredTaps
                     }
                     tapsLeft = max(0, tapsLeft - 1)
@@ -223,7 +242,7 @@ fun KioskControlPanel(
                     when {
                         tapsLeft <= 0 -> {
                             tapsLeft = requiredTaps
-                            ToastManager.cancel()
+                            ToastManager.cancel(context, tapHintOwner)
                             enableInteraction = false
                             handleShowDialog()
                             scope.launch {
@@ -231,7 +250,7 @@ fun KioskControlPanel(
                                 enableInteraction = true
                             }
                         }
-                        tapsLeft <= 5 -> {
+                        tapsLeft in tapHintRange -> {
                             ToastManager.show(
                                 context,
                                 context.getString(
@@ -239,13 +258,14 @@ fun KioskControlPanel(
                                         .ui_tap_value_more_times_to_open_the_kiosk_control_panel,
                                     tapsLeft.toString(),
                                 ),
+                                owner = tapHintOwner,
                             )
                         }
                     }
                 }
             },
         ) {
-            if (tapsLeft in 1..5) {
+            if (tapsLeft in tapHintRange) {
                 val [boxWidth, boxHeight, boxAlignment] =
                     when (kioskControlPanelRegion) {
                         KioskControlPanelRegionOption.TOP_LEFT ->

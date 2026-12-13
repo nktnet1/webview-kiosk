@@ -49,7 +49,7 @@ Use the drag handle at the end to reorder the items.
 When in locked mode, the \"UNLOCK\" action will be appended to the end if not configured.
 
 When in unlocked mode, if \"Appearance -&gt; Floating Toolbar Mode\" is set to Hidden, the \"SETTINGS\" action will be appended to the end if not configured."</string>
-    <string name="setting_info_kiosk_control_panel_region" formatted="false">"Controls which part of the screen can be multi-tapped 10 times in quick succession to show the Kiosk Control Panel.
+    <string name="setting_info_kiosk_control_panel_region" formatted="false">"Controls which part of the screen can be tapped in quick succession to show the Kiosk Control Panel. Set the number of taps in Kiosk Control Panel Taps.
 
 The default is Top Left (upper-left quadrant of the screen).
 
@@ -58,6 +58,9 @@ You cannot disable the multi-tap region when both of these apply:
 2. [Device -&gt; Back Button Hold Action] is not set to \"Open Kiosk Control Panel\"
 
 In that case, the region stays at Top Left so the panel remains accessible."</string>
+    <string name="setting_info_kiosk_control_panel_taps" formatted="false">"Number of taps in the configured Kiosk Control Panel Region needed to open the panel. Allow up to 300 ms between taps.
+
+Choose a value from 10 to 30. The default is 10."</string>
     <string name="setting_info_override_url_loading_block_action" formatted="false">"Action to take when a URL navigation (via shouldOverrideUrlLoading) matches the blacklist regex.
 
 Typically, this is from clicking links (&lt;a&gt; tags) on a webpage\'s HTML.

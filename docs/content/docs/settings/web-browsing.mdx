@@ -38,7 +38,7 @@ This also enables forward navigation.
 
 Set to true to allow the user to go home using one of:
 
-1. Tapping the configured Kiosk Control Panel region 10 times in quick succession (top-left by default), then selecting `Home`
+1. Tapping the configured Kiosk Control Panel region in quick succession, then selecting `Home`. See [Kiosk Control Panel Taps](#kiosk-control-panel-taps) for the tap count.
 1. Holding the back button (long-pressed). For more details, see `Settings -> Device`
 1. Clicking the <span className="inline-flex">(<EllipsisVertical />)</span> icon on the right of the address bar (top-right corner of screen) and selecting `Home`
 1. Clicking the floating toolbar <span className="inline-flex">(<Wrench className="-rotate-90"/>)</span> icon and selecting `Home`
@@ -165,8 +165,9 @@ available actions.
 
 ## 14. Kiosk Control Panel Region [#kiosk-control-panel-region]
 
-Controls which part of the screen can be multi-tapped 10 times in quick
-succession to show the Kiosk Control Panel dialog.
+Controls which part of the screen can be tapped in quick succession to show the
+Kiosk Control Panel dialog. Set the number of taps in
+[Kiosk Control Panel Taps](#kiosk-control-panel-taps).
 
 Available regions are:
 
@@ -237,7 +238,16 @@ You can also disable this setting and instead configure
 
 **Default:** Top left
 
-## 15. Kiosk Control Panel Actions [#kiosk-control-panel-actions]
+## 15. Kiosk Control Panel Taps [#kiosk-control-panel-taps]
+
+Set how many taps in the configured [Kiosk Control Panel Region](#kiosk-control-panel-region)
+open the control panel. Allow up to 300 ms between successive taps.
+
+Choose a whole number from 10 to 30.
+
+**Default:** 10
+
+## 16. Kiosk Control Panel Actions [#kiosk-control-panel-actions]
 
 This setting is only controlling the UI aspect of the Kiosk Control Panel.
 Access will still need to be enabled using the dependent settings.
@@ -435,7 +445,7 @@ The following actions are available to be configured (remove or rearrange):
 ["NAVIGATION","HOME","REFRESH","HISTORY","BOOKMARK","FILES","LOCK","UNLOCK"]
 ```
 
-## 16. Search Provider URL [#search-provider-url]
+## 17. Search Provider URL [#search-provider-url]
 
 The URL used for search queries in the address bar. This URL must include the
 search string query parameter.
@@ -455,7 +465,7 @@ For example,
 
 **Default:** https://duckduckgo.com?q=
 
-## 17. Search Suggestion Engine [#search-suggestion-engine]
+## 18. Search Suggestion Engine [#search-suggestion-engine]
 
 Configure the search engine for text suggestions (autocomplete/hints)
 when typing in the address bar.

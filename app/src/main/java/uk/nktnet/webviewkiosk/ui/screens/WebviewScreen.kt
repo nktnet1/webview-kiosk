@@ -917,7 +917,7 @@ fun WebviewScreen(navController: NavController) {
 
     KioskControlPanel(
         navController = navController,
-        requiredTaps = 10,
+        requiredTaps = userSettings.kioskControlPanelRequiredTaps,
         showFindInPage = showFindInPage,
         showHistoryDialog = { isOpenHistoryDialog = true },
         showBookmarkDialog = { isOpenBookmarkDialog = true },
