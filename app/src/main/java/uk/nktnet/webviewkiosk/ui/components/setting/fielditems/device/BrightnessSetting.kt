@@ -58,7 +58,7 @@ fun BrightnessSetting() {
                 )
 
                 Button(
-                    enabled = draftValue.isNotEmpty() && draftValue != "-1",
+                    enabled = draftValue != "-1",
                     onClick = { setValue("-1") },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
