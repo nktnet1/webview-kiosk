@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -739,6 +740,11 @@ private data class KioskPanelTapObserverElement(
 
     override fun update(node: KioskPanelTapObserver) {
         node.onDown = onDown
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "observeKioskPanelTaps"
+        properties["onDown"] = onDown
     }
 }
 

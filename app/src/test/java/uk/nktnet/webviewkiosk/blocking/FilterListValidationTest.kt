@@ -97,7 +97,7 @@ class FilterListValidationTest {
     fun streamedSyntaxValidationKeepsLineNumbersAcrossDecoderBuffers() {
         val realStore = FilterListStore(RuntimeEnvironment.getApplication())
         val header = "!${"x".repeat(DEFAULT_BUFFER_SIZE - 2)}"
-        val text = header + "\r\n||广告.example^\rsite example##.advert\n"
+        val text = "$header\r\n||广告.example^\rsite example##.advert\n"
         val expected =
             assertThrows(IllegalArgumentException::class.java) {
                 KotlinFilterEngine().validate(text)
