@@ -6,28 +6,31 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
@@ -38,6 +41,7 @@ import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
+import uk.nktnet.webviewkiosk.utils.maskPasswordAccessibilityText
 import uk.nktnet.webviewkiosk.utils.normaliseInfoText
 import uk.nktnet.webviewkiosk.utils.requestFocusWhenPlaced
 
@@ -50,7 +54,6 @@ fun CustomAuthPasswordSetting() {
     val restricted = userSettings.isRestricted(settingKey)
     val maxCharacters = 128
 
-    var confirmPassword by remember { mutableStateOf("") }
     var showConfirmationDialog by remember { mutableStateOf(false) }
 
     var showRemovePasswordDialog by remember { mutableStateOf(false) }
@@ -146,11 +149,6 @@ fun CustomAuthPasswordSetting() {
         }
     }
 
-    var showPassword by remember { mutableStateOf(false) }
-    var passwordMismatch by remember { mutableStateOf(false) }
-
-    val focusRequester = remember { FocusRequester() }
-
     val blankCredentialsLabel = stringResource(R.string.ui_blank_device_credentials)
 
     TextSettingFieldItem(
@@ -188,21 +186,31 @@ fun CustomAuthPasswordSetting() {
             } else {
                 pendingPassword = password
                 pendingCommit = commit
-                confirmPassword = ""
-                showPassword = false
-                passwordMismatch = false
                 showConfirmationDialog = true
             }
         },
     )
 
     if (showConfirmationDialog) {
+        val confirmPassword = remember { TextFieldState() }
+        val focusRequester = remember { FocusRequester() }
+        var showPassword by remember { mutableStateOf(false) }
+        var rejectedConfirmation by remember { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(confirmPassword) {
+            snapshotFlow { confirmPassword.text.toString() }
+                .collect { text ->
+                    if (rejectedConfirmation != text) {
+                        rejectedConfirmation = null
+                    }
+                }
+        }
+
         AlertDialog(
             onDismissRequest = {
                 cancelVerification()
                 showConfirmationDialog = false
                 pendingCommit = null
-                passwordMismatch = false
             },
             title = {
                 Text(
@@ -212,28 +220,21 @@ fun CustomAuthPasswordSetting() {
             },
             text = {
                 Column {
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = {
-                            confirmPassword = it
-                            passwordMismatch = false
-                        },
+                    OutlinedSecureTextField(
+                        state = confirmPassword,
                         label = {
                             Text(stringResource(R.string.ui_confirm_password))
                         },
-                        singleLine = true,
-                        visualTransformation =
+                        textObfuscationMode =
                             if (showPassword) {
-                                VisualTransformation.None
+                                TextObfuscationMode.Visible
                             } else {
-                                PasswordVisualTransformation()
+                                TextObfuscationMode.Hidden
                             },
                         trailingIcon = {
                             IconButton(
-                                onClick = {
-                                    confirmPassword = ""
-                                },
-                                enabled = confirmPassword.isNotEmpty(),
+                                onClick = { confirmPassword.clearText() },
+                                enabled = confirmPassword.text.isNotEmpty(),
                             ) {
                                 Icon(
                                     painter =
@@ -246,11 +247,15 @@ fun CustomAuthPasswordSetting() {
                             }
                         },
                         modifier =
-                            Modifier.requestFocusWhenPlaced(
-                                focusRequester = focusRequester,
-                                enabled = showConfirmationDialog,
-                                requestKey = showConfirmationDialog,
-                            ),
+                            Modifier.maskPasswordAccessibilityText(
+                                    confirmPassword,
+                                    visible = showPassword,
+                                )
+                                .requestFocusWhenPlaced(
+                                    focusRequester = focusRequester,
+                                    enabled = showConfirmationDialog,
+                                    requestKey = showConfirmationDialog,
+                                ),
                     )
 
                     Spacer(modifier = Modifier.height(2.dp))
@@ -280,7 +285,7 @@ fun CustomAuthPasswordSetting() {
                         )
                     }
 
-                    if (passwordMismatch) {
+                    if (rejectedConfirmation == confirmPassword.text.toString()) {
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
@@ -295,13 +300,14 @@ fun CustomAuthPasswordSetting() {
                 TextButton(
                     enabled = pendingVerification.value == null,
                     onClick = {
-                        if (confirmPassword == pendingPassword) {
+                        val confirmation = confirmPassword.text.toString()
+                        if (confirmation == pendingPassword) {
                             applyPasswordChange(pendingPassword, pendingCommit) {
                                 pendingCommit = null
                                 showConfirmationDialog = false
                             }
                         } else {
-                            passwordMismatch = true
+                            rejectedConfirmation = confirmation
                         }
                     },
                 ) {
@@ -314,7 +320,6 @@ fun CustomAuthPasswordSetting() {
                         cancelVerification()
                         showConfirmationDialog = false
                         pendingCommit = null
-                        passwordMismatch = false
                     },
                 ) {
                     Text(stringResource(R.string.ui_cancel))

@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.utils
 import android.content.Context
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,8 +16,22 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
+
+/** Keep Android's accessibility text masked alongside the rendered password. */
+internal fun Modifier.maskPasswordAccessibilityText(
+    state: TextFieldState,
+    visible: Boolean = false,
+): Modifier =
+    if (visible) {
+        this
+    } else {
+        semantics { editableText = AnnotatedString("•".repeat(state.text.length)) }
+    }
 
 fun Modifier.handleUserTouchEvent(): Modifier {
     return this.pointerInteropFilter { _ ->

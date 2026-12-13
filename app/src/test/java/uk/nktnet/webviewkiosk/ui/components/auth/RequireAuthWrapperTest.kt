@@ -9,7 +9,9 @@ import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.text.InputType
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricPrompt
 import androidx.compose.material3.Text
@@ -19,7 +21,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -575,6 +579,47 @@ class RequireAuthWrapperTest {
     }
 
     @Test
+    fun changingCustomPasswordRequiresMatchingConfirmationAndFreshAuthentication() {
+        val settings = UserSettings(activity)
+        settings.customAuthPassword = "existing password"
+        owner.registry.currentState = Lifecycle.State.RESUMED
+        composeCustomPasswordSetting()
+        click(message(R.string.device_custom_auth_password_title))
+        enterImportText(" replacement password ")
+        click(message(R.string.ui_next))
+
+        fun enterConfirmation(text: String) {
+            val editor =
+                nodes(merged = true).last {
+                    it.config.getOrNull(SemanticsActions.SetText) != null
+                }
+            assertTrue(SemanticsProperties.Password in editor.config)
+            assertTrue(
+                editor.config[SemanticsActions.SetText]
+                    .action
+                    ?.invoke(AnnotatedString(text)) == true,
+            )
+            pumpFrames()
+        }
+
+        enterConfirmation("replacement password")
+        click(message(R.string.ui_confirm))
+        assertTrue(message(R.string.ui_passwords_do_not_match) in texts())
+        assertEquals("existing password", settings.customAuthPassword)
+
+        enterConfirmation(" replacement password ")
+        assertFalse(message(R.string.ui_passwords_do_not_match) in texts())
+        click(message(R.string.ui_confirm))
+        val request = manager.customAuthRequest.value
+        assertTrue(manager.isCurrentCustomAuthRequest(request))
+        assertEquals("existing password", settings.customAuthPassword)
+
+        manager.customAuthSuccess(request)
+        pumpFrames()
+        assertEquals(" replacement password ", settings.customAuthPassword)
+    }
+
+    @Test
     fun leavingTheCustomPasswordSettingCancelsItsUnfinishedVerification() {
         UserSettings(activity).customAuthPassword = "existing password"
         owner.registry.currentState = Lifecycle.State.RESUMED
@@ -946,6 +991,60 @@ class RequireAuthWrapperTest {
         assertProtectedContent()
         assertFalse(manager.showCustomAuth.value)
         assertTrue(prompts.isEmpty())
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Config(sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P])
+    @Test
+    fun numericCustomPasswordKeepsItsKeypadAndSubmitsFromImeDone() {
+        UserSettings(activity).customAuthPassword = "0042"
+        manager.showAuthenticationPrompt("Test", "Test")
+        var inputType: Int? = null
+        var imeAction: Int? = null
+        view.setContent {
+            InterceptPlatformTextInput(
+                interceptor = { request, nextHandler ->
+                    val info = EditorInfo()
+                    request.createInputConnection(info)
+                    inputType = info.inputType
+                    imeAction = info.imeOptions and EditorInfo.IME_MASK_ACTION
+                    nextHandler.startInputMethod(request)
+                },
+            ) {
+                CustomAuthPasswordDialog()
+            }
+        }
+        pumpFrames()
+
+        val editor =
+            nodes(merged = true).single { SemanticsActions.SetText in it.config }
+        assertTrue(SemanticsProperties.Password in editor.config)
+        assertEquals(
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+            inputType,
+        )
+        assertEquals(EditorInfo.IME_ACTION_DONE, imeAction)
+        assertTrue(
+            editor.config[SemanticsActions.SetText]
+                .action
+                ?.invoke(AnnotatedString("0042")) == true,
+        )
+        pumpFrames()
+        val currentEditor =
+            nodes(merged = true).single { SemanticsActions.SetText in it.config }
+        assertEquals(
+            "••••",
+            currentEditor.config[SemanticsProperties.EditableText].text,
+        )
+        assertFalse(manager.hasValidSession())
+        assertTrue(
+            currentEditor.config[SemanticsActions.OnImeAction].action?.invoke() ==
+                true,
+        )
+        pumpFrames()
+
+        assertTrue(manager.hasValidSession())
+        assertFalse(manager.showCustomAuth.value)
     }
 
     private fun composeWrapper() {

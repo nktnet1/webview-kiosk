@@ -8,9 +8,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,8 +31,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -36,6 +38,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
+import uk.nktnet.webviewkiosk.utils.maskPasswordAccessibilityText
 
 @Composable
 fun TextSettingFieldItem(
@@ -76,8 +79,6 @@ fun TextSettingFieldItem(
 
     var showDialog by remember { mutableStateOf(false) }
     var value by remember { mutableStateOf(initialValue) }
-    var draftValue by remember { mutableStateOf(initialValue) }
-    var draftError by remember { mutableStateOf(false) }
 
     GenericSettingFieldItem(
         settingKey = settingKey,
@@ -91,11 +92,7 @@ fun TextSettingFieldItem(
                 } else {
                     null
                 },
-        onClick = {
-            draftValue = value
-            draftError = !validator(value)
-            showDialog = true
-        },
+        onClick = { showDialog = true },
     ) { v ->
         val description =
             descriptionFormatter?.invoke(v)
@@ -120,6 +117,27 @@ fun TextSettingFieldItem(
     }
 
     if (showDialog) {
+        val passwordState =
+            if (isPassword) {
+                remember { TextFieldState(value) }
+            } else {
+                null
+            }
+        val textDraft =
+            if (isPassword) {
+                null
+            } else {
+                remember { mutableStateOf(value) }
+            }
+
+        fun currentDraft(): String =
+            passwordState?.text?.toString() ?: textDraft?.value.orEmpty()
+
+        fun updateDraft(text: String) {
+            passwordState?.setTextAndPlaceCursorAtEnd(text)
+            textDraft?.value = text
+        }
+
         GenericSettingFieldDialog(
             title = label,
             infoText = infoText,
@@ -128,105 +146,123 @@ fun TextSettingFieldItem(
             onDismiss = { showDialog = false },
             saveText = saveText,
             onSave = {
-                if (!draftError) {
+                val submitted = currentDraft()
+                if (validator(submitted)) {
                     if (onSaveDeferred != null) {
-                        onSaveDeferred(draftValue) {
-                            value = draftValue
+                        onSaveDeferred(submitted) {
+                            value = submitted
                             showDialog = false
                         }
                     } else {
-                        onSave?.invoke(draftValue)
-                        value = draftValue
+                        onSave?.invoke(submitted)
+                        value = submitted
                         showDialog = false
                     }
                 }
             },
         ) {
+            val draftValue = currentDraft()
+            val draftError =
+                remember(draftValue, validator) { !validator(draftValue) }
+            val multiline = passwordState == null && isMultiline
+
             Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value =
-                        if (restricted && isPassword && draftValue.isNotEmpty()) {
-                            "*".repeat(20)
-                        } else {
-                            draftValue
-                        },
-                    enabled = !restricted,
-                    readOnly = readOnly,
-                    visualTransformation =
-                        if (isPassword) {
-                            PasswordVisualTransformation()
-                        } else {
-                            VisualTransformation.None
-                        },
-                    keyboardOptions =
-                        KeyboardOptions(
-                            keyboardType =
-                                if (isPassword) {
-                                    KeyboardType.Password
-                                } else {
-                                    KeyboardType.Text
-                                },
-                        ),
-                    onValueChange = {
-                        draftValue = it
-                        draftError = !validator(it)
-                    },
-                    isError = draftError,
-                    placeholder = {
-                        Text(
-                            placeholder,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontStyle = FontStyle.Italic,
-                            maxLines =
-                                if (isMultiline) {
-                                    Constants.MAX_INT_SETTING
-                                } else {
-                                    1
-                                },
-                            overflow =
-                                if (isMultiline) {
-                                    TextOverflow.Visible
-                                } else {
-                                    TextOverflow.Ellipsis
-                                },
-                        )
-                    },
-                    singleLine = !isMultiline,
-                    modifier =
-                        if (!isMultiline) {
-                            modifier.fillMaxWidth()
-                        } else {
-                            modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 200.dp)
-                                .heightIn(max = 400.dp)
-                        },
-                    trailingIcon =
-                        if (!isMultiline && !restricted) {
-                            {
-                                IconButton(
-                                    onClick = {
-                                        draftValue = ""
-                                        draftError = !validator("")
+                val placeholderContent: @Composable () -> Unit = {
+                    Text(
+                        placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontStyle = FontStyle.Italic,
+                        maxLines =
+                            if (multiline) {
+                                Constants.MAX_INT_SETTING
+                            } else {
+                                1
+                            },
+                        overflow =
+                            if (multiline) {
+                                TextOverflow.Visible
+                            } else {
+                                TextOverflow.Ellipsis
+                            },
+                    )
+                }
+                val clearIcon: (@Composable () -> Unit)? =
+                    if (
+                        !multiline &&
+                            !restricted &&
+                            (passwordState == null || !readOnly)
+                    ) {
+                        {
+                            IconButton(
+                                onClick = { updateDraft("") },
+                                enabled = draftValue.isNotEmpty(),
+                            ) {
+                                Icon(
+                                    painter =
+                                        painterResource(
+                                            R.drawable.baseline_clear_24,
+                                        ),
+                                    contentDescription =
+                                        stringResource(R.string.ui_clear),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                if (passwordState != null) {
+                    val fieldState =
+                        if (restricted) {
+                            val hasPassword = draftValue.isNotEmpty()
+                            remember(hasPassword) {
+                                TextFieldState(
+                                    if (hasPassword) {
+                                        "*".repeat(20)
+                                    } else {
+                                        ""
                                     },
-                                    enabled = draftValue.isNotEmpty(),
-                                ) {
-                                    Icon(
-                                        painter =
-                                            painterResource(
-                                                R.drawable.baseline_clear_24,
-                                            ),
-                                        contentDescription =
-                                            stringResource(R.string.ui_clear),
-                                    )
-                                }
+                                )
                             }
                         } else {
-                            null
-                        },
-                )
+                            passwordState
+                        }
+                    OutlinedSecureTextField(
+                        state = fieldState,
+                        enabled = !restricted && !readOnly,
+                        isError = draftError,
+                        placeholder = placeholderContent,
+                        trailingIcon = clearIcon,
+                        textObfuscationMode = TextObfuscationMode.Hidden,
+                        modifier =
+                            modifier
+                                .fillMaxWidth()
+                                .maskPasswordAccessibilityText(fieldState),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = draftValue,
+                        onValueChange = ::updateDraft,
+                        enabled = !restricted,
+                        readOnly = readOnly,
+                        keyboardOptions =
+                            KeyboardOptions(keyboardType = KeyboardType.Text),
+                        isError = draftError,
+                        placeholder = placeholderContent,
+                        singleLine = !multiline,
+                        modifier =
+                            if (!multiline) {
+                                modifier.fillMaxWidth()
+                            } else {
+                                modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 200.dp)
+                                    .heightIn(max = 400.dp)
+                            },
+                        trailingIcon = clearIcon,
+                    )
+                }
 
-                if (isMultiline && !restricted) {
+                if (multiline && !restricted) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -234,10 +270,7 @@ fun TextSettingFieldItem(
                     ) {
                         IconButton(
                             enabled = draftValue.isNotEmpty(),
-                            onClick = {
-                                draftValue = ""
-                                draftError = !validator("")
-                            },
+                            onClick = { updateDraft("") },
                         ) {
                             Icon(
                                 painter =
@@ -257,8 +290,7 @@ fun TextSettingFieldItem(
                                             ?.getItemAt(0)
                                             ?.text
                                             ?.toString() ?: ""
-                                    draftValue = pasteData
-                                    draftError = !validator(pasteData)
+                                    updateDraft(pasteData)
                                 }
                             },
                         ) {
@@ -285,10 +317,7 @@ fun TextSettingFieldItem(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                 }
-                extraContent?.invoke(draftValue) {
-                    draftValue = it
-                    draftError = !validator(it)
-                }
+                extraContent?.invoke(draftValue, ::updateDraft)
             }
         }
     }

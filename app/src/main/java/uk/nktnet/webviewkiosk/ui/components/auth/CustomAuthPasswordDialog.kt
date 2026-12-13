@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -23,17 +26,19 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -44,8 +49,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
@@ -55,6 +58,7 @@ import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeDialog as Dialog
+import uk.nktnet.webviewkiosk.utils.maskPasswordAccessibilityText
 import uk.nktnet.webviewkiosk.utils.requestFocusWhenPlaced
 
 @Composable
@@ -73,11 +77,20 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
     val context = LocalContext.current
     val userSettings = remember(context) { UserSettings(context) }
     val focusRequester = remember { FocusRequester() }
-    var password by remember { mutableStateOf("") }
+    val password = remember { TextFieldState() }
     var showPassword by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var waiting by remember { mutableStateOf(false) }
-    var isError by remember { mutableStateOf(false) }
+    var rejectedPassword by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(password) {
+        snapshotFlow { password.text.toString() }
+            .collect { text ->
+                if (rejectedPassword != text) {
+                    rejectedPassword = null
+                }
+            }
+    }
 
     Dialog(onDismissRequest = { AuthenticationManager.customAuthCancel(request) }) {
         val focusManager = LocalFocusManager.current
@@ -107,7 +120,7 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
                 return
             }
             waiting = true
-            val enteredPassword = password
+            val enteredPassword = password.text.toString()
             scope.launch {
                 val start = System.currentTimeMillis()
                 try {
@@ -115,7 +128,7 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
                         return@launch
                     }
                     if (enteredPassword == userSettings.customAuthPassword) {
-                        password = ""
+                        password.clearText()
                         dismissKeyboard()
                         AuthenticationManager.customAuthSuccess(request)
                     } else {
@@ -130,7 +143,7 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
                         ) {
                             return@launch
                         }
-                        isError = true
+                        rejectedPassword = enteredPassword
                         ToastManager.show(
                             context,
                             context.getString(R.string.ui_incorrect_password),
@@ -158,49 +171,49 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
 
                 val isNumeric = userSettings.customAuthPassword.all { it.isDigit() }
 
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = {
-                        if (!waiting) {
-                            password = it
-                            isError = false
-                        }
-                    },
-                    isError = isError,
+                OutlinedSecureTextField(
+                    state = password,
+                    inputTransformation =
+                        InputTransformation {
+                            if (waiting) {
+                                revertAllChanges()
+                            }
+                        },
+                    isError = rejectedPassword == password.text.toString(),
                     label = { Text(stringResource(R.string.ui_password)) },
                     placeholder = {
                         Text(stringResource(R.string.ui_enter_your_password))
                     },
-                    visualTransformation =
+                    textObfuscationMode =
                         if (showPassword) {
-                            VisualTransformation.None
+                            TextObfuscationMode.Visible
                         } else {
-                            PasswordVisualTransformation()
+                            TextObfuscationMode.Hidden
                         },
                     keyboardOptions =
-                        if (isNumeric) {
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.NumberPassword,
-                                imeAction = ImeAction.Done,
-                            )
-                        } else {
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done,
-                            )
-                        },
-                    keyboardActions = KeyboardActions(onDone = { handleUnlock() }),
+                        KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            keyboardType =
+                                if (isNumeric) {
+                                    KeyboardType.NumberPassword
+                                } else {
+                                    KeyboardType.Password
+                                },
+                            imeAction = ImeAction.Done,
+                        ),
+                    onKeyboardAction = { handleUnlock() },
                     modifier =
                         Modifier.fillMaxWidth()
+                            .maskPasswordAccessibilityText(
+                                password,
+                                visible = showPassword,
+                            )
                             .defaultMinSize(minWidth = 1.dp, minHeight = 1.dp)
                             .requestFocusWhenPlaced(focusRequester),
-                    singleLine = true,
                     trailingIcon = {
                         IconButton(
-                            onClick = {
-                                password = ""
-                            },
-                            enabled = password.isNotEmpty() && !waiting,
+                            onClick = { password.clearText() },
+                            enabled = password.text.isNotEmpty() && !waiting,
                         ) {
                             Icon(
                                 painter =
@@ -249,7 +262,7 @@ private fun CustomAuthPasswordDialogContent(request: Any) {
                 ) {
                     TextButton(
                         onClick = {
-                            password = ""
+                            password.clearText()
                             dismissKeyboard()
                             AuthenticationManager.customAuthCancel(request)
                         },

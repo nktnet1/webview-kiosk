@@ -5,11 +5,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,17 +25,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
+import uk.nktnet.webviewkiosk.utils.maskPasswordAccessibilityText
 import uk.nktnet.webviewkiosk.utils.webview.HttpAuthRequest
 
 @Composable
 fun BasicAuthDialog(authRequest: HttpAuthRequest?, onDismiss: () -> Unit) {
     var username by remember(authRequest) { mutableStateOf("") }
-    var password by remember(authRequest) { mutableStateOf("") }
+    val password = remember(authRequest) { TextFieldState() }
     var showPassword by remember(authRequest) { mutableStateOf(false) }
     var requestCompleted by remember(authRequest) { mutableStateOf(false) }
 
@@ -42,9 +46,9 @@ fun BasicAuthDialog(authRequest: HttpAuthRequest?, onDismiss: () -> Unit) {
             }
             requestCompleted = true
             val submittedUsername = username
-            val submittedPassword = password
+            val submittedPassword = password.text.toString()
             username = ""
-            password = ""
+            password.clearText()
             showPassword = false
             if (submit) {
                 authRequest.proceed(submittedUsername, submittedPassword)
@@ -81,17 +85,15 @@ fun BasicAuthDialog(authRequest: HttpAuthRequest?, onDismiss: () -> Unit) {
                         keyboardActions = KeyboardActions(),
                         modifier = Modifier.padding(top = 12.dp),
                     )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
+                    OutlinedSecureTextField(
+                        state = password,
                         label = { Text(stringResource(R.string.ui_password)) },
-                        visualTransformation =
+                        textObfuscationMode =
                             if (showPassword) {
-                                VisualTransformation.None
+                                TextObfuscationMode.Visible
                             } else {
-                                PasswordVisualTransformation()
+                                TextObfuscationMode.Hidden
                             },
-                        singleLine = true,
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
                                 Icon(
@@ -113,14 +115,18 @@ fun BasicAuthDialog(authRequest: HttpAuthRequest?, onDismiss: () -> Unit) {
                             }
                         },
                         keyboardOptions =
-                            KeyboardOptions.Default.copy(imeAction = ImeAction.Done),
-                        keyboardActions =
-                            KeyboardActions(
-                                onDone = {
-                                    completeAuthentication(submit = true)
-                                },
+                            KeyboardOptions(
+                                autoCorrectEnabled = false,
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done,
                             ),
-                        modifier = Modifier.padding(top = 4.dp),
+                        onKeyboardAction = { completeAuthentication(submit = true) },
+                        modifier =
+                            Modifier.padding(top = 4.dp)
+                                .maskPasswordAccessibilityText(
+                                    password,
+                                    visible = showPassword,
+                                ),
                     )
                 }
             },
