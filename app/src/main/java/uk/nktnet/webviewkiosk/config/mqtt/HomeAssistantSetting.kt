@@ -21,6 +21,9 @@ data class HomeAssistantSetting(
         get() =
             when (key) {
                 UserSettingsKeys.Device.BRIGHTNESS -> -1..100
+                UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS ->
+                    Constants.MIN_KIOSK_CONTROL_PANEL_TAPS..Constants
+                            .MAX_KIOSK_CONTROL_PANEL_TAPS
                 UserSettingsKeys.Mqtt.Connection.SERVER_PORT -> 1..65535
                 UserSettingsKeys.Mqtt.Connection.KEEP_ALIVE,
                 UserSettingsKeys.Mqtt.Restrictions.RECEIVE_MAXIMUM,

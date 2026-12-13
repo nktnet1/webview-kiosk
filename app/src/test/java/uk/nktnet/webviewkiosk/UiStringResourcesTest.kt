@@ -33,8 +33,8 @@ class UiStringResourcesTest {
         )
         assertEquals(
             "The URL that can be returned to by:\n\n" +
-                "1. Tapping the configured Kiosk Control Panel region 10 times to open " +
-                "the panel, then choosing Home.\n" +
+                "1. Tapping the configured Kiosk Control Panel region in quick succession " +
+                "to open the panel, then choosing Home.\n" +
                 "2. Using the floating toolbar menu.\n" +
                 "3. Using the address bar menu.\n\n" +
                 "This is also controlled by the \"Allow Go Home\" setting under " +

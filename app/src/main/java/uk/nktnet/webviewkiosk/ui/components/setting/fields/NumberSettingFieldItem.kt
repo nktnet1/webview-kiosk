@@ -33,6 +33,7 @@ fun NumberSettingFieldItem(
     restricted: Boolean,
     min: Int? = null,
     max: Int? = null,
+    allowZero: Boolean = true,
     validationMessage: String? = null,
     descriptionFormatter: ((String) -> String)? = null,
     onSave: (Int) -> Unit,
@@ -51,14 +52,12 @@ fun NumberSettingFieldItem(
             if (input.isEmpty()) {
                 0
             } else {
-                val parsed = input.toLongOrNull() ?: return false
-                if (parsed > Int.MAX_VALUE || parsed < Int.MIN_VALUE) {
-                    return false
-                }
-                parsed.toInt()
+                input.toIntOrNull() ?: return false
             }
-        return (number == 0 ||
-            ((min == null || number >= min) && (max == null || number <= max)))
+        if (number == 0) {
+            return allowZero
+        }
+        return (min == null || number >= min) && (max == null || number <= max)
     }
 
     GenericSettingFieldItem(

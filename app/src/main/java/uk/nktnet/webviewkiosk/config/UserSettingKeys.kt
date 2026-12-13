@@ -33,6 +33,7 @@ object UserSettingsKeys {
         const val ADDRESS_BAR_ACTIONS = "web_browsing.address_bar_actions"
         const val KIOSK_CONTROL_PANEL_REGION =
             "web_browsing.kiosk_control_panel_region"
+        const val KIOSK_CONTROL_PANEL_TAPS = "web_browsing.kiosk_control_panel_taps"
         const val KIOSK_CONTROL_PANEL_ACTIONS =
             "web_browsing.kiosk_control_panel_actions"
         const val SEARCH_PROVIDER_URL = "web_browsing.search_provider_url"

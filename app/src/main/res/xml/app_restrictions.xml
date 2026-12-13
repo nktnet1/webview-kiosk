@@ -137,6 +137,12 @@
         android:description="@string/setting_info_kiosk_control_panel_region"
     />
     <restriction
+        android:key="web_browsing.kiosk_control_panel_taps"
+        android:restrictionType="integer"
+        android:title="@string/web_browsing_kiosk_control_panel_taps_title"
+        android:description="@string/setting_info_kiosk_control_panel_taps"
+    />
+    <restriction
         android:key="web_browsing.kiosk_control_panel_actions"
         android:restrictionType="multi-select"
         android:entries="@array/entries_webview_control_action_option"

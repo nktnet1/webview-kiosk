@@ -133,6 +133,7 @@ const KEYS = {
     "unifiedpush.vapid_public_key",
   ],
   integer: [
+    "web_browsing.kiosk_control_panel_taps",
     "web_engine.initial_scale",
     "web_lifecycle.reset_on_inactivity_seconds",
     "web_lifecycle.dim_screen_on_inactivity_seconds",

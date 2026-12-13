@@ -275,6 +275,11 @@ internal val settingsPages: List<SettingsPage> = buildList {
                             },
                     ),
                     SettingDefinition(
+                        R.string.web_browsing_kiosk_control_panel_taps_title,
+                        UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS,
+                        R.string.setting_info_kiosk_control_panel_taps,
+                    ),
+                    SettingDefinition(
                         R.string.web_browsing_kiosk_control_panel_actions_title,
                         UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_ACTIONS,
                         R.string.setting_info_kiosk_control_panel_actions,

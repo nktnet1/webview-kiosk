@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.ui.components.webview
 
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.webkit.WebView
 import androidx.activity.compose.LocalActivity
@@ -127,10 +128,6 @@ fun KioskControlPanel(
     val screenWidthPx = windowInfo.containerSize.width.toFloat()
     val screenHeightPx = windowInfo.containerSize.height.toFloat()
 
-    var tapsLeft by remember { mutableIntStateOf(requiredTaps) }
-    var lastTapTime by remember { mutableLongStateOf(0L) }
-    val maxInterval = 300L
-
     val scope = rememberCoroutineScope()
     var enableDismiss by remember { mutableStateOf(false) }
     var enableInteraction by remember { mutableStateOf(true) }
@@ -151,10 +148,21 @@ fun KioskControlPanel(
             userSettings.kioskControlPanelRegion
         }
 
-    LaunchedEffect(tapsLeft, lastTapTime) {
-        if (tapsLeft in 1..5) {
-            delay(maxInterval.milliseconds)
-            if (System.currentTimeMillis() - lastTapTime >= maxInterval) {
+    var tapsLeft by
+        remember(requiredTaps, kioskControlPanelRegion) {
+            mutableIntStateOf(requiredTaps)
+        }
+    var lastTapTime by
+        remember(requiredTaps, kioskControlPanelRegion) { mutableLongStateOf(0L) }
+    val maxInterval = 300L
+    val tapHintRange = 1..5
+
+    LaunchedEffect(requiredTaps, kioskControlPanelRegion, tapsLeft, lastTapTime) {
+        if (tapsLeft < requiredTaps) {
+            val timeUntilExpiry =
+                lastTapTime + maxInterval + 1 - SystemClock.uptimeMillis()
+            delay(timeUntilExpiry.coerceAtLeast(0L).milliseconds)
+            if (SystemClock.uptimeMillis() - lastTapTime > maxInterval) {
                 tapsLeft = requiredTaps
             }
         }
@@ -191,7 +199,7 @@ fun KioskControlPanel(
     if (kioskControlPanelRegion != KioskControlPanelRegionOption.DISABLED) {
         Box(
             Modifier.fillMaxSize().observeKioskPanelTaps { position ->
-                val now = System.currentTimeMillis()
+                val now = SystemClock.uptimeMillis()
 
                 val inRegion =
                     when (kioskControlPanelRegion) {
@@ -231,7 +239,7 @@ fun KioskControlPanel(
                                 enableInteraction = true
                             }
                         }
-                        tapsLeft <= 5 -> {
+                        tapsLeft in tapHintRange -> {
                             ToastManager.show(
                                 context,
                                 context.getString(
@@ -245,7 +253,7 @@ fun KioskControlPanel(
                 }
             },
         ) {
-            if (tapsLeft in 1..5) {
+            if (tapsLeft in tapHintRange) {
                 val [boxWidth, boxHeight, boxAlignment] =
                     when (kioskControlPanelRegion) {
                         KioskControlPanelRegionOption.TOP_LEFT ->

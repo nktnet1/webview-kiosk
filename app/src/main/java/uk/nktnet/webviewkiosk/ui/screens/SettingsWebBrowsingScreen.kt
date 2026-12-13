@@ -33,6 +33,7 @@ import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.Allow
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.ClearHistoryOnHomeSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.KioskControlPanelActionsSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.KioskControlPanelRegionSetting
+import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.KioskControlPanelTapsSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.OverrideUrlLoadingBlockActionSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.ReplaceHistoryUrlOnRedirectSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.webbrowsing.SearchProviderUrlSetting
@@ -70,6 +71,7 @@ fun SettingsWebBrowsingScreen(navController: NavController) {
             OverrideUrlLoadingBlockActionSetting()
             AddressBarActionsSetting()
             KioskControlPanelRegionSetting()
+            KioskControlPanelTapsSetting()
             KioskControlPanelActionsSetting()
             SearchProviderUrlSetting()
             SearchSuggestionEngineSetting()
