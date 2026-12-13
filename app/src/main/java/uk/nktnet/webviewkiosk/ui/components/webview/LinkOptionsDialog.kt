@@ -29,6 +29,7 @@ import uk.nktnet.webviewkiosk.states.LockStateSingleton
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeDialog as Dialog
 import uk.nktnet.webviewkiosk.utils.boundedTextPreview
 import uk.nktnet.webviewkiosk.utils.safeStartActivity
+import uk.nktnet.webviewkiosk.utils.trySetClipEntry
 
 @Composable
 fun LinkOptionsDialog(
@@ -72,8 +73,14 @@ fun LinkOptionsDialog(
                                         context.getString(R.string.ui_link),
                                         link,
                                     )
-                                clipboard.setClipEntry(clipData.toClipEntry())
-                                onDismiss()
+                                if (
+                                    clipboard.trySetClipEntry(
+                                        context,
+                                        clipData.toClipEntry(),
+                                    )
+                                ) {
+                                    onDismiss()
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
