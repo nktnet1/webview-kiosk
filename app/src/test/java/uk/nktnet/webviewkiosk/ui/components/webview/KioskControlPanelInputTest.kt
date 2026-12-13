@@ -144,12 +144,12 @@ class KioskControlPanelInputTest {
                 listOf(0f to -1f, 0f to -1f, 0.5f to 0f, 0f to 1f)
             val initialToasts = ShadowToast.shownToastCount()
             val initialDialog = ShadowDialog.getLatestDialog()
-            for (delta in expectedWheelDeltas) {
+            for ([horizontal, vertical] in expectedWheelDeltas) {
                 mainLooper.idleFor(Duration.ofMillis(16))
                 dispatchWheel(
                     inputRoot,
-                    horizontal = delta.first,
-                    vertical = delta.second,
+                    horizontal,
+                    vertical,
                 )
             }
             assertEquals(expectedWheelDeltas, page.wheelDeltas)
