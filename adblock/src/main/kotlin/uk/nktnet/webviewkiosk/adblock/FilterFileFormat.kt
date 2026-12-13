@@ -66,14 +66,14 @@ internal fun Reader.filterLines(): Sequence<String> = sequence {
                 }
             }
             if (character == '\r' || character == '\n') {
-                line.append(buffer, start, index - start)
+                line.appendRange(buffer, start, index)
                 yield(line.toString())
                 line.setLength(0)
                 start = index + 1
                 skipLineFeed = character == '\r'
             }
         }
-        line.append(buffer, start, count - start)
+        line.appendRange(buffer, start, count)
     }
     yield(line.toString())
 }

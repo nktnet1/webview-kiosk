@@ -35,8 +35,14 @@ class KioskControlPanelTapsSettingsTest {
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        setManagedRestrictions(Bundle())
         settings = UserSettings(context)
+    }
+
+    // The shadow exposes a public setter and a protected getter.
+    @Suppress("UsePropertyAccessSyntax")
+    private fun setManagedRestrictions(bundle: Bundle) {
+        shadowOf(restrictions).setApplicationRestrictions(bundle)
     }
 
     @Test
@@ -87,8 +93,7 @@ class KioskControlPanelTapsSettingsTest {
     @Test
     fun managedValuesOverrideLocalWritesAndImportsUntilPolicyIsRemoved() {
         settings.kioskControlPanelRequiredTaps = 18
-        shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putInt(key, 45) })
+        setManagedRestrictions(Bundle().apply { putInt(key, 45) })
         assertTrue(settings.isRestricted(key))
         assertEquals(30, settings.kioskControlPanelRequiredTaps)
 
@@ -96,17 +101,16 @@ class KioskControlPanelTapsSettingsTest {
         assertTrue(settings.importJson(JSONObject().put(key, 25).toString()))
         assertEquals(30, settings.exportJson().getInt(key))
 
-        shadowOf(restrictions)
-            .setApplicationRestrictions(
-                Bundle().apply {
-                    putString(key, "20")
-                    putString(UserSettingsKeys.Mqtt.Connection.SERVER_PORT, "8883")
-                },
-            )
+        setManagedRestrictions(
+            Bundle().apply {
+                putString(key, "20")
+                putString(UserSettingsKeys.Mqtt.Connection.SERVER_PORT, "8883")
+            },
+        )
         assertEquals(10, settings.kioskControlPanelRequiredTaps)
         assertEquals(1, settings.mqttServerPort)
 
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        setManagedRestrictions(Bundle())
         assertFalse(settings.isRestricted(key))
         assertEquals(18, settings.kioskControlPanelRequiredTaps)
     }

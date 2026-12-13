@@ -343,15 +343,15 @@ class FilterListStoreTest {
             )
         val file = java.io.File(directory, "${item.id}.txt")
         assertTrue(file.delete())
-        assertThrows(java.io.IOException::class.java) { store.info(item.id) }
-        assertThrows(java.io.IOException::class.java) {
+        assertThrows(IOException::class.java) { store.info(item.id) }
+        assertThrows(IOException::class.java) {
             store.fileSizeBytes(item.id)
         }
         java.io.RandomAccessFile(file, "rw").use {
             it.setLength(FilterListStore.MAX_LIST_BYTES + 1)
         }
-        assertThrows(java.io.IOException::class.java) { store.info(item.id) }
-        assertThrows(java.io.IOException::class.java) {
+        assertThrows(IOException::class.java) { store.info(item.id) }
+        assertThrows(IOException::class.java) {
             store.fileSizeBytes(item.id)
         }
     }
