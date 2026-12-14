@@ -54,7 +54,11 @@ internal class SystemSafeClipboard(
         }
 
     override suspend fun setClipEntry(clipEntry: ClipEntry?) {
-        trySetClipEntry(clipEntry)
+        if (!trySetClipEntry(clipEntry)) {
+            // Compose removes selected text after a successful Cut write. Cancel
+            // the operation rather than return normally after a failed write.
+            throw CancellationException("Clipboard write failed")
+        }
     }
 
     // Android and OEM clipboard services can throw runtime exceptions without a
