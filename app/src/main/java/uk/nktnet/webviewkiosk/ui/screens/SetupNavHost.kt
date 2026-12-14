@@ -1,10 +1,5 @@
-@file:Suppress("UnusedVariable")
-
 package uk.nktnet.webviewkiosk.ui.screens
 
-import android.os.Build
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -45,8 +40,6 @@ internal fun SetupNavHost(
     navController: NavHostController,
     webViewContent: @Composable () -> Unit,
 ) {
-    KeepLegacyInsetsListenerAttached()
-
     // Preserve the graph across recomposition and when the NavHost temporarily
     // leaves
     // composition (for example while a shared file is being imported). Replacing the
@@ -115,23 +108,4 @@ internal fun WebViewRootDestination(
             .getStateFlow(WEBVIEW_RECREATION_REQUEST_KEY, 0)
             .collectAsState()
     key(recreationRequest) { content() }
-}
-
-@Composable
-private fun KeepLegacyInsetsListenerAttached() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-        // Authentication placeholders have no inset consumers. Keep the activity
-        // listener
-        // attached across navigation so legacy inset animations finish and clear
-        // their
-        // cached animation state.
-        // The transition hides this issue, but can be reproduced by adding the
-        // following
-        // properties to NavHost:
-        //     enterTransition = { EnterTransition.None },
-        //     exitTransition = { ExitTransition.None },
-        //     popEnterTransition = { EnterTransition.None },
-        //     popExitTransition = { ExitTransition.None },
-        @Suppress("Unused") val activityImeInsets = WindowInsets.ime
-    }
 }

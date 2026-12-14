@@ -22,7 +22,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -286,6 +288,11 @@ open class MainActivity : AppCompatActivity() {
         }
 
         setContent {
+            // Keep the Compose inset listener attached even when authentication
+            // removes the settings screen or another host temporarily owns the UI.
+            // Otherwise an in-flight IME hide animation can lose its completion
+            // callback, leaving keyboard padding cached after authentication.
+            val _ = WindowInsets.ime
             navController = rememberNavController()
             val providerReady by WebViewStartup.ready.collectAsState()
             val historyReady by systemSettings.history.ready.collectAsState()

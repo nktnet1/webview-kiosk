@@ -6,12 +6,16 @@ import android.app.ActivityManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Insets
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import android.os.PowerManager
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
+import android.view.animation.LinearInterpolator
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -77,6 +81,7 @@ import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.ImmersiveModeOption
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
@@ -260,6 +265,121 @@ class MainActivityWebViewRefreshTest {
         activityController.windowFocusChanged(true)
         assertEquals(Screen.Settings.route, controller().currentDestination?.route)
         assertEquals(0, decorView.systemUiVisibility and hiddenBars)
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.R, Build.VERSION_CODES.TIRAMISU])
+    @Test
+    fun settingsSearchReauthenticationFinishesAnInFlightKeyboardHide() {
+        UserSettings(activity).customAuthPassword = "secret"
+        AuthenticationManager.resetAuthentication()
+        controller().navigate(Screen.Settings.route)
+        awaitCondition { AuthenticationManager.customAuthRequest.value != null }
+        AuthenticationManager.customAuthSuccess(
+            AuthenticationManager.customAuthRequest.value,
+        )
+        repeat(5) { frames() }
+
+        val root = view.getChildAt(0) as ViewRootForTest
+        fun render() {
+            frames()
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, 480, 1000)
+            root.measureAndLayoutForTest()
+        }
+        render()
+        fun nodes() = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+        fun searchField() =
+            nodes().single {
+                it.config.getOrNull(SemanticsProperties.TestTag) ==
+                    "settings_search_field"
+            }
+        fun viewportBottom() =
+            nodes()
+                .single {
+                    SemanticsProperties.VerticalScrollAxisRange in it.config
+                }
+                .boundsInRoot
+                .bottom
+        fun keyboardInsets(height: Int): WindowInsets =
+            WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, height))
+                .setVisible(WindowInsets.Type.ime(), height > 0)
+                .build()
+
+        assertTrue(
+            searchField().config[SemanticsActions.RequestFocus].action?.invoke() ==
+                true,
+        )
+        assertTrue(
+            searchField()
+                .config[SemanticsActions.SetText]
+                .action
+                ?.invoke(AnnotatedString("a")) == true,
+        )
+        render()
+        assertEquals(
+            "a",
+            searchField().config[SemanticsProperties.EditableText].text,
+        )
+        val hidden = keyboardInsets(0)
+        val shown = keyboardInsets(200)
+        root.view.dispatchApplyWindowInsets(hidden)
+        render()
+        val fullViewport = viewportBottom()
+        assertTrue("The settings viewport must be laid out", fullViewport > 200f)
+        root.view.dispatchApplyWindowInsets(shown)
+        render()
+        assertEquals(fullViewport - 200f, viewportBottom(), 1f)
+
+        // The settings destination is removed by the authentication gate while
+        // the platform's keyboard hide animation is still running.
+        val hide =
+            WindowInsetsAnimation(
+                WindowInsets.Type.ime(),
+                LinearInterpolator(),
+                200L,
+            )
+        root.view.dispatchWindowInsetsAnimationPrepare(hide)
+        root.view.dispatchApplyWindowInsets(hidden)
+        root.view.dispatchWindowInsetsAnimationStart(
+            hide,
+            WindowInsetsAnimation.Bounds(Insets.NONE, Insets.of(0, 0, 0, 200)),
+        )
+        activityController.pause().stop()
+        render()
+        assertFalse(AuthenticationManager.hasValidSession())
+        assertTrue(
+            nodes().none {
+                it.config.getOrNull(SemanticsProperties.TestTag) ==
+                    "settings_search_field"
+            },
+        )
+
+        // Deliver the final animation event while only the auth placeholder is
+        // mounted. Losing this callback leaves Compose's cached IME size stale.
+        root.view.dispatchWindowInsetsAnimationEnd(hide)
+        activityController.restart().resume().visible()
+        awaitCondition { AuthenticationManager.customAuthRequest.value != null }
+        AuthenticationManager.customAuthSuccess(
+            AuthenticationManager.customAuthRequest.value,
+        )
+        repeat(5) { render() }
+        root.view.dispatchApplyWindowInsets(hidden)
+        render()
+
+        assertTrue(AuthenticationManager.hasValidSession())
+        assertEquals(Screen.Settings.route, controller().currentDestination?.route)
+        assertEquals(fullViewport, viewportBottom(), 1f)
+        // Real keyboard insets must continue to work after unlocking.
+        root.view.dispatchApplyWindowInsets(shown)
+        render()
+        assertEquals(fullViewport - 200f, viewportBottom(), 1f)
+        root.view.dispatchApplyWindowInsets(hidden)
+        render()
+        assertEquals(fullViewport, viewportBottom(), 1f)
     }
 
     @Suppress("DEPRECATION")
