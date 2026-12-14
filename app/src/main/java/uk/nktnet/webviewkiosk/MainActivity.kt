@@ -70,6 +70,7 @@ import uk.nktnet.webviewkiosk.managers.BackButtonManager
 import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.MqttManager
+import uk.nktnet.webviewkiosk.managers.NetworkWatchdog
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.states.LockStateSingleton
@@ -235,6 +236,7 @@ open class MainActivity : AppCompatActivity() {
         }
 
         LockStateSingleton.startMonitoring(application)
+        NetworkWatchdog.start(applicationContext)
 
         backButtonService = BackButtonManager(lifecycleScope = lifecycleScope)
         onBackPressedDispatcher.addCallback(

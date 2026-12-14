@@ -757,6 +757,13 @@ class UserSettings(val context: Context) {
             UserSettingsKeys.Device.Owner.Dhizuku.REQUEST_PERMISSION_ON_LAUNCH,
             true,
         )
+    var networkWatchdog by
+        booleanPref(
+            getRestrictions,
+            prefs,
+            UserSettingsKeys.Device.Owner.NETWORK_WATCHDOG,
+            false,
+        )
 
     // JS Scripts
     var applyAppTheme by
@@ -1550,6 +1557,7 @@ class UserSettings(val context: Context) {
                         .REQUEST_PERMISSION_ON_LAUNCH,
                     dhizukuRequestPermissionOnLaunch,
                 )
+                put(UserSettingsKeys.Device.Owner.NETWORK_WATCHDOG, networkWatchdog)
 
                 put(UserSettingsKeys.JsScripts.APPLY_APP_THEME, applyAppTheme)
                 put(
@@ -2327,6 +2335,11 @@ class UserSettings(val context: Context) {
                     UserSettingsKeys.Device.Owner.Dhizuku
                         .REQUEST_PERMISSION_ON_LAUNCH,
                     dhizukuRequestPermissionOnLaunch,
+                )
+            networkWatchdog =
+                json.optBoolean(
+                    UserSettingsKeys.Device.Owner.NETWORK_WATCHDOG,
+                    networkWatchdog,
                 )
 
             applyAppTheme =
