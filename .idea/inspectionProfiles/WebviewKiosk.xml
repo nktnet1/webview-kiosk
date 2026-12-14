@@ -3,7 +3,15 @@
     <option name="myName" value="WebviewKiosk" />
     <inspection_tool class="CheckImageSize" enabled="false" level="WARNING" enabled_by_default="false" />
     <inspection_tool class="ClassHasNoToStringMethod" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="excludeClassNames" value="" />
+        <option name="excludeException" value="true" />
+        <option name="excludeDeprecated" value="true" />
+        <option name="excludeEnum" value="false" />
+        <option name="excludeAbstract" value="false" />
+        <option name="excludeTestCode" value="false" />
+        <option name="excludeInnerClasses" value="false" />
+      </scope>
       <option name="excludeClassNames" value="" />
       <option name="excludeException" value="true" />
       <option name="excludeDeprecated" value="true" />
@@ -41,7 +49,9 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="CyclomaticComplexity" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_limit" value="10" />
+      </scope>
       <option name="m_limit" value="10" />
     </inspection_tool>
     <inspection_tool class="DesignForExtension" enabled="true" level="WARNING" enabled_by_default="true">
@@ -72,7 +82,9 @@
     </inspection_tool>
     <inspection_tool class="GrazieStyle" enabled="false" level="STYLE_SUGGESTION" enabled_by_default="false" />
     <inspection_tool class="HardcodedFileSeparators" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_recognizeExampleMediaType" value="false" />
+      </scope>
       <option name="m_recognizeExampleMediaType" value="false" />
     </inspection_tool>
     <inspection_tool class="HardcodedLineSeparators" enabled="true" level="WARNING" enabled_by_default="true">
@@ -93,7 +105,11 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="MethodCoupling" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_includeJavaClasses" value="false" />
+        <option name="m_includeLibraryClasses" value="false" />
+        <option name="m_limit" value="10" />
+      </scope>
       <option name="m_includeJavaClasses" value="false" />
       <option name="m_includeLibraryClasses" value="false" />
       <option name="m_limit" value="10" />
@@ -102,11 +118,17 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="ModuleWithTooFewClasses" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="limit" value="10" />
+      </scope>
       <option name="limit" value="10" />
     </inspection_tool>
     <inspection_tool class="MultipleReturnPointsPerMethod" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="ignoreGuardClauses" value="false" />
+        <option name="ignoreEqualsMethod" value="false" />
+        <option name="m_limit" value="1" />
+      </scope>
       <option name="ignoreGuardClauses" value="false" />
       <option name="ignoreEqualsMethod" value="false" />
       <option name="m_limit" value="1" />
@@ -115,11 +137,15 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="NestingDepth" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_limit" value="5" />
+      </scope>
       <option name="m_limit" value="5" />
     </inspection_tool>
     <inspection_tool class="NonCommentSourceStatements" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_limit" value="30" />
+      </scope>
       <option name="m_limit" value="30" />
     </inspection_tool>
     <inspection_tool class="NonFinalClone" enabled="true" level="WARNING" enabled_by_default="true">
@@ -132,7 +158,9 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="ParametersPerMethod" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_limit" value="5" />
+      </scope>
       <option name="m_limit" value="5" />
     </inspection_tool>
     <inspection_tool class="PreviewAnnotationInFunctionWithParameters" enabled="true" level="ERROR" enabled_by_default="true">
@@ -179,7 +207,11 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="SpellCheckingInspection" enabled="true" level="TYPO" enabled_by_default="false">
-      <scope name="Website Docs" level="TYPO" enabled="false" />
+      <scope name="Website Docs" level="TYPO" enabled="false">
+        <option name="processCode" value="true" />
+        <option name="processLiterals" value="true" />
+        <option name="processComments" value="true" />
+      </scope>
       <scope name="Maintained Markdown" level="TYPO" enabled="true">
         <option name="processCode" value="false" />
         <option name="processLiterals" value="true" />
@@ -202,12 +234,17 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="ThreeNegationsPerMethod" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_ignoreInEquals" value="true" />
+        <option name="ignoreInAssert" value="false" />
+      </scope>
       <option name="m_ignoreInEquals" value="true" />
       <option name="ignoreInAssert" value="false" />
     </inspection_tool>
     <inspection_tool class="ThrownExceptionsPerMethod" enabled="true" level="WARNING" enabled_by_default="true">
-      <scope name="Website Docs" level="WARNING" enabled="false" />
+      <scope name="Website Docs" level="WARNING" enabled="false">
+        <option name="m_limit" value="3" />
+      </scope>
       <option name="m_limit" value="3" />
     </inspection_tool>
     <inspection_tool class="UnsecureRandomNumberGeneration" enabled="true" level="WARNING" enabled_by_default="true">

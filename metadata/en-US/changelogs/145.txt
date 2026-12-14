@@ -1,0 +1,11 @@
+## Changes
+
+- Added local file creation and unified editing
+- Added configurable kiosk control panel taps (10-30)
+- Improved history, site permissions and certificate settings
+- Improved Home Assistant discovery and content filter reliability
+- Fixed mouse wheel scrolling and brightness reset
+- Improved password fields and numeric keyboards
+- Fixed clipboard errors and preserved text when Cut fails
+- Fixed content-blocking dialogs
+- Clarified device owner and work profile setup

@@ -34,8 +34,8 @@ android {
         applicationId = "uk.nktnet.webviewkiosk"
         minSdk = 21
         targetSdk = 37
-        versionCode = 144
-        versionName = "0.26.29"
+        versionCode = 145
+        versionName = "0.26.30"
         buildConfigField("int", "MIN_SDK_VERSION", "$minSdk")
     }
 
