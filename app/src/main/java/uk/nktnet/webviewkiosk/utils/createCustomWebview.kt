@@ -848,7 +848,7 @@ fun createCustomWebview(
                                     WebViewFeature.DOCUMENT_START_SCRIPT,
                                 )
                             ) {
-                                runCatching {
+                                val _ = runCatching {
                                     WebViewCompat.addDocumentStartJavaScript(
                                         this,
                                         NfcInterface.JS_WEB_NFC_HOOK,
@@ -867,7 +867,7 @@ fun createCustomWebview(
                                     WebViewFeature.DOCUMENT_START_SCRIPT,
                                 )
                             ) {
-                                runCatching {
+                                val _ = runCatching {
                                     WebViewCompat.addDocumentStartJavaScript(
                                         this,
                                         generateDisableVibrationApiScript(),
@@ -968,7 +968,7 @@ fun createCustomWebview(
                                 blobInterface?.abortAllDownloads()
                                 NfcBridgeManager.resetSession()
                                 if (userSettings.requestFocusOnPageStart) {
-                                    runCatching {
+                                    val _ = runCatching {
                                         view?.requestFocus()
                                     }
                                 }

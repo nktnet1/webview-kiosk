@@ -319,7 +319,7 @@ internal object ShizukuActivation {
         } finally {
             access.removeDeathListener(died)
             // The server may already have died. Cleanup must preserve the result.
-            runCatching { access.unbind(args, connection) }
+            val _ = runCatching { access.unbind(args, connection) }
         }
     }
 }

@@ -1186,7 +1186,7 @@ class PdfSourceRequestTest {
         server.createContext("/slow-redirect") { exchange ->
             entered.countDown()
             if (release.await(10, TimeUnit.SECONDS)) {
-                runCatching {
+                val _ = runCatching {
                     respond(
                         exchange,
                         302,

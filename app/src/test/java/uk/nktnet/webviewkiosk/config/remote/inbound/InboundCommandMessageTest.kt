@@ -71,9 +71,10 @@ class InboundCommandMessageTest {
                 """{}""",
             )) {
             assertThrows(SerializationException::class.java) {
-                InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
-                    payload,
-                )
+                val _ =
+                    InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
+                        payload,
+                    )
             }
         }
     }

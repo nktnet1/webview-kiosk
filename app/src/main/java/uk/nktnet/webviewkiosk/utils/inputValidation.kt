@@ -59,7 +59,7 @@ fun validateMultilineRegex(text: String): Boolean {
             return@all true
         }
         try {
-            Regex(trimmed)
+            val _ = Regex(trimmed)
             true
         } catch (_: Exception) {
             false

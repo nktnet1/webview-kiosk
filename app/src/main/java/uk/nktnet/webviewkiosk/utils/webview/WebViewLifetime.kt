@@ -27,12 +27,12 @@ internal class WebViewLifetime {
         } finally {
             // A dead renderer must not receive any more WebView commands.
             if (!rendererGone) {
-                runCatching { webView.stopLoading() }
+                val _ = runCatching { webView.stopLoading() }
             }
             // Android requires that a WebView is detached before destroy().
             (webView.parent as? ViewGroup)?.removeView(webView)
             if (!rendererGone) {
-                runCatching { webView.removeAllViews() }
+                val _ = runCatching { webView.removeAllViews() }
             }
             runCatching { webView.destroy() }
                 .onFailure {

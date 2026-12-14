@@ -49,7 +49,7 @@ fun Modifier.requestFocusWhenPlaced(
 
     LaunchedEffect(enabled, requestKey, isPlaced) {
         if (enabled && isPlaced) {
-            runCatching {
+            val _ = runCatching {
                 focusRequester.requestFocus()
             }
         }

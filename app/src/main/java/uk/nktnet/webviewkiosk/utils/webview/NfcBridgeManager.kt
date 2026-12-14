@@ -259,7 +259,7 @@ object NfcBridgeManager {
             }
             ndef.writeNdefMessage(message)
         } finally {
-            runCatching { ndef.close() }
+            val _ = runCatching { ndef.close() }
         }
     }
 
@@ -428,7 +428,7 @@ object NfcBridgeManager {
         }
             .getOrNull()
             .also {
-                runCatching { ndef.close() }
+                val _ = runCatching { ndef.close() }
             }
     }
 

@@ -103,9 +103,9 @@ internal fun runActivationCommand(arguments: List<String>): CommandResult {
         throw IllegalStateException("${arguments.first()} command timed out", e)
     } finally {
         process.destroy()
-        runCatching { process.inputStream.close() }
-        runCatching { process.errorStream.close() }
-        runCatching { process.outputStream.close() }
+        val _ = runCatching { process.inputStream.close() }
+        val _ = runCatching { process.errorStream.close() }
+        val _ = runCatching { process.outputStream.close() }
         workers.shutdownNow()
     }
 }

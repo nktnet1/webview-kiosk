@@ -177,7 +177,7 @@ fun KioskControlPanel(
         }
     }
 
-    val handleShowDialog = {
+    fun handleShowDialog() {
         showDialog = true
         enableDismiss = false
         scope.launch {

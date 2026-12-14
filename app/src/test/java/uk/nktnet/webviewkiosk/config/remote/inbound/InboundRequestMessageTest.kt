@@ -104,9 +104,10 @@ class InboundRequestMessageTest {
             )
         for (payload in payloads) {
             assertThrows(SerializationException::class.java) {
-                InboundRequestJsonParser.decodeFromString<InboundRequestMessage>(
-                    payload,
-                )
+                val _ =
+                    InboundRequestJsonParser.decodeFromString<InboundRequestMessage>(
+                        payload,
+                    )
             }
         }
     }

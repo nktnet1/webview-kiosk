@@ -44,7 +44,7 @@ private constructor(
         // Always stop observing the shared service; the Compose scope outlives a
         // WebView that is recreated after a renderer crash.
         job.cancel()
-        runCatching { binding.dispose(rendererGone) }
+        val _ = runCatching { binding.dispose(rendererGone) }
     }
 
     companion object {

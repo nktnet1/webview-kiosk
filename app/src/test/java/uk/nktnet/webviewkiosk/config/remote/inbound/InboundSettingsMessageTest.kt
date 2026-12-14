@@ -54,9 +54,10 @@ class InboundSettingsMessageTest {
     @Test
     fun rejectsNonObjectSettingsPayloads() {
         assertThrows(SerializationException::class.java) {
-            BaseJson.decodeFromString<InboundSettingsMessage>(
-                """{"data":{"settings":[]}}""",
-            )
+            val _ =
+                BaseJson.decodeFromString<InboundSettingsMessage>(
+                    """{"data":{"settings":[]}}""",
+                )
         }
     }
 }
