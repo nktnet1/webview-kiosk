@@ -8,7 +8,13 @@ import android.os.TransactionTooLargeException
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.toClipEntry
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import java.util.concurrent.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,13 +98,81 @@ class SystemSafeClipboardTest {
                 assertSame(existing, delegate.entry)
                 assertSame(failure, writeFailures.last())
             }
-            // The Compose Clipboard interface also uses the guarded write path.
-            clipboard.setClipEntry(replacement)
+            // Compose must not continue as if the write succeeded.
+            val failedWrite = launch {
+                clipboard.setClipEntry(replacement)
+                error("Failed clipboard write returned normally")
+            }
+            failedWrite.join()
+            assertTrue(failedWrite.isCancelled)
+            assertTrue(isActive)
             assertEquals(failures + failures.last(), writeFailures)
             assertEquals(failures.size + 1, delegate.writeAttempts)
             assertSame(existing, delegate.entry)
             assertTrue(restarts.isEmpty())
         }
+
+    @Test
+    fun composeCutPreservesTextAndSelectionOnFailureAndAllowsRetry() = runBlocking {
+        val original = TextFieldValue("before selected after", TextRange(7, 15))
+        var value = original
+        val existing = ClipData.newPlainText("old", "old value").toClipEntry()
+        delegate.entry = existing
+        // Exercise Compose Foundation's actual value-based text field Cut logic.
+        // It is internal to Compose, so use reflection only in this regression test.
+        val type =
+            Class.forName(
+                "androidx.compose.foundation.text.selection.TextFieldSelectionManager",
+            )
+        val manager = type.getDeclaredConstructor().newInstance()
+        val setValue =
+            type.getMethod(
+                $$"setValue$foundation_release",
+                TextFieldValue::class.java,
+            )
+        setValue.invoke(manager, original)
+        val onValueChange: (TextFieldValue) -> Unit = {
+            value = it
+            setValue.invoke(manager, it)
+        }
+        type
+            .getMethod(
+                $$"setOnValueChange$foundation_release",
+                Function1::class.java,
+            )
+            .invoke(manager, onValueChange)
+        type
+            .getMethod($$"setClipboard$foundation_release", Clipboard::class.java)
+            .invoke(manager, clipboard)
+        type
+            .getMethod(
+                $$"setCoroutineScope$foundation_release",
+                CoroutineScope::class.java,
+            )
+            .invoke(manager, this)
+        val cut = type.getMethod($$"cut$foundation_release")
+
+        val failure = RuntimeException(TransactionTooLargeException())
+        delegate.writeFailure = failure
+        val failedCut = cut.invoke(manager) as Job
+        failedCut.join()
+        assertTrue(failedCut.isCancelled)
+        assertTrue(isActive)
+        assertEquals(original, value)
+        assertSame(existing, delegate.entry)
+        assertEquals(listOf(failure), writeFailures)
+        assertEquals(1, delegate.writeAttempts)
+
+        delegate.writeFailure = null
+        val successfulCut = cut.invoke(manager) as Job
+        successfulCut.join()
+        assertFalse(successfulCut.isCancelled)
+        assertEquals("before  after", value.text)
+        assertEquals(TextRange(7), value.selection)
+        assertEquals("selected", delegate.entry?.clipData?.getItemAt(0)?.text)
+        assertEquals(listOf(failure), writeFailures)
+        assertEquals(2, delegate.writeAttempts)
+    }
 
     @Test
     fun explicitCopyUsesTheExistingGuardWithoutDoubleReporting() = runBlocking {
@@ -140,6 +214,12 @@ class SystemSafeClipboardTest {
                     runBlocking { clipboard.setClipEntry(null) }
                 }
             assertSame(failure, thrown)
+            assertSame(
+                failure,
+                assertThrows(failure.javaClass) {
+                    runBlocking { clipboard.trySetClipEntry(null) }
+                },
+            )
         }
         assertTrue(writeFailures.isEmpty())
     }
