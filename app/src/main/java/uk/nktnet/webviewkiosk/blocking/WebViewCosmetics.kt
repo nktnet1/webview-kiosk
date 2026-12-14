@@ -156,7 +156,7 @@ private constructor(
                     WebViewFeature.DOCUMENT_START_SCRIPT,
                 )
             ) {
-                runCatching { scriptHandler?.remove() }
+                val _ = runCatching { scriptHandler?.remove() }
             }
         }
         if (bridgeInstalled) {
@@ -166,7 +166,7 @@ private constructor(
                         WebViewFeature.WEB_MESSAGE_LISTENER,
                     )
                 ) {
-                    runCatching {
+                    val _ = runCatching {
                         WebViewCompat.removeWebMessageListener(webView, BRIDGE)
                     }
                 }

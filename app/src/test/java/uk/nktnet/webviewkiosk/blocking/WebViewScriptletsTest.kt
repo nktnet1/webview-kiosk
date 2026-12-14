@@ -1,6 +1,7 @@
 package uk.nktnet.webviewkiosk.blocking
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import uk.nktnet.webviewkiosk.adblock.ScriptletInjection
 
@@ -82,7 +83,7 @@ class WebViewScriptletsTest {
             }
         binding.replace(first)
 
-        runCatching { binding.dispose() }
+        assertThrows(IllegalStateException::class.java) { binding.dispose() }
         binding.dispose()
         binding.replace(first)
 
@@ -111,7 +112,9 @@ class WebViewScriptletsTest {
                 remove
             }
         val source = ScriptletInjection("test", setOf("*"))
-        runCatching { binding.replace(source) }
+        assertThrows(UnsupportedOperationException::class.java) {
+            binding.replace(source)
+        }
         binding.replace(source)
         binding.replace(source)
         assertEquals(2, calls)

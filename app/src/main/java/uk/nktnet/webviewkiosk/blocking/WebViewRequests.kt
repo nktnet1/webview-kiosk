@@ -76,7 +76,7 @@ internal constructor(
                     WebViewFeature.DOCUMENT_START_SCRIPT,
                 )
             ) {
-                runCatching { scriptHandler?.remove() }
+                val _ = runCatching { scriptHandler?.remove() }
             }
         }
         webView.removeJavascriptInterface(BRIDGE)
@@ -121,11 +121,11 @@ internal constructor(
                     )
                 binding
             } catch (error: Exception) {
-                runCatching { binding?.dispose() }
+                val _ = runCatching { binding?.dispose() }
                 Log.w("ContentBlocking", "Request hooks are unavailable", error)
                 null
             } catch (error: LinkageError) {
-                runCatching { binding?.dispose() }
+                val _ = runCatching { binding?.dispose() }
                 Log.w(
                     "ContentBlocking",
                     "Request hook provider is unavailable",

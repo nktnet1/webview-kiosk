@@ -131,13 +131,13 @@ internal class ForegroundWebViewLifecycleController(
         }
         attached = false
         lifecycle.removeObserver(this)
-        runCatching {
+        val _ = runCatching {
             val observer =
                 focusObserver?.takeIf { it.isAlive } ?: windowView.viewTreeObserver
             observer.removeOnWindowFocusChangeListener(focusListener)
         }
         focusObserver = null
-        runCatching { context.unregisterReceiver(receiver) }
+        val _ = runCatching { context.unregisterReceiver(receiver) }
         webViewPaused = null
     }
 

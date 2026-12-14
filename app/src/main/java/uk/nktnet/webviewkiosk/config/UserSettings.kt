@@ -1281,7 +1281,7 @@ class UserSettings(val context: Context) {
         val activeSiteKeys =
             parseMutualTlsRules(mutualTls)?.map { it.siteKey }?.toSet() ?: emptySet()
         SystemSettings(context).mutualTlsAliases.enqueueRetain(activeSiteKeys)
-        runCatching { WebView.clearClientCertPreferences(null) }
+        val _ = runCatching { WebView.clearClientCertPreferences(null) }
     }
 
     fun exportJson(): JSONObject {

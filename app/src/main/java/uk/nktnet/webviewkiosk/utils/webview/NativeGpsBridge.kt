@@ -234,7 +234,7 @@ internal class NativeGpsBridge(
         source.stop()
         session = null
         if (!rendererGone) {
-            runCatching {
+            val _ = runCatching {
                 if (
                     WebViewFeature.isFeatureSupported(
                         WebViewFeature.DOCUMENT_START_SCRIPT,
@@ -243,7 +243,7 @@ internal class NativeGpsBridge(
                     script?.remove()
                 }
             }
-            runCatching {
+            val _ = runCatching {
                 if (
                     WebViewFeature.isFeatureSupported(
                         WebViewFeature.WEB_MESSAGE_LISTENER,
