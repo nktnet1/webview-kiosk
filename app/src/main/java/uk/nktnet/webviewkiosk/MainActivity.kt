@@ -288,10 +288,20 @@ open class MainActivity : AppCompatActivity() {
         }
 
         setContent {
-            // Keep the Compose inset listener attached even when authentication
-            // removes the settings screen or another host temporarily owns the UI.
-            // Otherwise an in-flight IME hide animation can lose its completion
-            // callback, leaving keyboard padding cached after authentication.
+            // Authentication placeholders have no inset consumers. Keep the
+            // activity's Compose inset listener attached across navigation, even
+            // when the settings screen or NavHost temporarily leaves composition,
+            // so in-flight IME animations finish and clear cached animation state.
+            // This was originally a workaround for Android versions below 11, but
+            // newer versions can also retain stale keyboard padding after settings
+            // reauthentication.
+            // On legacy Android, navigation transitions can mask the issue. To
+            // reproduce it without this workaround, temporarily add the following
+            // properties to the NavHost in SetupNavHost:
+            //     enterTransition = { EnterTransition.None },
+            //     exitTransition = { ExitTransition.None },
+            //     popEnterTransition = { EnterTransition.None },
+            //     popExitTransition = { ExitTransition.None },
             val _ = WindowInsets.ime
             navController = rememberNavController()
             val providerReady by WebViewStartup.ready.collectAsState()
