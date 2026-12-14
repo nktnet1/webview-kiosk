@@ -127,7 +127,7 @@ class SystemSafeClipboardTest {
         val manager = type.getDeclaredConstructor().newInstance()
         val setValue =
             type.getMethod(
-                "setValue\$foundation_release",
+                $$"setValue$foundation_release",
                 TextFieldValue::class.java,
             )
         setValue.invoke(manager, original)
@@ -136,18 +136,21 @@ class SystemSafeClipboardTest {
             setValue.invoke(manager, it)
         }
         type
-            .getMethod("setOnValueChange\$foundation_release", Function1::class.java)
+            .getMethod(
+                $$"setOnValueChange$foundation_release",
+                Function1::class.java,
+            )
             .invoke(manager, onValueChange)
         type
-            .getMethod("setClipboard\$foundation_release", Clipboard::class.java)
+            .getMethod($$"setClipboard$foundation_release", Clipboard::class.java)
             .invoke(manager, clipboard)
         type
             .getMethod(
-                "setCoroutineScope\$foundation_release",
+                $$"setCoroutineScope$foundation_release",
                 CoroutineScope::class.java,
             )
             .invoke(manager, this)
-        val cut = type.getMethod("cut\$foundation_release")
+        val cut = type.getMethod($$"cut$foundation_release")
 
         val failure = RuntimeException(TransactionTooLargeException())
         delegate.writeFailure = failure
