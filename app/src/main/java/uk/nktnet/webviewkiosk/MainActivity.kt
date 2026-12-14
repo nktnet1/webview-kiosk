@@ -22,7 +22,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -286,6 +288,21 @@ open class MainActivity : AppCompatActivity() {
         }
 
         setContent {
+            // Authentication placeholders have no inset consumers. Keep the
+            // activity's Compose inset listener attached across navigation, even
+            // when the settings screen or NavHost temporarily leaves composition,
+            // so in-flight IME animations finish and clear cached animation state.
+            // This was originally a workaround for Android versions below 11, but
+            // newer versions can also retain stale keyboard padding after settings
+            // reauthentication.
+            // On legacy Android, navigation transitions can mask the issue. To
+            // reproduce it without this workaround, temporarily add the following
+            // properties to the NavHost in SetupNavHost:
+            //     enterTransition = { EnterTransition.None },
+            //     exitTransition = { ExitTransition.None },
+            //     popEnterTransition = { EnterTransition.None },
+            //     popExitTransition = { ExitTransition.None },
+            val _ = WindowInsets.ime
             navController = rememberNavController()
             val providerReady by WebViewStartup.ready.collectAsState()
             val historyReady by systemSettings.history.ready.collectAsState()
