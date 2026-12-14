@@ -36,6 +36,7 @@ import uk.nktnet.webviewkiosk.utils.boundedTextPreview
 import uk.nktnet.webviewkiosk.utils.fetchRemoteFileInfo
 import uk.nktnet.webviewkiosk.utils.getMimeType
 import uk.nktnet.webviewkiosk.utils.safeStartActivity
+import uk.nktnet.webviewkiosk.utils.trySetClipEntry
 import uk.nktnet.webviewkiosk.utils.webview.WebViewDialogController
 import uk.nktnet.webviewkiosk.utils.webview.handlers.handleDownloadPrompt
 import uk.nktnet.webviewkiosk.utils.webview.refreshImageScript
@@ -88,8 +89,14 @@ fun ImageOptionsDialog(
                                         context.getString(R.string.ui_image_url),
                                         imageUrl,
                                     )
-                                clipboard.setClipEntry(clipData.toClipEntry())
-                                onDismiss()
+                                if (
+                                    clipboard.trySetClipEntry(
+                                        context,
+                                        clipData.toClipEntry(),
+                                    )
+                                ) {
+                                    onDismiss()
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),

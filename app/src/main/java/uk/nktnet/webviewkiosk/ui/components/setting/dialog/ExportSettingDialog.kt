@@ -51,6 +51,7 @@ import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeDialog as Dialog
 import uk.nktnet.webviewkiosk.utils.boundedTextPreview
+import uk.nktnet.webviewkiosk.utils.trySetClipEntry
 
 private const val EXPORT_PREVIEW_MAX_CHARS = 2048
 
@@ -282,8 +283,14 @@ fun ExportSettingsDialog(
                                             ),
                                             textDisplay,
                                         )
-                                    clipboard.setClipEntry(clipData.toClipEntry())
-                                    onDismiss()
+                                    if (
+                                        clipboard.trySetClipEntry(
+                                            context,
+                                            clipData.toClipEntry(),
+                                        )
+                                    ) {
+                                        onDismiss()
+                                    }
                                 }
                             },
                         ) {

@@ -10,6 +10,7 @@
     <string name="ui_clear" formatted="false">"Clear"</string>
     <string name="ui_clear_all" formatted="false">"Clear All"</string>
     <string name="ui_clear_logs" formatted="false">"Clear Logs"</string>
+    <string name="ui_clipboard_update_failed">Unable to update the clipboard.</string>
     <string name="ui_click_and_hold_to_copy_message" formatted="false">"Click and hold to copy message."</string>
     <string name="ui_close" formatted="false">"Close"</string>
     <string name="ui_confirm" formatted="false">"Confirm"</string>
