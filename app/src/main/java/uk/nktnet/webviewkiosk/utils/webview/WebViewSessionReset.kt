@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -10,6 +11,17 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.option.ResetActionOption
+
+/** Dismiss autocomplete and return whether the legacy WebView store was cleared. */
+internal fun clearWebViewFormData(webView: WebView): Boolean {
+    webView.clearFormData()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        return false
+    }
+    @Suppress("DEPRECATION")
+    WebViewDatabase.getInstance(webView.context).clearFormData()
+    return true
+}
 
 /** Clear selected browsing data before the inactivity reset navigates home. */
 suspend fun clearSelectedResetData(
@@ -41,9 +53,7 @@ suspend fun clearSelectedResetData(
             }
             ResetActionOption.CACHE -> webView.clearCache(true)
             ResetActionOption.FORM_DATA -> {
-                webView.clearFormData()
-                @Suppress("DEPRECATION")
-                WebViewDatabase.getInstance(webView.context).clearFormData()
+                clearWebViewFormData(webView)
             }
             ResetActionOption.SSL_PREFERENCES -> webView.clearSslPreferences()
             // The host recreates the WebView after all cleanup and before loading

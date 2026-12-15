@@ -113,6 +113,11 @@ WebViewAssetLoader API:
 
 - https://developer.android.com/reference/androidx/webkit/WebViewAssetLoader
 
+If a website requires interactive sign-in before serving a PDF, choose
+**Open sign-in page** in the viewer after the load fails. Sign in in Webview
+Kiosk, then choose **Retry PDF**. The viewer uses the same WebView cookies
+and applies the configured website rules to the PDF and its sign-in redirects.
+
 **Default:** false
 
 ## 5. Allow Local Files [#allow-local-files]

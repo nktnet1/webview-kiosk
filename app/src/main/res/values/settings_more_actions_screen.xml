@@ -38,6 +38,8 @@
     <string name="settings_more_action_toast_cache_cleared">Cache cleared.</string>
     <string name="settings_more_action_toast_cache_clear_failed">Cache clear failed.</string>
     <string name="settings_more_action_toast_form_data_cleared">Form data cleared.</string>
+    <string name="settings_more_action_toast_form_data_managed_by_autofill">Your Android Autofill service manages saved form data.</string>
+    <string name="settings_more_action_toast_form_data_clear_failed">Could not clear saved form data.</string>
     <string name="settings_more_action_toast_history_cleared">History cleared.</string>
     <string name="settings_more_action_toast_ssl_preferences_cleared">SSL preferences cleared.</string>
     <string name="settings_more_action_toast_web_storage_cleared">Web storage cleared.</string>

@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.utils.webview
 import android.content.Context
 import android.os.Build
 import android.webkit.WebView
+import android.webkit.WebViewDatabase
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -15,7 +16,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowWebViewDatabase
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.HistoryTestApplication
 import uk.nktnet.webviewkiosk.config.SystemSettings
@@ -60,6 +63,37 @@ class WebViewSessionResetTest {
         )
         assertTrue(systemSettings.historyStack.isEmpty())
         assertEquals(-1, systemSettings.historyIndex)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.N])
+    fun formCleanupClearsTheLegacyDatabaseFromEitherEntryPoint() = runBlocking {
+        WebViewDatabase.getInstance(context)
+        val database = ShadowWebViewDatabase()
+        database.resetClearFormData()
+
+        assertTrue(clearWebViewFormData(webView))
+        assertTrue(shadowOf(webView).wasClearFormDataCalled())
+        assertTrue(database.wasClearFormDataCalled())
+
+        database.resetClearFormData()
+        clearSelectedResetData(
+            webView,
+            systemSettings,
+            listOf(ResetActionOption.FORM_DATA),
+        )
+        assertTrue(database.wasClearFormDataCalled())
+    }
+
+    @Test
+    fun formCleanupReportsAutofillOnNewerAndroid() {
+        WebViewDatabase.getInstance(context)
+        val database = ShadowWebViewDatabase()
+        database.resetClearFormData()
+
+        assertFalse(clearWebViewFormData(webView))
+        assertTrue(shadowOf(webView).wasClearFormDataCalled())
+        assertFalse(database.wasClearFormDataCalled())
     }
 
     @Test

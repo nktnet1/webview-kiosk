@@ -96,6 +96,7 @@ import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
+import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 
 /** Exercises the real MainActivity -> SetupNavHost -> WebviewScreen refresh path. */
 @Suppress("UsePropertyAccessSyntax")
@@ -1657,21 +1658,7 @@ class MainActivityWebViewRefreshTest {
         documentRules($$"*$removeparam=track")
         // Only routing is exercised here: JavaScript stays disabled. The real
         // source fetch and redirect URLs are covered by the HTTP server tests.
-        val assets = java.io.File(activity.filesDir, Constants.PDF_JS_ASSETS_DIR)
-        assets.mkdirs()
-        val version =
-            PdfJsManager::class
-                .java
-                .getDeclaredField("PDF_JS_VERSION")
-                .apply { isAccessible = true }
-                .get(null) as String
-        java.io.File(assets, ".version").writeText(version)
-        listOf("pdf.mjs", "pdf.worker.mjs").forEach {
-            java.io.File(assets, it).writeText("// Routing test fixture")
-        }
-        UserSettings(activity).supportPdfRendering = true
-        assertTrue(PdfJsManager.areAssetsReady(activity))
-        frames()
+        enablePdfRendering()
         val url = "https://site.example/report.pdf?track=1&id=2"
         activityController.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         frames()
@@ -1692,6 +1679,81 @@ class MainActivityWebViewRefreshTest {
                 .data
                 .contains("Access Blocked"),
         )
+    }
+
+    @Test
+    fun pdfSignInUsesNormalNavigationAndCanRetryWithManualRefreshOff() {
+        documentRules($$"||blocked.example^$doc")
+        enablePdfRendering()
+        UserSettings(activity).allowRefresh = false
+        val url = "https://site.example/report.pdf"
+        activityController.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        frames()
+        val webView = webView()
+        val shadow = shadowOf(webView)
+        val viewer = Uri.parse(shadow.lastLoadDataWithBaseURL.baseUrl)
+        val token = requireNotNull(viewer.getQueryParameter("wk_pdf_token"))
+        val eventUrl =
+            "${Constants.PDF_JS_ASSETS_DUMMY_URL}/pdf_status?wk_pdf_token=$token&event=$PDF_SIGN_IN_EVENT"
+        val client = webView.webViewClient
+
+        val signIn =
+            client.shouldInterceptRequest(
+                webView,
+                documentRequest(eventUrl, mainFrame = false),
+            )
+        assertEquals(200, signIn?.statusCode)
+        frames()
+
+        assertEquals(url, shadow.lastLoadedUrl)
+        assertNull(webView.getTag(R.id.pdf_source_token))
+        assertTrue(
+            client.shouldOverrideUrlLoading(
+                webView,
+                documentRequest("https://blocked.example/login", redirect = true),
+            ),
+        )
+        assertFalse(
+            client.shouldOverrideUrlLoading(
+                webView,
+                documentRequest("https://signin.example/login.pdf", redirect = true),
+            ),
+        )
+
+        val retryLabel = activity.getString(R.string.ui_retry_pdf)
+        val retryButton =
+            (view.getChildAt(0) as ViewRootForTest)
+                .semanticsOwner
+                .getAllSemanticsNodes(mergingEnabled = true)
+                .first { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any {
+                        it.text == retryLabel
+                    } == true
+                }
+        assertTrue(retryButton.config[SemanticsActions.OnClick].action!!.invoke())
+        frames()
+
+        val retried = Uri.parse(shadow.lastLoadDataWithBaseURL.baseUrl)
+        assertEquals(url, retried.getQueryParameter("wk_pdf_url"))
+        assertTrue(retried.getQueryParameter("wk_pdf_token") != token)
+    }
+
+    private fun enablePdfRendering() {
+        val assets = java.io.File(activity.filesDir, Constants.PDF_JS_ASSETS_DIR)
+        assets.mkdirs()
+        val version =
+            PdfJsManager::class
+                .java
+                .getDeclaredField("PDF_JS_VERSION")
+                .apply { isAccessible = true }
+                .get(null) as String
+        java.io.File(assets, ".version").writeText(version)
+        listOf("pdf.mjs", "pdf.worker.mjs").forEach {
+            java.io.File(assets, it).writeText("// Routing test fixture")
+        }
+        UserSettings(activity).supportPdfRendering = true
+        assertTrue(PdfJsManager.areAssetsReady(activity))
+        frames()
     }
 
     private fun documentRules(text: String) {

@@ -168,6 +168,40 @@ class PdfSourceRequestTest {
     }
 
     @Test
+    fun signInRequiresAnActiveRemotePdfAndAViewerFetch() {
+        val sourceUrl = "$remote/authenticated"
+        val token = register(sourceUrl)
+        val localToken =
+            register(temporaryFolder.newFile("offline.pdf").getLocalFileLink())
+        val events = mutableListOf<Triple<String, String, String>>()
+
+        fun request(
+            target: String,
+            mainFrame: Boolean = false,
+            method: String = "GET",
+        ) =
+            load(
+                    target,
+                    requestUrl =
+                        "$base/pdf_status?wk_pdf_token=$target&event=$PDF_SIGN_IN_EVENT",
+                    mainFrame = mainFrame,
+                    method = method,
+                    onViewerEvent = { id, url, event ->
+                        events.add(Triple(id, url, event))
+                    },
+                )
+                ?.statusCode
+
+        assertEquals(200, request(token))
+        assertEquals(400, request(token, mainFrame = true))
+        assertEquals(400, request(token, method = "POST"))
+        assertEquals(400, request(localToken))
+        cancelPdfSourceRequests(token)
+        assertEquals(404, request(token))
+        assertEquals(listOf(Triple(token, sourceUrl, PDF_SIGN_IN_EVENT)), events)
+    }
+
+    @Test
     fun localFilesRespectPolicyAndReturnOnlyTheirContentsWhenEnabled() {
         val bytes = "%PDF-1.7\nlocal test\n".toByteArray()
         val file = temporaryFolder.newFile("local.pdf").apply { writeBytes(bytes) }
@@ -1703,6 +1737,8 @@ class PdfSourceRequestTest {
         onViewerEvent: (String, String, String) -> Unit = { _, _, _ -> },
         isDocumentBlocked: (String) -> Boolean = { false },
         documentUrl: (String) -> String = { it },
+        mainFrame: Boolean = false,
+        method: String = "GET",
     ) =
         handlePdfSourceRequest(
             context = context,
@@ -1710,11 +1746,11 @@ class PdfSourceRequestTest {
                 object : WebResourceRequest {
                     override fun getUrl() = Uri.parse(requestUrl)
 
-                    override fun isForMainFrame() = false
+                    override fun isForMainFrame() = mainFrame
 
                     override fun hasGesture() = false
 
-                    override fun getMethod() = "GET"
+                    override fun getMethod() = method
 
                     override fun getRequestHeaders() = headers
 

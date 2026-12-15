@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="ui_retry_pdf">Retry PDF</string>
     <!-- Settings help text -->
     <string name="setting_info_allow_local_files" formatted="false">"Allow the WebView to open local files such as HTML, PDF, images, audio, video and text.
 

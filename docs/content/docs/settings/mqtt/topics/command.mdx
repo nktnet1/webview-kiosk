@@ -80,6 +80,11 @@ the following properties exists for all commands:
 
         This requires <code>Settings → MQTT → Use Foreground Service</code>.
 
+        On Android 15 and later, waking the screen also requires Android to
+        allow the app to start its wake activity. This includes deployments
+        where Webview Kiosk is the device owner. The Android lock screen still
+        applies.
+
         It is highly recommended that you disable battery optimisation for
         {APP_NAME}, which will help keep its foreground service alive.
 

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -19,6 +20,7 @@ import androidx.webkit.WebViewCompat
 import java.util.TimeZone
 import kotlin.math.roundToInt
 import uk.nktnet.webviewkiosk.BuildConfig
+import uk.nktnet.webviewkiosk.activities.ScreenWakeActivity
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -314,13 +316,24 @@ fun getSystemInfo(context: Context): SystemInfo {
     )
 }
 
-/**
- * Modelled after Home Assistant COMMAND_SCREEN_ON implementation:
- * https://github.com/home-assistant/android/blob/875b2d948823616cbb73da819255ab7f34f23f16/app/src/main/kotlin/io/homeassistant/companion/android/notifications/MessagingManager.kt#L780-L796
- */
 fun wakeScreen(context: Context) {
     try {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            if (!pm.isInteractive) {
+                // Android 15 restricts screen-waking wake locks for current targets.
+                context.startActivity(
+                    Intent(context, ScreenWakeActivity::class.java)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                        ),
+                )
+            }
+            return
+        }
+        // Legacy wake-lock approach used by the Home Assistant Android app.
+        // https://github.com/home-assistant/android/blob/875b2d948823616cbb73da819255ab7f34f23f16/app/src/main/kotlin/io/homeassistant/companion/android/notifications/MessagingManager.kt#L780-L796
         @Suppress("DEPRECATION")
         val wakeLock =
             pm.newWakeLock(

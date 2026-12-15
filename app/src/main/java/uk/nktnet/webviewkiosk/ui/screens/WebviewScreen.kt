@@ -10,13 +10,17 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -126,6 +131,7 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.clearSelectedResetData
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handlers.registerPdfSource
+import uk.nktnet.webviewkiosk.utils.webview.handlers.supportsPdfSignIn
 import uk.nktnet.webviewkiosk.utils.webview.html.BlockCause
 import uk.nktnet.webviewkiosk.utils.webview.html.generateFileMissingPage
 import uk.nktnet.webviewkiosk.utils.webview.html.generatePdfRendererHtml
@@ -239,6 +245,7 @@ fun WebviewScreen(navController: NavController) {
     var clearHistoryAfterReset by remember { mutableStateOf(false) }
     val creationKey = webViewRecreationKey
     var historyResetInProgress by remember(creationKey) { mutableStateOf(false) }
+    var pdfSignInUrl by remember(creationKey) { mutableStateOf<String?>(null) }
     var mqttLastPublishedUrlJob by
         remember(creationKey) { mutableStateOf<Job?>(null) }
 
@@ -370,7 +377,12 @@ fun WebviewScreen(navController: NavController) {
                     onImageLongClick = { image ->
                         imageToOpen = image
                     },
-                    onPdfUrlRequested = ::handlePdfUrlRendering,
+                    onPdfUrlRequested = { view, url ->
+                        pdfSignInUrl = null
+                        handlePdfUrlRendering(view, url)
+                    },
+                    onPdfSignInStarted = { url -> pdfSignInUrl = url },
+                    isPdfSignInActive = { pdfSignInUrl != null },
                     onRenderProcessGone = {
                         webViewRecreationKey++
                     },
@@ -466,7 +478,7 @@ fun WebviewScreen(navController: NavController) {
         }
     }
 
-    fun customLoadUrl(newUrl: String) {
+    fun customLoadUrl(newUrl: String, preservePdfSignIn: Boolean = false) {
         if (!isCurrentWebView()) {
             return
         }
@@ -477,6 +489,9 @@ fun WebviewScreen(navController: NavController) {
                 whitelistRegexes,
                 userSettings,
             ) ?: return
+        if (!preservePdfSignIn) {
+            pdfSignInUrl = null
+        }
         val resolvedUrl = resolved.url
         val originalPolicy = resolved.blockCause
         val url =
@@ -567,7 +582,7 @@ fun WebviewScreen(navController: NavController) {
             (schemeType == SchemeType.WEB &&
                 uri.path?.lowercase()?.endsWith(".pdf") == true &&
                 uri.findLocalFileMatches(context).size <= 1)
-        if (isPdfRenderingSupported && isWebPdf) {
+        if (isPdfRenderingSupported && isWebPdf && pdfSignInUrl == null) {
             handlePdfUrlRendering(
                 webView,
                 url,
@@ -581,7 +596,7 @@ fun WebviewScreen(navController: NavController) {
         userSettings.refreshOnScreenWake && isCurrentWebView()
     }
     val refreshOnWake by rememberUpdatedState {
-        customLoadUrl(systemSettings.currentUrl)
+        customLoadUrl(systemSettings.currentUrl, preservePdfSignIn = true)
     }
     val refreshOnScreenWake = userSettings.refreshOnScreenWake
     DisposableEffect(webView, lifecycleOwner, activity, refreshOnScreenWake) {
@@ -630,7 +645,7 @@ fun WebviewScreen(navController: NavController) {
                         }
                     }
                     systemSettings.history.onLoadStarted()
-                    customLoadUrl(retryUrl)
+                    customLoadUrl(retryUrl, preservePdfSignIn = true)
                 }
             }
         }
@@ -664,7 +679,7 @@ fun WebviewScreen(navController: NavController) {
                     userSettings.refreshOnLoadingErrorIntervalSeconds >=
                         Constants.MIN_REFRESH_ON_LOADING_ERROR_INTERVAL_SECONDS
             ) {
-                customLoadUrl(systemSettings.currentUrl)
+                customLoadUrl(systemSettings.currentUrl, preservePdfSignIn = true)
             }
         }
     }
@@ -775,6 +790,27 @@ fun WebviewScreen(navController: NavController) {
                     userSettings.addressBarPosition == AddressBarPositionOption.TOP
             ) {
                 composableAddressBarView()
+            }
+
+            pdfSignInUrl?.let { pdfUrl ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { pdfSignInUrl = null }) {
+                        Text(stringResource(R.string.ui_close))
+                    }
+                    TextButton(
+                        onClick = {
+                            if (isCurrentWebView() && pdfSignInUrl == pdfUrl) {
+                                pdfSignInUrl = null
+                                handlePdfUrlRendering(webView, pdfUrl)
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.ui_retry_pdf))
+                    }
+                }
             }
 
             Box(modifier = Modifier.weight(1f)) {
@@ -1044,7 +1080,8 @@ private fun handlePdfUrlRendering(
 
     val currentToken = webView.getTag(R.id.pdf_source_token) as? String
     val sourceToken = registerPdfSource(targetPdfUrl, currentToken)
-    val htmlContent = generatePdfRendererHtml(sourceToken)
+    val htmlContent =
+        generatePdfRendererHtml(sourceToken, supportsPdfSignIn(targetPdfUrl))
     val encodedPdfUrl = java.net.URLEncoder.encode(targetPdfUrl, "UTF-8")
     val baseUrlWithFallback =
         "${Constants.PDF_JS_ASSETS_DUMMY_URL}?wk_pdf_url=$encodedPdfUrl&wk_pdf_token=$sourceToken"

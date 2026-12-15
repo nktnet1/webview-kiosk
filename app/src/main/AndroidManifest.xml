@@ -180,6 +180,13 @@
         />
 
         <activity
+            android:name=".activities.ScreenWakeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.WebviewKiosk.ScreenWake" />
+
+        <activity
             android:name=".activities.ProvisioningActivity"
             android:exported="true"
             android:permission="android.permission.BIND_DEVICE_ADMIN">

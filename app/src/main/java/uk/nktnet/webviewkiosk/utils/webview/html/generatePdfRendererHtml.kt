@@ -3,8 +3,12 @@ package uk.nktnet.webviewkiosk.utils.webview.html
 import androidx.core.net.toUri
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 
-fun generatePdfRendererHtml(pdfSourceToken: String): String {
+fun generatePdfRendererHtml(
+    pdfSourceToken: String,
+    showSignIn: Boolean = false,
+): String {
     val pdfSourceUrl =
         Constants.PDF_JS_ASSETS_DUMMY_URL.toUri()
             .buildUpon()
@@ -21,6 +25,12 @@ fun generatePdfRendererHtml(pdfSourceToken: String): String {
             .build()
             .toString()
     val quotedPdfStatusUrl = JSONObject.quote(pdfStatusUrl)
+    val signInButton =
+        if (showSignIn) {
+            """<button id="pdf-sign-in" type="button" hidden>Open sign-in page</button>"""
+        } else {
+            ""
+        }
 
     return """
         <!DOCTYPE html>
@@ -52,7 +62,7 @@ fun generatePdfRendererHtml(pdfSourceToken: String): String {
                     text-align: center;
                     font-family: sans-serif;
                 }
-                #pdf-retry {
+                #pdf-status button {
                     padding: 10px 24px;
                     font-size: 16px;
                 }
@@ -62,12 +72,14 @@ fun generatePdfRendererHtml(pdfSourceToken: String): String {
             <div id="pdf-status" role="status" aria-live="polite">
                 <p id="pdf-message">Loading PDF…</p>
                 <button id="pdf-retry" type="button">Retry</button>
+                $signInButton
             </div>
             <div id="pdf-container"></div>
             <script>
                 window.WKPdfViewer = (function() {
                     var status = document.getElementById('pdf-status');
                     var message = document.getElementById('pdf-message');
+                    var signIn = document.getElementById('pdf-sign-in');
                     var loaded = false;
                     var pageFailed = false;
                     var reports = Promise.resolve();
@@ -81,8 +93,9 @@ fun generatePdfRendererHtml(pdfSourceToken: String): String {
                     }
 
                     function showError(err) {
-                        message.textContent = 'Unable to load this PDF. Check your connection or sign in, then try again.';
+                        message.textContent = 'Unable to load this PDF.';
                         status.hidden = false;
+                        if (signIn) signIn.hidden = false;
                         report(err && err.status === 401 ? 'authentication' : 'error');
                     }
 
@@ -92,6 +105,9 @@ fun generatePdfRendererHtml(pdfSourceToken: String): String {
 
                     document.getElementById('pdf-retry').onclick = function() {
                         report('retry');
+                    };
+                    if (signIn) signIn.onclick = function() {
+                        report('$PDF_SIGN_IN_EVENT');
                     };
                     window.addEventListener('error', function(event) {
                         if (event.target === window || event.target.tagName === 'SCRIPT') {

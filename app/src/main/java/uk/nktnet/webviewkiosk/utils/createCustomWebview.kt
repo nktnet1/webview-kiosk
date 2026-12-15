@@ -85,6 +85,7 @@ import uk.nktnet.webviewkiosk.utils.webview.blockedPageHtml
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handleMutualTlsRequest
+import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 import uk.nktnet.webviewkiosk.utils.webview.handlers.cancelPdfSourceRequests
 import uk.nktnet.webviewkiosk.utils.webview.handlers.handleDownloadPrompt
 import uk.nktnet.webviewkiosk.utils.webview.handlers.handleGeolocationRequest
@@ -297,6 +298,8 @@ data class WebViewConfig(
     val onLinkLongClick: (url: String) -> Unit,
     val onImageLongClick: (url: String) -> Unit,
     val onPdfUrlRequested: (webView: WebView, url: String) -> Unit,
+    val onPdfSignInStarted: (url: String) -> Unit,
+    val isPdfSignInActive: () -> Boolean,
     val onRenderProcessGone: () -> Unit,
     val onMainFrameLoadFinished: (webView: WebView) -> Unit = {},
     val canRecordHistory: () -> Boolean = { true },
@@ -1192,6 +1195,28 @@ fun createCustomWebview(
                                                                         this@apply,
                                                                         targetUrl,
                                                                     )
+                                                            PDF_SIGN_IN_EVENT -> {
+                                                                if (
+                                                                    isPdfSourceNavigation(
+                                                                        token,
+                                                                        this@apply
+                                                                            .url,
+                                                                    )
+                                                                ) {
+                                                                    handleUrlLoading(
+                                                                        view =
+                                                                            this@apply,
+                                                                        requestUrl =
+                                                                            sourceUrl,
+                                                                        isMainFrame =
+                                                                            true,
+                                                                        method =
+                                                                            "GET",
+                                                                        openPdfSignIn =
+                                                                            true,
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1393,6 +1418,7 @@ fun createCustomWebview(
                                 isRedirect: Boolean? = null,
                                 method: String? = null,
                                 requestHeaders: Map<String, String> = emptyMap(),
+                                openPdfSignIn: Boolean = false,
                             ): Boolean {
                                 if (!navigation.isActive()) {
                                     return true
@@ -1493,6 +1519,14 @@ fun createCustomWebview(
                                     return true
                                 }
 
+                                if (openPdfSignIn) {
+                                    if (schemeType == SchemeType.WEB) {
+                                        config.onPdfSignInStarted(navigationUrl)
+                                        loadUrl(navigationUrl)
+                                    }
+                                    return true
+                                }
+
                                 if (schemeType == SchemeType.OTHER) {
                                     if (userSettings.allowOtherUrlSchemes) {
                                         handleExternalSchemeUrl(
@@ -1506,6 +1540,7 @@ fun createCustomWebview(
                                 if (
                                     isMainFrame &&
                                         view != null &&
+                                        !config.isPdfSignInActive() &&
                                         userSettings.supportPdfRendering &&
                                         PdfJsManager.areAssetsReady(context) &&
                                         isWebPdf(navigationUrl, null, null) &&

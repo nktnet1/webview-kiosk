@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.utils.webview.html
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -7,6 +8,18 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class GeneratePdfRendererHtmlTest {
+    @Test
+    fun exposesSignInAfterRemotePdfFailure() {
+        val html = generatePdfRendererHtml("test-token", showSignIn = true)
+
+        assertTrue(html.contains("""id="pdf-sign-in" type="button" hidden"""))
+        assertTrue(html.contains("if (signIn) signIn.hidden = false;"))
+        assertTrue(html.contains("report('sign-in');"))
+        assertFalse(
+            generatePdfRendererHtml("test-token").contains("Open sign-in page"),
+        )
+    }
+
     @Test
     fun rendersTransparentPdfPageMarginsOnWhiteCanvas() {
         val html = generatePdfRendererHtml("test-token")
