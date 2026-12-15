@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -185,7 +186,7 @@ private fun RequireAuthentication(
         // A session can be renewed while the result stays successful.
         var remaining = AuthenticationManager.settingsSessionRemainingMillis()
         while (remaining > 0) {
-            delay(remaining)
+            delay(remaining.milliseconds)
             remaining = AuthenticationManager.settingsSessionRemainingMillis()
         }
         when (AuthenticationManager.promptResults.value) {
