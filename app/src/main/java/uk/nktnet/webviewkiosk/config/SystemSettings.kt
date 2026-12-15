@@ -98,8 +98,6 @@ class SystemSettings(val context: Context) {
             }
         }
 
-    var isFreshLaunch by mutableStateOf(true)
-
     var urlBeforeNavigation by mutableStateOf("")
     var urlBeingHandled by mutableStateOf("")
 

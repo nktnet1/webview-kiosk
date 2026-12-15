@@ -157,6 +157,14 @@ class MainActivityWebViewRefreshTest {
             ContentBlockingService(store, KotlinFilterEngine()) { it.run() }
         blockingSettings = blocker.bindSettings(context)
         blockerField.set(null, blocker)
+        launchMainActivity()
+        // Robolectric never delivers completion for the fixture's about:blank
+        // home URL. End that placeholder load before each navigation assertion.
+        webView().stopLoading()
+        frames()
+    }
+
+    private fun launchMainActivity() {
         activityController =
             Robolectric.buildActivity(MainActivity::class.java).create()
         activity = activityController.get()
@@ -170,10 +178,6 @@ class MainActivityWebViewRefreshTest {
         awaitCondition {
             WebViewStartup.ready.value && mountedWebViews().size == 1
         }
-        // Robolectric never delivers completion for the fixture's about:blank
-        // home URL. End that placeholder load before each navigation assertion.
-        webView().stopLoading()
-        frames()
     }
 
     @After
@@ -1670,6 +1674,84 @@ class MainActivityWebViewRefreshTest {
         )
         assertEquals(url, shadowOf(after).lastLoadedUrl)
         assertEquals("", SystemSettings(activity).intentUrl)
+    }
+
+    @Test
+    fun androidHomeClearsHistoryOnlyWhenClearHistoryOnHomeIsEnabled() {
+        val settings = UserSettings(activity)
+        val history = SystemSettings(activity)
+        val pages =
+            listOf(
+                HistoryEntry(url = "https://example.invalid/private"),
+                HistoryEntry(url = "https://example.invalid/previous"),
+            )
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+
+        for (clearOnHome in listOf(false, true)) {
+            settings.clearHistoryOnHome = clearOnHome
+            history.historyStack = pages
+            history.historyIndex = pages.lastIndex
+            val before = webView()
+
+            activityController.newIntent(home)
+            frames()
+
+            val after = webView()
+            assertNotSame(before, after)
+            assertEquals(settings.homeUrl, shadowOf(after).lastLoadedUrl)
+            assertEquals(
+                if (clearOnHome) {
+                    emptyList()
+                } else {
+                    pages
+                },
+                history.historyStack,
+            )
+        }
+    }
+
+    @Test
+    fun resetOnLaunchPreservesHistoryWhenReturningToTheWebView() {
+        UserSettings(activity).resetOnLaunch = true
+        val history = SystemSettings(activity)
+        val pages =
+            listOf(
+                HistoryEntry(url = "https://example.invalid/one"),
+                HistoryEntry(url = "https://example.invalid/two"),
+            )
+        history.historyStack = pages
+        history.historyIndex = pages.lastIndex
+        val before = webView()
+
+        navigateToWebViewScreen(controller())
+        frames()
+
+        val after = webView()
+        assertNotSame(before, after)
+        assertEquals(pages.last().url, shadowOf(after).lastLoadedUrl)
+        assertEquals(pages, history.historyStack)
+        assertEquals(pages.lastIndex, history.historyIndex)
+    }
+
+    @Test
+    fun resetOnLaunchClearsHistoryAndOpensHomeAfterClosingAndReopening() {
+        val settings = UserSettings(activity).apply { resetOnLaunch = true }
+        val history = SystemSettings(activity)
+        history.historyStack =
+            listOf(HistoryEntry(url = "https://example.invalid/previous"))
+        history.historyIndex = 0
+
+        activityController.pause().stop().destroy()
+        view.disposeComposition()
+        recomposer.cancel()
+        scope.cancel()
+        clock = BroadcastFrameClock()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
+        frameNanos = 0L
+        launchMainActivity()
+
+        assertEquals(settings.homeUrl, shadowOf(webView()).lastLoadedUrl)
+        assertTrue(history.historyStack.isEmpty())
     }
 
     @Test

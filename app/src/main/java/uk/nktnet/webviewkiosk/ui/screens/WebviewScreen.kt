@@ -743,20 +743,12 @@ fun WebviewScreen(navController: NavController) {
             key(webView) {
                 AndroidView(
                     factory = { ctx ->
-                        var initialUrl = pendingResetHomeUrl ?: lastVisitedUrl
-
-                        if (pendingResetHomeUrl != null) {
-                            pendingResetHomeUrl = null
-                        } else if (systemSettings.intentUrl.isNotEmpty()) {
-                            initialUrl = systemSettings.intentUrl
-                            systemSettings.intentUrl = ""
-                        } else if (systemSettings.isFreshLaunch) {
-                            systemSettings.isFreshLaunch = false
-                            if (userSettings.resetOnLaunch) {
-                                initialUrl = userSettings.homeUrl
-                                systemSettings.history.enqueueClearAll()
-                            }
-                        }
+                        val initialUrl =
+                            pendingResetHomeUrl
+                                ?: (activity as? MainActivity)
+                                    ?.consumeWebViewStartUrl()
+                                ?: lastVisitedUrl
+                        pendingResetHomeUrl = null
 
                         urlBarText = urlBarText.copy(text = initialUrl)
 
