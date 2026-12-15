@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.File
 import java.lang.reflect.Modifier
@@ -15,9 +17,56 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.xmlpull.v1.XmlPullParser
 
 @RunWith(RobolectricTestRunner::class)
 class ManifestComponentsTest {
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.S])
+    fun applicationOptsOutOfAndroidBackup() {
+        val flags = RuntimeEnvironment.getApplication().applicationInfo.flags
+        assertEquals(0, flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.S])
+    fun deviceTransferExcludesAllAppDataDomains() {
+        val resources = RuntimeEnvironment.getApplication().resources
+        val excludedDomains = buildSet {
+            resources.getXml(R.xml.data_extraction_rules).use { xml ->
+                var inDeviceTransfer = false
+                while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                    if (xml.eventType != XmlPullParser.START_TAG) {
+                        continue
+                    }
+                    if (xml.depth == 2) {
+                        inDeviceTransfer = xml.name == "device-transfer"
+                    }
+                    if (inDeviceTransfer && xml.depth == 3) {
+                        assertEquals("exclude", xml.name)
+                        assertEquals(".", xml.getAttributeValue(null, "path"))
+                        add(xml.getAttributeValue(null, "domain"))
+                    }
+                }
+            }
+        }
+        assertEquals(
+            setOf(
+                "root",
+                "file",
+                "database",
+                "sharedpref",
+                "external",
+                "device_root",
+                "device_file",
+                "device_database",
+                "device_sharedpref",
+            ),
+            excludedDomains,
+        )
+    }
+
     @Test
     fun registeredKioskActivitiesArePublicConcreteActivityClasses() {
         val context = RuntimeEnvironment.getApplication()

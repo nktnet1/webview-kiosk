@@ -10,12 +10,17 @@ the <span className="inline-flex">(<EllipsisVertical />)</span> icon.
 
 ## 1. Backups & Restore [#backups-and-restore]
 
-When selecting `Export`, a dialog will appear showing all user settings encoded
+Android system backups and device-to-device transfers exclude this app's data.
+Use the app's export and import actions to move user settings between devices.
+
+When selecting `Export`, a dialog will appear showing your user settings encoded
 as either `Base64` or raw `JSON`. You can either copy the text in your desired
 format or save it to a file on your device.
 
 To import your user settings, simply paste the copied text into the `Import`
 input field (or load from a file) under the same format you exported with.
+Enter the custom authentication password and MQTT password again on the
+destination device if you use those settings.
 
 Content-blocking exports include the enabled setting, but not filter list
 subscriptions or custom filter contents. Add those lists again after importing
