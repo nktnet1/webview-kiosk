@@ -22,6 +22,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -75,7 +77,10 @@ fun RequireAuthWrapper(
                 Context.MODE_PRIVATE,
             )
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT) {
+            if (
+                key == null ||
+                    key == UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT
+            ) {
                 refreshRequirement()
             }
         }
@@ -173,22 +178,24 @@ private fun RequireAuthentication(
         authenticationResult,
         hasValidSession,
     ) {
-        val currentResult = AuthenticationManager.promptResults.value
         if (
-            lifecycleOwner.lifecycle.currentState.isAtLeast(
-                Lifecycle.State.STARTED,
-            ) &&
-                !AuthenticationManager.hasValidSession() &&
-                (currentResult ==
-                    AuthenticationManager.AuthenticationResult.Loading ||
-                    currentResult ==
-                        AuthenticationManager.AuthenticationResult
-                            .AuthenticationSuccess ||
-                    currentResult ==
-                        AuthenticationManager.AuthenticationResult
-                            .AuthenticationNotSet)
+            !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         ) {
-            showAuthPrompt(context)
+            return@LaunchedEffect
+        }
+        // A session can be renewed while the result stays successful.
+        var remaining = AuthenticationManager.settingsSessionRemainingMillis()
+        while (remaining > 0) {
+            delay(remaining.milliseconds)
+            remaining = AuthenticationManager.settingsSessionRemainingMillis()
+        }
+        when (AuthenticationManager.promptResults.value) {
+            AuthenticationManager.AuthenticationResult.Loading ->
+                showAuthPrompt(context)
+            AuthenticationManager.AuthenticationResult.AuthenticationSuccess,
+            AuthenticationManager.AuthenticationResult.AuthenticationNotSet ->
+                AuthenticationManager.expireSettingsSessionIfNeeded()
+            else -> Unit
         }
     }
 

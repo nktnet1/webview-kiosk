@@ -7,7 +7,9 @@ import androidx.core.net.toUri
 import java.io.ByteArrayInputStream
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import uk.nktnet.webviewkiosk.adblock.BlockingResponse
+import uk.nktnet.webviewkiosk.adblock.parseSourceUrl
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
 
 /**
  * Native request headers supply resource/initiator facts when available. The current
@@ -78,7 +80,8 @@ internal object WebViewBlocker {
         service: ContentBlockingService,
     ): String {
         if (
-            '?' !in url ||
+            !service.hasActiveRules ||
+                '?' !in url ||
                 !method.equals("GET", true) ||
                 !isFilterableUrl(url) ||
                 shouldBlockDocument(url, method, service)
@@ -95,7 +98,7 @@ internal object WebViewBlocker {
         method: String,
         service: ContentBlockingService,
     ): BlockingResponse {
-        if (!isFilterableUrl(url)) {
+        if (!service.hasActiveRules || !isFilterableUrl(url)) {
             return BlockingResponse.ALLOW
         }
         if (isMainFrame) {
@@ -161,7 +164,7 @@ internal object WebViewBlocker {
                     source.scheme.equals("content", true)) -> value
             source.isHierarchical &&
                 !source.encodedAuthority.isNullOrEmpty() &&
-                value.toHttpUrlOrNull() != null -> value
+                parseSourceUrl(value) != null -> value
             else -> ""
         }
     }
@@ -174,6 +177,9 @@ internal object WebViewBlocker {
                 "<h1>Access Blocked</h1><p>URL matches a content blocking filter</p>"
         },
     ): WebResourceResponse? {
+        if (!service.hasActiveRules) {
+            return null
+        }
         val response =
             responseFor(
                 request.url.toString(),
@@ -186,17 +192,7 @@ internal object WebViewBlocker {
             return null
         }
         if (request.isForMainFrame) {
-            return WebResourceResponse(
-                "text/html",
-                "UTF-8",
-                403,
-                "Forbidden",
-                mapOf(
-                    "Cache-Control" to "no-store",
-                    "X-Content-Type-Options" to "nosniff",
-                ),
-                blockedDocumentHtml(request.url.toString()).byteInputStream(),
-            )
+            return blockedPageResponse(blockedDocumentHtml(request.url.toString()))
         }
         val type =
             response.mimeType

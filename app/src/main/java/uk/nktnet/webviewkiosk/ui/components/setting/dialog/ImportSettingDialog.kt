@@ -112,6 +112,9 @@ fun ImportSettingsDialog(
     }
 
     fun applyImport(text: String, tab: ImportTab) {
+        if (!AuthenticationManager.canSaveSettings(userSettings)) {
+            return
+        }
         val success =
             if (tab == ImportTab.Base64) {
                 userSettings.importBase64(text)
@@ -280,17 +283,24 @@ fun ImportSettingsDialog(
                         }
                         IconButton(
                             enabled = pendingRequest.value == null,
-                            onClick = {
-                                scope.launch {
-                                    val clipEntry = clipboard.getClipEntry()
-                                    importText =
-                                        clipEntry
-                                            ?.clipData
-                                            ?.getItemAt(0)
-                                            ?.text
-                                            ?.toString() ?: ""
-                                }
-                            },
+                            onClick = submit@{
+                                    if (
+                                        !AuthenticationManager.canSaveSettings(
+                                            userSettings,
+                                        )
+                                    ) {
+                                        return@submit
+                                    }
+                                    scope.launch {
+                                        val clipEntry = clipboard.getClipEntry()
+                                        importText =
+                                            clipEntry
+                                                ?.clipData
+                                                ?.getItemAt(0)
+                                                ?.text
+                                                ?.toString() ?: ""
+                                    }
+                                },
                         ) {
                             Icon(
                                 painter =

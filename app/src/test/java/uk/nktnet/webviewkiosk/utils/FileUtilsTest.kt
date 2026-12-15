@@ -1,6 +1,14 @@
 package uk.nktnet.webviewkiosk.utils
 
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -26,6 +34,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowContentResolver
 import uk.nktnet.webviewkiosk.testing.ShadowOsWithRename
 
 @RunWith(RobolectricTestRunner::class)
@@ -241,6 +250,112 @@ class FileUtilsTest {
                 destination.listFiles().orEmpty().toList(),
             )
         }
+
+    @Test
+    @Config(shadows = [ShadowOsWithRename::class])
+    fun openingADocumentAndUploadingItUseTheProvidersDisplayName() = runBlocking {
+        val source = temporaryFolder.newFile().apply { writeText("%PDF-1.7") }
+        val destination = temporaryFolder.newFolder()
+        val context = RuntimeEnvironment.getApplication()
+        val displayName = "Quarterly report #2.pdf"
+        val uri = registerDocument(source, displayName)
+        val openIntent =
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf")
+        val attachment = requireNotNull(handleMainIntent(openIntent).uploadUri)
+
+        val opened = saveContentIntentToFile(context, attachment, destination)
+        val uploaded = uploadFile(context, uri, destination) {}
+
+        for (file in listOf(opened, uploaded)) {
+            assertEquals(displayName, file.getDisplayName())
+            assertArrayEquals(source.readBytes(), file.readBytes())
+        }
+        assertEquals(2, setOf(opened, uploaded).size)
+        assertEquals(setOf(opened, uploaded), listLocalFiles(destination).toSet())
+    }
+
+    @Test
+    @Config(shadows = [ShadowOsWithRename::class])
+    fun importFallsBackToASafeNameAndMimeExtensionWhenDisplayNameIsUnusable() =
+        runBlocking {
+            val source = temporaryFolder.newFile().apply { writeText("%PDF-1.7") }
+            val destination = temporaryFolder.newFolder()
+            val context = RuntimeEnvironment.getApplication()
+            val uri = registerDocument(source, "folder/report.pdf")
+
+            val imported = saveContentIntentToFile(context, uri, destination)
+
+            assertEquals("42.pdf", imported.getDisplayName())
+            assertEquals(
+                destination.canonicalFile,
+                imported.canonicalFile.parentFile,
+            )
+            assertArrayEquals(source.readBytes(), imported.readBytes())
+        }
+
+    private fun registerDocument(source: File, displayName: String): Uri {
+        val context = RuntimeEnvironment.getApplication()
+        val authority = "kiosk.test.documents"
+        val provider =
+            object : ContentProvider() {
+                override fun onCreate() = true
+
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor {
+                    val columns =
+                        projection
+                            ?: arrayOf(
+                                OpenableColumns.DISPLAY_NAME,
+                                OpenableColumns.SIZE,
+                            )
+                    val values = columns.map { column ->
+                        when (column) {
+                            OpenableColumns.DISPLAY_NAME -> displayName
+                            OpenableColumns.SIZE -> source.length()
+                            else -> null
+                        }
+                    }
+                    return MatrixCursor(columns).apply { addRow(values) }
+                }
+
+                override fun getType(uri: Uri) = "application/pdf"
+
+                override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+                    ParcelFileDescriptor.open(
+                        source,
+                        ParcelFileDescriptor.MODE_READ_ONLY,
+                    )
+
+                override fun delete(
+                    uri: Uri,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ) = 0
+
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ) = 0
+            }
+        provider.attachInfo(
+            context,
+            ProviderInfo().apply {
+                this.authority = authority
+                packageName = context.packageName
+            },
+        )
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+        return Uri.parse("content://$authority/document/primary%3ADownload%2F42")
+    }
 
     @Test
     @Config(shadows = [ShadowOsWithRename::class])

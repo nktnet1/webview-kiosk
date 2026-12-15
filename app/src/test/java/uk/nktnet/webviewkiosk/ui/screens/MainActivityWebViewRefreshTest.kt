@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Insets
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
@@ -63,6 +65,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowWebView
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
@@ -80,6 +84,7 @@ import uk.nktnet.webviewkiosk.config.historyIndex
 import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.ImmersiveModeOption
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
+import uk.nktnet.webviewkiosk.config.option.RefreshOnNetworkAvailableOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
@@ -91,6 +96,7 @@ import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
+import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 
 /** Exercises the real MainActivity -> SetupNavHost -> WebviewScreen refresh path. */
 @Suppress("UsePropertyAccessSyntax")
@@ -157,6 +163,14 @@ class MainActivityWebViewRefreshTest {
             ContentBlockingService(store, KotlinFilterEngine()) { it.run() }
         blockingSettings = blocker.bindSettings(context)
         blockerField.set(null, blocker)
+        launchMainActivity()
+        // Robolectric never delivers completion for the fixture's about:blank
+        // home URL. End that placeholder load before each navigation assertion.
+        webView().stopLoading()
+        frames()
+    }
+
+    private fun launchMainActivity() {
         activityController =
             Robolectric.buildActivity(MainActivity::class.java).create()
         activity = activityController.get()
@@ -170,10 +184,6 @@ class MainActivityWebViewRefreshTest {
         awaitCondition {
             WebViewStartup.ready.value && mountedWebViews().size == 1
         }
-        // Robolectric never delivers completion for the fixture's about:blank
-        // home URL. End that placeholder load before each navigation assertion.
-        webView().stopLoading()
-        frames()
     }
 
     @After
@@ -1122,6 +1132,79 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Test
+    fun lanReconnectionHonorsTheAutomaticRefreshPolicyWithManualRefreshDisabled() {
+        val settings = UserSettings(activity).apply { allowRefresh = false }
+        val webView = webView()
+        val url = "http://192.168.10.15/signage"
+        val connectivity =
+            activity.applicationContext.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+        val callback = shadowOf(connectivity).networkCallbacks.single()
+        connectivity.activeNetwork?.let(callback::onLost)
+        frames()
+        val lan = ShadowNetwork.newInstance(101)
+        val localOnly = ShadowNetworkCapabilities.newInstance()
+        shadowOf(localOnly).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+
+        for (policy in RefreshOnNetworkAvailableOption.entries) {
+            settings.refreshOnNetworkAvailable = policy
+            loadWithMarker(webView, url)
+            callback.onAvailable(lan)
+            callback.onCapabilitiesChanged(lan, localOnly)
+            frames()
+
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertLoadMarker(
+                webView,
+                expected = policy != RefreshOnNetworkAvailableOption.ALWAYS,
+            )
+            callback.onLost(lan)
+            frames()
+        }
+    }
+
+    @Test
+    fun upstreamInternetRecoveryRetriesAnErroredPageOnTheSameNetwork() {
+        UserSettings(activity).apply {
+            allowRefresh = false
+            refreshOnNetworkAvailable = RefreshOnNetworkAvailableOption.ON_PAGE_ERROR
+        }
+        val webView = webView()
+        val url = "https://example.invalid/signage"
+        val connectivity =
+            activity.applicationContext.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+        val callback = shadowOf(connectivity).networkCallbacks.single()
+        val network = connectivity.activeNetwork ?: ShadowNetwork.newInstance(102)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        val shadow = shadowOf(capabilities)
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        frames()
+
+        shadow.removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        loadWithMarker(webView, url)
+        webView.webViewClient.onReceivedHttpError(
+            webView,
+            documentRequest(url),
+            httpError(503),
+        )
+        frames()
+        assertLoadMarker(webView, expected = true)
+
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        frames()
+
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        assertLoadMarker(webView, expected = false)
+    }
+
+    @Test
     fun navigationAndLeavingTheWebViewCancelServerErrorRetries() {
         UserSettings(activity).refreshOnLoadingErrorIntervalSeconds = 5
         val webView = webView()
@@ -1408,6 +1491,46 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Test
+    fun nativeMainFrameRequestsApplyTheWebsiteBlacklistAndWhitelist() {
+        val settings = UserSettings(activity)
+        settings.websiteBlacklist = """^https://forms\.example/"""
+        settings.websiteWhitelist = """^https://forms\.example/allowed$"""
+        navigateToWebViewScreen(controller())
+        frames()
+        val webView = webView()
+        val client = webView.webViewClient
+        val blocked = "https://forms.example/submit"
+
+        val response =
+            requireNotNull(
+                client.shouldInterceptRequest(
+                    webView,
+                    documentRequest(blocked, method = "POST"),
+                ),
+            )
+        assertEquals(403, response.statusCode)
+        assertEquals("no-store", response.responseHeaders["Cache-Control"])
+        assertTrue(
+            response.data
+                .bufferedReader()
+                .use { it.readText() }
+                .contains("URL matches blacklist"),
+        )
+        assertNull(
+            client.shouldInterceptRequest(
+                webView,
+                documentRequest("https://forms.example/allowed", method = "POST"),
+            ),
+        )
+        assertNull(
+            client.shouldInterceptRequest(
+                webView,
+                documentRequest(blocked, mainFrame = false),
+            ),
+        )
+    }
+
+    @Test
     fun nativeDocumentBlockingRespectsSilentActionAndGlobalDisable() {
         documentRules($$"||blocked.example^$document")
         val webView = webView()
@@ -1535,21 +1658,7 @@ class MainActivityWebViewRefreshTest {
         documentRules($$"*$removeparam=track")
         // Only routing is exercised here: JavaScript stays disabled. The real
         // source fetch and redirect URLs are covered by the HTTP server tests.
-        val assets = java.io.File(activity.filesDir, Constants.PDF_JS_ASSETS_DIR)
-        assets.mkdirs()
-        val version =
-            PdfJsManager::class
-                .java
-                .getDeclaredField("PDF_JS_VERSION")
-                .apply { isAccessible = true }
-                .get(null) as String
-        java.io.File(assets, ".version").writeText(version)
-        listOf("pdf.mjs", "pdf.worker.mjs").forEach {
-            java.io.File(assets, it).writeText("// Routing test fixture")
-        }
-        UserSettings(activity).supportPdfRendering = true
-        assertTrue(PdfJsManager.areAssetsReady(activity))
-        frames()
+        enablePdfRendering()
         val url = "https://site.example/report.pdf?track=1&id=2"
         activityController.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         frames()
@@ -1570,6 +1679,81 @@ class MainActivityWebViewRefreshTest {
                 .data
                 .contains("Access Blocked"),
         )
+    }
+
+    @Test
+    fun pdfSignInUsesNormalNavigationAndCanRetryWithManualRefreshOff() {
+        documentRules($$"||blocked.example^$doc")
+        enablePdfRendering()
+        UserSettings(activity).allowRefresh = false
+        val url = "https://site.example/report.pdf"
+        activityController.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        frames()
+        val webView = webView()
+        val shadow = shadowOf(webView)
+        val viewer = Uri.parse(shadow.lastLoadDataWithBaseURL.baseUrl)
+        val token = requireNotNull(viewer.getQueryParameter("wk_pdf_token"))
+        val eventUrl =
+            "${Constants.PDF_JS_ASSETS_DUMMY_URL}/pdf_status?wk_pdf_token=$token&event=$PDF_SIGN_IN_EVENT"
+        val client = webView.webViewClient
+
+        val signIn =
+            client.shouldInterceptRequest(
+                webView,
+                documentRequest(eventUrl, mainFrame = false),
+            )
+        assertEquals(200, signIn?.statusCode)
+        frames()
+
+        assertEquals(url, shadow.lastLoadedUrl)
+        assertNull(webView.getTag(R.id.pdf_source_token))
+        assertTrue(
+            client.shouldOverrideUrlLoading(
+                webView,
+                documentRequest("https://blocked.example/login", redirect = true),
+            ),
+        )
+        assertFalse(
+            client.shouldOverrideUrlLoading(
+                webView,
+                documentRequest("https://signin.example/login.pdf", redirect = true),
+            ),
+        )
+
+        val retryLabel = activity.getString(R.string.ui_retry_pdf)
+        val retryButton =
+            (view.getChildAt(0) as ViewRootForTest)
+                .semanticsOwner
+                .getAllSemanticsNodes(mergingEnabled = true)
+                .first { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any {
+                        it.text == retryLabel
+                    } == true
+                }
+        assertTrue(retryButton.config[SemanticsActions.OnClick].action!!.invoke())
+        frames()
+
+        val retried = Uri.parse(shadow.lastLoadDataWithBaseURL.baseUrl)
+        assertEquals(url, retried.getQueryParameter("wk_pdf_url"))
+        assertTrue(retried.getQueryParameter("wk_pdf_token") != token)
+    }
+
+    private fun enablePdfRendering() {
+        val assets = java.io.File(activity.filesDir, Constants.PDF_JS_ASSETS_DIR)
+        assets.mkdirs()
+        val version =
+            PdfJsManager::class
+                .java
+                .getDeclaredField("PDF_JS_VERSION")
+                .apply { isAccessible = true }
+                .get(null) as String
+        java.io.File(assets, ".version").writeText(version)
+        listOf("pdf.mjs", "pdf.worker.mjs").forEach {
+            java.io.File(assets, it).writeText("// Routing test fixture")
+        }
+        UserSettings(activity).supportPdfRendering = true
+        assertTrue(PdfJsManager.areAssetsReady(activity))
+        frames()
     }
 
     private fun documentRules(text: String) {
@@ -1630,6 +1814,84 @@ class MainActivityWebViewRefreshTest {
         )
         assertEquals(url, shadowOf(after).lastLoadedUrl)
         assertEquals("", SystemSettings(activity).intentUrl)
+    }
+
+    @Test
+    fun androidHomeClearsHistoryOnlyWhenClearHistoryOnHomeIsEnabled() {
+        val settings = UserSettings(activity)
+        val history = SystemSettings(activity)
+        val pages =
+            listOf(
+                HistoryEntry(url = "https://example.invalid/private"),
+                HistoryEntry(url = "https://example.invalid/previous"),
+            )
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+
+        for (clearOnHome in listOf(false, true)) {
+            settings.clearHistoryOnHome = clearOnHome
+            history.historyStack = pages
+            history.historyIndex = pages.lastIndex
+            val before = webView()
+
+            activityController.newIntent(home)
+            frames()
+
+            val after = webView()
+            assertNotSame(before, after)
+            assertEquals(settings.homeUrl, shadowOf(after).lastLoadedUrl)
+            assertEquals(
+                if (clearOnHome) {
+                    emptyList()
+                } else {
+                    pages
+                },
+                history.historyStack,
+            )
+        }
+    }
+
+    @Test
+    fun resetOnLaunchPreservesHistoryWhenReturningToTheWebView() {
+        UserSettings(activity).resetOnLaunch = true
+        val history = SystemSettings(activity)
+        val pages =
+            listOf(
+                HistoryEntry(url = "https://example.invalid/one"),
+                HistoryEntry(url = "https://example.invalid/two"),
+            )
+        history.historyStack = pages
+        history.historyIndex = pages.lastIndex
+        val before = webView()
+
+        navigateToWebViewScreen(controller())
+        frames()
+
+        val after = webView()
+        assertNotSame(before, after)
+        assertEquals(pages.last().url, shadowOf(after).lastLoadedUrl)
+        assertEquals(pages, history.historyStack)
+        assertEquals(pages.lastIndex, history.historyIndex)
+    }
+
+    @Test
+    fun resetOnLaunchClearsHistoryAndOpensHomeAfterClosingAndReopening() {
+        val settings = UserSettings(activity).apply { resetOnLaunch = true }
+        val history = SystemSettings(activity)
+        history.historyStack =
+            listOf(HistoryEntry(url = "https://example.invalid/previous"))
+        history.historyIndex = 0
+
+        activityController.pause().stop().destroy()
+        view.disposeComposition()
+        recomposer.cancel()
+        scope.cancel()
+        clock = BroadcastFrameClock()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
+        frameNanos = 0L
+        launchMainActivity()
+
+        assertEquals(settings.homeUrl, shadowOf(webView()).lastLoadedUrl)
+        assertTrue(history.historyStack.isEmpty())
     }
 
     @Test

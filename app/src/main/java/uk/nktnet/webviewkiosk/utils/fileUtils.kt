@@ -2,7 +2,6 @@ package uk.nktnet.webviewkiosk.utils
 
 import android.content.ContentResolver
 import android.content.Context
-import android.database.Cursor
 import android.net.Uri
 import android.os.Environment
 import android.provider.OpenableColumns
@@ -21,6 +20,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -220,25 +220,46 @@ fun listLocalFiles(dir: File): List<File> {
 }
 
 fun getFileNameFromUri(context: Context, uri: Uri): String {
-    var name: String? = null
-    val cursor: Cursor? =
-        context.contentResolver.query(
-            uri,
-            null,
-            null,
-            null,
-            null,
-        )
-    cursor?.use {
-        if (it.moveToFirst()) {
-            val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index >= 0) {
-                name = it.getString(index)
+    val displayName =
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            readOptionalFileMetadata {
+                context.contentResolver
+                    .query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )
+                    ?.use { cursor ->
+                        val index =
+                            cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (index >= 0 && cursor.moveToFirst()) {
+                            cursor.getString(index)
+                        } else {
+                            null
+                        }
+                    }
             }
+        } else {
+            null
         }
-    }
-    return name ?: uri.lastPathSegment ?: "uploaded_file"
+    // A document ID in the last URI segment may itself contain a path.
+    return displayName?.takeIf(::isValidLocalFileName)
+        ?: uri.lastPathSegment
+            ?.substringAfterLast('/')
+            ?.takeIf(::isValidLocalFileName)
+        ?: "uploaded_file"
 }
+
+private inline fun <T> readOptionalFileMetadata(read: () -> T?): T? =
+    try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: RuntimeException) {
+        null
+    }
 
 fun generateUuidFileName(originalName: String): String {
     return "${UUID.randomUUID()}|$originalName"
@@ -373,15 +394,25 @@ suspend fun saveContentIntentToFile(
     onProgress: ((Float) -> Unit)? = null,
 ): File =
     importContentFile(context, contentUri, targetDir, onProgress) {
-        var originalName = contentUri.lastPathSegment ?: "uploaded_file"
-        val mimeType = context.contentResolver.getType(contentUri)
-        if (!originalName.contains('.') && mimeType != null) {
-            MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)?.let {
-                originalName += ".$it"
+        val name = getFileNameFromUri(context, contentUri)
+        val extension =
+            if (
+                '.' !in name && contentUri.scheme == ContentResolver.SCHEME_CONTENT
+            ) {
+                readOptionalFileMetadata {
+                    context.contentResolver.getType(contentUri)
+                }
+                    ?.let { mimeType ->
+                        MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
+                    }
+            } else {
+                null
             }
+        if (extension == null) {
+            name
+        } else {
+            "$name.$extension"
         }
-
-        originalName
     }
 
 fun getWebContentFilesDir(context: Context): File {

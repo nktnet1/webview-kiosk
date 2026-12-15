@@ -10,12 +10,17 @@ the <span className="inline-flex">(<EllipsisVertical />)</span> icon.
 
 ## 1. Backups & Restore [#backups-and-restore]
 
-When selecting `Export`, a dialog will appear showing all user settings encoded
+Android system backups and device-to-device transfers exclude this app's data.
+Use the app's export and import actions to move user settings between devices.
+
+When selecting `Export`, a dialog will appear showing your user settings encoded
 as either `Base64` or raw `JSON`. You can either copy the text in your desired
 format or save it to a file on your device.
 
 To import your user settings, simply paste the copied text into the `Import`
 input field (or load from a file) under the same format you exported with.
+Enter the custom authentication password and MQTT password again on the
+destination device if you use those settings.
 
 Content-blocking exports include the enabled setting, but not filter list
 subscriptions or custom filter contents. Add those lists again after importing
@@ -86,7 +91,7 @@ Clear WebView or application data and cache.
 |----------------------------|-------------|
 | Cookies                    | Removes all cookies stored by the WebView, including session cookies. |
 | Cache                      | Clears the WebView's cached files on disk. |
-| Form Data                  | Clears saved form inputs and autofill data in the WebView. |
+| Form Data                  | Dismisses the WebView autocomplete popup and clears its saved form entries on Android 7.1 and earlier. On Android 8 and later, the system Autofill service manages saved entries. |
 | History                    | Clears the WebView's browsing history and session history. |
 | SSL Preferences            | Clears stored SSL certificate decisions and preferences. |
 | Web Storage                | Deletes all HTML5 Web Storage (localStorage, Web SQL, IndexedDB) used by the WebView. |

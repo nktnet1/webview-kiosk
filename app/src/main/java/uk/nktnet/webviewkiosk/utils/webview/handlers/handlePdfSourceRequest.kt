@@ -36,6 +36,7 @@ import uk.nktnet.webviewkiosk.utils.webview.storeWebViewResponseCookies
 private const val PDF_SOURCE_TTL_MS = 24 * 60 * 60 * 1000L
 private const val MAX_REDIRECTS = 5
 private const val MAX_REGISTERED_PDF_SOURCES = 64
+internal const val PDF_SIGN_IN_EVENT = "sign-in"
 
 private class RegisteredPdfSource(
     val url: String,
@@ -102,6 +103,12 @@ private data class PdfAuthScope(val origin: String, val realm: String)
 private data class BasicChallenge(val realm: String, val utf8: Boolean)
 
 private val registeredPdfSources = ConcurrentHashMap<String, RegisteredPdfSource>()
+
+internal fun supportsPdfSignIn(sourceUrl: String): Boolean {
+    val uri = sourceUrl.toUri()
+    return uri.scheme?.lowercase() in setOf("http", "https") &&
+        !uri.isLocalFileLink()
+}
 
 fun registerPdfSource(sourceUrl: String, previousToken: String? = null): String {
     cleanupExpiredPdfSources()
@@ -189,12 +196,28 @@ fun handlePdfSourceRequest(
     return try {
         if (requestUrl.path == "/pdf_status") {
             val event = requestUrl.getQueryParameter("event")
-            if (event !in listOf("loaded", "error", "authentication", "retry")) {
-                return errorResponse(400, "Invalid PDF viewer event")
+            when (event) {
+                PDF_SIGN_IN_EVENT -> {
+                    if (source == null) {
+                        return errorResponse(404, "PDF source expired")
+                    }
+                    if (
+                        request.isForMainFrame ||
+                            request.method != "GET" ||
+                            !supportsPdfSignIn(source.url)
+                    ) {
+                        return errorResponse(400, "Invalid PDF sign-in request")
+                    }
+                }
+                "loaded",
+                "error",
+                "authentication",
+                "retry" -> Unit
+                else -> return errorResponse(400, "Invalid PDF viewer event")
             }
             // The active viewer can still retry after its source registration
             // expires.
-            onViewerEvent(sourceToken, source?.url.orEmpty(), event!!)
+            onViewerEvent(sourceToken, source?.url.orEmpty(), event)
             return errorResponse(200, "OK")
         }
         val sourceUrl =

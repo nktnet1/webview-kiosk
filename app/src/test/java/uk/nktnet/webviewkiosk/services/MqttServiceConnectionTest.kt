@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.services
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
+import android.content.Intent
 import android.content.RestrictionsManager
 import android.os.BatteryManager
 import android.os.Build
@@ -541,6 +542,31 @@ class MqttServiceConnectionTest {
             connection.publications.isEmpty(),
         )
         assertTrue(shadowOf(controller.get()).isForegroundStopped)
+    }
+
+    @Test
+    fun managedMqttDisableDisconnectsAnAlreadyConnectedService() {
+        val connection = connect()
+        val restrictions =
+            context.getSystemService(Context.RESTRICTIONS_SERVICE)
+                as RestrictionsManager
+        @Suppress("UsePropertyAccessSyntax")
+        shadowOf(restrictions)
+            .setApplicationRestrictions(
+                Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) },
+            )
+        try {
+            context.sendBroadcast(
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+                    .setPackage(context.packageName),
+            )
+            awaitCondition { connection.disconnected.count == 0L }
+            awaitCondition { MqttManager.getState() == MqttClientState.DISCONNECTED }
+            assertFalse(settings.mqttEnabled)
+        } finally {
+            @Suppress("UsePropertyAccessSyntax")
+            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        }
     }
 
     @Test

@@ -82,8 +82,10 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewLifetime
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigationSession
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageHtml
+import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handleMutualTlsRequest
+import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 import uk.nktnet.webviewkiosk.utils.webview.handlers.cancelPdfSourceRequests
 import uk.nktnet.webviewkiosk.utils.webview.handlers.handleDownloadPrompt
 import uk.nktnet.webviewkiosk.utils.webview.handlers.handleGeolocationRequest
@@ -296,6 +298,8 @@ data class WebViewConfig(
     val onLinkLongClick: (url: String) -> Unit,
     val onImageLongClick: (url: String) -> Unit,
     val onPdfUrlRequested: (webView: WebView, url: String) -> Unit,
+    val onPdfSignInStarted: (url: String) -> Unit,
+    val isPdfSignInActive: () -> Boolean,
     val onRenderProcessGone: () -> Unit,
     val onMainFrameLoadFinished: (webView: WebView) -> Unit = {},
     val canRecordHistory: () -> Boolean = { true },
@@ -1191,6 +1195,28 @@ fun createCustomWebview(
                                                                         this@apply,
                                                                         targetUrl,
                                                                     )
+                                                            PDF_SIGN_IN_EVENT -> {
+                                                                if (
+                                                                    isPdfSourceNavigation(
+                                                                        token,
+                                                                        this@apply
+                                                                            .url,
+                                                                    )
+                                                                ) {
+                                                                    handleUrlLoading(
+                                                                        view =
+                                                                            this@apply,
+                                                                        requestUrl =
+                                                                            sourceUrl,
+                                                                        isMainFrame =
+                                                                            true,
+                                                                        method =
+                                                                            "GET",
+                                                                        openPdfSignIn =
+                                                                            true,
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1301,7 +1327,12 @@ fun createCustomWebview(
                                         }
 
                                     // Preserve PDF and local-file handling before
-                                    // applying document filters to web requests.
+                                    // checking web requests. POST navigations
+                                    // can reach interception without an override.
+                                    interceptBlockedNavigation(request)?.let {
+                                        return it
+                                    }
+
                                     WebViewBlocker.intercept(
                                             request,
                                             contentBlocker,
@@ -1318,6 +1349,31 @@ fun createCustomWebview(
                                         }
                                 }
                                 return super.shouldInterceptRequest(view, request)
+                            }
+
+                            private fun interceptBlockedNavigation(
+                                request: WebResourceRequest,
+                            ): WebResourceResponse? {
+                                val uri = request.url
+                                if (
+                                    !request.isForMainFrame ||
+                                        (!uri.scheme.equals("http", true) &&
+                                            !uri.scheme.equals("https", true))
+                                ) {
+                                    return null
+                                }
+                                val url = uri.toString()
+                                val cause =
+                                    getBlockInfo(
+                                            url,
+                                            config.blacklistRegexes,
+                                            config.whitelistRegexes,
+                                            userSettings,
+                                        )
+                                        .second ?: return null
+                                return blockedPageResponse(
+                                    blockedPageHtml(userSettings, url, cause),
+                                )
                             }
 
                             override fun shouldOverrideUrlLoading(
@@ -1362,6 +1418,7 @@ fun createCustomWebview(
                                 isRedirect: Boolean? = null,
                                 method: String? = null,
                                 requestHeaders: Map<String, String> = emptyMap(),
+                                openPdfSignIn: Boolean = false,
                             ): Boolean {
                                 if (!navigation.isActive()) {
                                     return true
@@ -1462,6 +1519,14 @@ fun createCustomWebview(
                                     return true
                                 }
 
+                                if (openPdfSignIn) {
+                                    if (schemeType == SchemeType.WEB) {
+                                        config.onPdfSignInStarted(navigationUrl)
+                                        loadUrl(navigationUrl)
+                                    }
+                                    return true
+                                }
+
                                 if (schemeType == SchemeType.OTHER) {
                                     if (userSettings.allowOtherUrlSchemes) {
                                         handleExternalSchemeUrl(
@@ -1475,6 +1540,7 @@ fun createCustomWebview(
                                 if (
                                     isMainFrame &&
                                         view != null &&
+                                        !config.isPdfSignInActive() &&
                                         userSettings.supportPdfRendering &&
                                         PdfJsManager.areAssetsReady(context) &&
                                         isWebPdf(navigationUrl, null, null) &&

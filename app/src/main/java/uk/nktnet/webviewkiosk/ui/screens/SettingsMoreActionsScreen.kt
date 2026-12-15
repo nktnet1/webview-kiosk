@@ -60,6 +60,7 @@ import uk.nktnet.webviewkiosk.utils.openDefaultLauncherSettings
 import uk.nktnet.webviewkiosk.utils.openSettings
 import uk.nktnet.webviewkiosk.utils.openWifiSettings
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
+import uk.nktnet.webviewkiosk.utils.webview.clearWebViewFormData
 
 @Composable
 fun SettingsMoreActionsScreen(navController: NavController) {
@@ -304,13 +305,24 @@ fun SettingsMoreActionsScreen(navController: NavController) {
                     R.string.settings_more_action_clear_form_data,
                     modifier = Modifier.weight(1f),
                 ) {
-                    webView.clearFormData()
-                    ToastManager.show(
-                        context,
-                        context.getString(
-                            R.string.settings_more_action_toast_form_data_cleared,
-                        ),
-                    )
+                    val message =
+                        try {
+                            if (clearWebViewFormData(webView)) {
+                                R.string.settings_more_action_toast_form_data_cleared
+                            } else {
+                                R.string
+                                    .settings_more_action_toast_form_data_managed_by_autofill
+                            }
+                        } catch (error: Exception) {
+                            Log.e(
+                                Constants.APP_SCHEME,
+                                "Failed to clear form data",
+                                error,
+                            )
+                            R.string
+                                .settings_more_action_toast_form_data_clear_failed
+                        }
+                    ToastManager.show(context, context.getString(message))
                 }
                 ActionButton(
                     R.string.settings_more_action_clear_history,

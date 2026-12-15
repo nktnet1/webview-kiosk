@@ -59,11 +59,13 @@ import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.activation.ActivationResult
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.data.ManagementCapabilities
 import uk.nktnet.webviewkiosk.config.data.ManagementOwner
 import uk.nktnet.webviewkiosk.config.data.ManagementUserType
+import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.ui.components.setting.ManagementStatusCard
 import uk.nktnet.webviewkiosk.ui.components.setting.ShizukuActivationSection
@@ -630,6 +632,8 @@ class ManagementSettingsUiTest {
 
     @Test
     fun availableBooleanFieldRetainsItsSaveBehaviour() {
+        UserSettings(controller.get()).settingsAuthRequirement =
+            SettingsAuthRequirementOption.OFF
         var saved: Boolean? = null
         render {
             BooleanSettingFieldItem(

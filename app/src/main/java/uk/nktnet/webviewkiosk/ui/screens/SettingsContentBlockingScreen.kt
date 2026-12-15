@@ -125,6 +125,7 @@ import uk.nktnet.webviewkiosk.blocking.SuggestedFilterLists
 import uk.nktnet.webviewkiosk.blocking.feedback
 import uk.nktnet.webviewkiosk.blocking.filterListFailureMessage
 import uk.nktnet.webviewkiosk.blocking.toFilterListUrlOrNull
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
@@ -159,6 +160,7 @@ private fun List<ImportedFilterList>.hasUrlList(
 @Composable
 fun SettingsContentBlockingScreen(navController: NavController) {
     val context = LocalContext.current
+    val userSettings = remember(context) { UserSettings(context) }
     val store = remember(context) { FilterListStore.get(context) }
     val blocker = remember(context) { ContentBlockingService.get(context) }
     val downloader = remember { SuggestedFilterListDownloader() }
@@ -261,7 +263,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
         onFailure: ((String) -> Unit)? = null,
         block: (FilterListDownloadCancellation?) -> Unit,
     ) {
-        if (working) {
+        if (working || !AuthenticationManager.canSaveSettings(userSettings)) {
             return
         }
         working = true
@@ -372,7 +374,11 @@ fun SettingsContentBlockingScreen(navController: NavController) {
         }
 
     fun toggleList(item: ImportedFilterList, enabled: Boolean) {
-        if (working || item.id in savingSwitchIds) {
+        if (
+            working ||
+                item.id in savingSwitchIds ||
+                !AuthenticationManager.canSaveSettings(userSettings)
+        ) {
             return
         }
         savingSwitchIds += item.id

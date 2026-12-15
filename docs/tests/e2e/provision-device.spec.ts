@@ -107,6 +107,23 @@ test("advanced edits affect the encoded provisioning data", async ({
   ).toBeVisible();
 });
 
+test("the QR installer leaves enterprise Wi-Fi for device setup", async ({
+  page,
+}) => {
+  await expect(page.getByText(/For enterprise Wi-Fi \(EAP\)/)).toBeVisible();
+  await page.getByRole("combobox", { name: "Security type" }).click();
+  await expect(
+    page.getByRole("option", { name: "WPA", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: "EAP", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  const payload = await generatePayload(page);
+  expect(payload["android.app.extra.PROVISIONING_WIFI_SSID"]).toBeUndefined();
+});
+
 test("malformed admin extras do not prevent a safe QR payload", async ({
   page,
 }) => {

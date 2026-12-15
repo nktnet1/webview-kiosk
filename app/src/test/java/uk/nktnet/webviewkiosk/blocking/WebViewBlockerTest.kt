@@ -338,6 +338,97 @@ class WebViewBlockerTest {
     }
 
     @Test
+    fun inactiveRulesSkipRequestMetadataAndReenableRestoresBlocking() {
+        val url = "https://ads.example/pixel"
+        val unreadableHeaders =
+            object : Map<String, String> by emptyMap() {
+                override val entries: Set<Map.Entry<String, String>>
+                    get() =
+                        error("Inactive rules must not examine initiator headers")
+            }
+        val unreadableRequest =
+            object : WebResourceRequest by request(url, "image") {
+                override fun getUrl(): Uri =
+                    error("Inactive rules must not examine request URL")
+
+                override fun getRequestHeaders(): Map<String, String> =
+                    error("Inactive rules must not read request headers")
+            }
+
+        fun assertInactive(blocker: ContentBlockingService) {
+            assertFalse(blocker.hasActiveRules)
+            assertFalse(
+                WebViewBlocker.shouldBlock(
+                    url,
+                    false,
+                    unreadableHeaders,
+                    "GET",
+                    blocker,
+                ),
+            )
+            assertNull(WebViewBlocker.intercept(unreadableRequest, blocker))
+            assertNull(ServiceWorkerBlocker.intercept(unreadableRequest, blocker))
+        }
+
+        service.setEnabled(false)
+        assertInactive(service)
+        service.setEnabled(true)
+        assertTrue(
+            WebViewBlocker.shouldBlock(url, false, emptyMap(), "GET", service),
+        )
+
+        val store = FilterListStore(RuntimeEnvironment.getApplication())
+        store.remove(store.list().map { it.id }.toSet())
+        val unloaded =
+            ContentBlockingService(store, KotlinFilterEngine()) { it.run() }
+        assertInactive(unloaded)
+        unloaded.start()
+        assertInactive(unloaded)
+    }
+
+    @Test
+    fun repeatedInitiatorsKeepExactSourceAndHeaderPrecedence() {
+        val target = "https://ads.example/a.js"
+        val referrer = "https://frame.example:8443/article?next=1#fragment"
+        val origin = "https://bücher.example:8443"
+        val malformed = "https://frame.example:65536/"
+        repeat(100) {
+            assertEquals(
+                referrer,
+                WebViewBlocker.initiator(target, mapOf("Referer" to referrer)),
+            )
+            assertEquals(
+                origin,
+                WebViewBlocker.initiator(
+                    target,
+                    mapOf("Origin" to origin, "Referer" to referrer),
+                ),
+            )
+            assertEquals(
+                "",
+                WebViewBlocker.initiator(
+                    target,
+                    mapOf("Origin" to malformed, "Referer" to referrer),
+                ),
+            )
+            assertEquals(
+                "",
+                WebViewBlocker.initiator(
+                    target,
+                    mapOf("Origin" to "null", "Referer" to referrer),
+                ),
+            )
+            assertEquals(
+                "file:///local.html",
+                WebViewBlocker.initiator(
+                    target,
+                    mapOf("Origin" to "file:///local.html"),
+                ),
+            )
+        }
+    }
+
+    @Test
     fun documentsKeepInternalAssetsAndNonWebSchemesExempt() {
         listOf(
                 "https://appassets.androidplatform.net",

@@ -10,9 +10,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.ui.components.common.DropdownSelector
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
@@ -37,6 +40,8 @@ fun <T> DropdownSettingFieldItem(
     onDialogDismiss: () -> Unit = {},
     itemText: @Composable (T) -> String,
 ) {
+    val context = LocalContext.current
+    val userSettings = remember(context) { UserSettings(context) }
     val canEdit = !restricted && disabledReason == null
     var showDialog by remember { mutableStateOf(false) }
     var value by remember { mutableStateOf(initialValue) }
@@ -78,9 +83,11 @@ fun <T> DropdownSettingFieldItem(
                 if (canEdit && !draftError) {
                     val requestedValue = draftValue
                     val approve = {
-                        value = requestedValue
-                        onSave(requestedValue)
-                        showDialog = false
+                        if (AuthenticationManager.canSaveSettings(userSettings)) {
+                            value = requestedValue
+                            onSave(requestedValue)
+                            showDialog = false
+                        }
                     }
                     if (requestSaveApproval == null) {
                         approve()

@@ -83,11 +83,14 @@ fun CustomAuthPasswordSetting() {
         commit: (() -> Unit)?,
         onApplied: () -> Unit,
     ) {
-        if (commit == null) {
+        if (commit == null || !AuthenticationManager.canSaveSettings(userSettings)) {
             return
         }
 
-        val apply = {
+        val apply = apply@{
+            if (!AuthenticationManager.canSaveSettings(userSettings)) {
+                return@apply
+            }
             if (userSettings.isRestricted(settingKey)) {
                 ToastManager.show(
                     context,

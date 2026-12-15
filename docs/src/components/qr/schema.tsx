@@ -1,7 +1,10 @@
 import * as v from "valibot";
 
 export const DownloadSource = v.picklist(["GitHub", "F-Droid", "IzzyOnDroid"]);
-export const WifiSecurityType = v.picklist(["NONE", "WPA", "WEP", "EAP"]);
+export const WifiSecurityType = v.picklist(
+  ["NONE", "WPA", "WEP"],
+  "For enterprise Wi-Fi (EAP), connect during device setup.",
+);
 
 export const FormSchema = v.object({
   downloadSource: DownloadSource,

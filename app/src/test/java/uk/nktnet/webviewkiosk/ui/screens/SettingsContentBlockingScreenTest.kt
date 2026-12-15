@@ -54,6 +54,8 @@ import uk.nktnet.webviewkiosk.blocking.FilterListDownloadStage
 import uk.nktnet.webviewkiosk.blocking.FilterListStore
 import uk.nktnet.webviewkiosk.blocking.FilterListType
 import uk.nktnet.webviewkiosk.blocking.SuggestedFilterLists
+import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P], qualifiers = "w480dp-h1000dp")
@@ -72,6 +74,8 @@ class SettingsContentBlockingScreenTest {
     @Before
     fun setUp() {
         val context = RuntimeEnvironment.getApplication()
+        UserSettings(context).settingsAuthRequirement =
+            SettingsAuthRequirementOption.OFF
         context
             .getSharedPreferences("content_blocking_lists", 0)
             .edit()

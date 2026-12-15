@@ -1,8 +1,13 @@
 package uk.nktnet.webviewkiosk.managers
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.hivemq.client.mqtt.MqttClient
 import com.hivemq.client.mqtt.MqttClientState
 import com.hivemq.client.mqtt.MqttWebSocketConfig
@@ -40,6 +45,7 @@ import org.json.JSONObject
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.data.SystemInfo
 import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantDiscovery
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
@@ -104,6 +110,23 @@ object MqttManager {
     @Volatile private var client: Mqtt5AsyncClient? = null
     private var configurationError: String? = null
     @Volatile private lateinit var config: MqttConfig
+    @SuppressLint("StaticFieldLeak")
+    @Volatile
+    private var effectiveSettings: UserSettings? = null
+
+    private val enabledListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == UserSettingsKeys.Mqtt.ENABLED) {
+                disconnectIfDisabled()
+            }
+        }
+
+    private val restrictionsReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                disconnectIfDisabled()
+            }
+        }
 
     private val scope = CoroutineScope(Dispatchers.Default)
 
@@ -154,12 +177,49 @@ object MqttManager {
     val debugLogHistory: List<MqttLogEntry>
         get() = synchronized(logHistory) { logHistory.toList() }
 
+    // Keep enforcing managed and local changes when no activity is alive.
+    // Called under the manager lock by updateConfig and connect.
+    private fun observeEnablement(context: Context): UserSettings {
+        val appContext = context.applicationContext
+        effectiveSettings
+            ?.takeIf { it.context === appContext }
+            ?.let {
+                return it
+            }
+        val settings = UserSettings(appContext)
+        ContextCompat.registerReceiver(
+            appContext,
+            restrictionsReceiver,
+            IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        appContext
+            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .registerOnSharedPreferenceChangeListener(enabledListener)
+        effectiveSettings = settings
+        return settings
+    }
+
+    @Synchronized
+    private fun disconnectIfDisabled() {
+        if (client != null && effectiveSettings?.mqttEnabled == false) {
+            disconnect(
+                OutboundDisconnectingEvent.DisconnectCause
+                    .USER_INITIATED_SETTINGS_DISABLED,
+            )
+        }
+    }
+
     @Synchronized
     @SuppressLint("NewApi")
     fun updateConfig(
         context: Context,
         rebuildClient: Boolean = true,
     ) {
+        val userSettings = observeEnablement(context)
+        if (!userSettings.mqttEnabled) {
+            disconnectIfDisabled()
+        }
         val existingClient = client
         if (
             rebuildClient &&
@@ -172,8 +232,6 @@ object MqttManager {
             return
         }
         val systemSettings = SystemSettings(context)
-        val userSettings = UserSettings(context)
-
         config =
             MqttConfig(
                 appInstanceId = systemSettings.appInstanceId,
@@ -546,6 +604,12 @@ object MqttManager {
         onConnected: (() -> Unit)? = null,
         onError: ((String?) -> Unit)? = null,
     ) {
+        if (!observeEnablement(context).mqttEnabled) {
+            disconnectIfDisabled()
+            onError?.invoke("MQTT is not enabled in app settings.")
+            addDebugLog("connect failed", "MQTT is not enabled in settings")
+            return
+        }
         val operation = pendingDisconnect
         if (operation != null) {
             val requestId = disconnectRequestId
@@ -579,7 +643,7 @@ object MqttManager {
         }
         updateConfig(context.applicationContext)
 
-        if (!config.enabled) {
+        if (!config.enabled || effectiveSettings?.mqttEnabled != true) {
             onError?.invoke("MQTT is not enabled in app settings.")
             addDebugLog("connect failed", "MQTT is not enabled in settings")
             return
@@ -1212,7 +1276,12 @@ object MqttManager {
                     // Retained control messages must not execute after a reconnect.
                     if (!publish.isRetain) {
                         when (topic) {
-                            ha.commandTopic -> handleCommandMessage(publish, payload)
+                            ha.commandTopic ->
+                                handleCommandMessage(
+                                    subscribingClient,
+                                    publish,
+                                    payload,
+                                )
                             ha.settingsCommandTopic ->
                                 handleSettingsMessage(publish, payload)
                             ha.requestTopic ->
@@ -1243,7 +1312,7 @@ object MqttManager {
                 // A wildcard command subscription can also match the dedicated
                 // HA topic. Its protected callback owns that delivery.
                 if (publish.topic.toString() !in haControlTopics) {
-                    handleCommandMessage(publish, payload)
+                    handleCommandMessage(subscribingClient, publish, payload)
                 }
             }
         }
@@ -1436,7 +1505,15 @@ object MqttManager {
         }
     }
 
-    private fun handleCommandMessage(publish: Mqtt5Publish, payloadStr: String) {
+    private fun handleCommandMessage(
+        receivingClient: Mqtt5AsyncClient,
+        publish: Mqtt5Publish,
+        payloadStr: String,
+    ) {
+        val epoch = subscriptionEpoch.get()
+        val canDispatch = {
+            getReadyClient() === receivingClient && subscriptionEpoch.get() == epoch
+        }
         try {
             val command =
                 InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
@@ -1458,6 +1535,7 @@ object MqttManager {
                 RemoteMessageManager.emitCommand(
                     command,
                     RemoteMessageManager.RemoteMessage.Source.MQTT,
+                    canDispatch = canDispatch,
                 )
             } else {
                 addDebugLog(
@@ -1470,6 +1548,7 @@ object MqttManager {
             RemoteMessageManager.emitCommand(
                 InboundErrorCommand(e.message ?: e.toString()),
                 RemoteMessageManager.RemoteMessage.Source.MQTT,
+                canDispatch = canDispatch,
             )
             val messageId = getValueFromPrimitiveJson(payloadStr, "messageId")
             addDebugLog("command error", e.message, messageId)
@@ -1493,6 +1572,7 @@ object MqttManager {
                 ::config.isInitialized &&
                 c.state.isConnected &&
                 config.enabled &&
+                effectiveSettings?.mqttEnabled == true &&
                 !pendingCancelConnect.get() &&
                 pendingDisconnect == null &&
                 c === client

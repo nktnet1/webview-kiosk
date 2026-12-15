@@ -39,6 +39,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.ComposeNavigator
 import androidx.navigation.compose.composable
 import androidx.navigation.createGraph
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,6 +68,7 @@ import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.AuthenticationSession
+import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.ImportSettingsDialog
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.CustomAuthPasswordSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.SettingsAuthRequirementSetting
@@ -787,6 +789,51 @@ class RequireAuthWrapperTest {
     }
 
     @Test
+    fun unattendedSettingsLocksAtTheDeadlineWithoutANewFrameOrLifecycleEvent() {
+        authenticate()
+        owner.registry.currentState = Lifecycle.State.RESUMED
+        composeWrapper()
+        assertProtectedContent()
+
+        time += 300_000
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.MINUTES)
+        pumpFrames()
+
+        assertLoading()
+        assertEquals(1, protectedDisposals)
+        assertEquals(2, prompts.size)
+    }
+
+    @Test
+    fun saveFromADialogStillOnScreenAfterExpiryDoesNotWriteTheSetting() {
+        authenticate()
+        owner.registry.currentState = Lifecycle.State.RESUMED
+        val settings = UserSettings(activity)
+        view.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                RequireAuthWrapper(navController) {
+                    GenericSettingFieldDialog(
+                        title = "Refresh",
+                        infoText = "",
+                        onDismiss = {},
+                        onSave = { settings.allowRefresh = false },
+                        settingKey = UserSettingsKeys.WebBrowsing.ALLOW_REFRESH,
+                        restricted = false,
+                    ) {}
+                }
+            }
+        }
+        pumpFrames()
+
+        time += 300_000
+        click(message(R.string.ui_save))
+
+        assertTrue(settings.allowRefresh)
+        assertLoading()
+        assertEquals(2, prompts.size)
+    }
+
+    @Test
     fun aValidSessionIsRefreshedOnResumeWithoutRemountingOrAnotherPrompt() {
         authenticate()
         owner.registry.currentState = Lifecycle.State.RESUMED
@@ -1068,6 +1115,7 @@ class RequireAuthWrapperTest {
     }
 
     private fun composeSettingsAuthRequirement() {
+        authenticateSettingsEditorIfRequired()
         view.setContent {
             CompositionLocalProvider(
                 LocalLifecycleOwner provides currentOwner.value,
@@ -1079,6 +1127,7 @@ class RequireAuthWrapperTest {
     }
 
     private fun composeCustomPasswordSetting() {
+        authenticateSettingsEditorIfRequired()
         view.setContent {
             CompositionLocalProvider(
                 LocalLifecycleOwner provides currentOwner.value,
@@ -1090,6 +1139,7 @@ class RequireAuthWrapperTest {
     }
 
     private fun composeImportDialog() {
+        authenticateSettingsEditorIfRequired()
         view.setContent {
             CompositionLocalProvider(
                 LocalLifecycleOwner provides currentOwner.value,
@@ -1098,6 +1148,22 @@ class RequireAuthWrapperTest {
             }
         }
         pumpFrames()
+    }
+
+    private fun authenticateSettingsEditorIfRequired() {
+        val settings = UserSettings(activity)
+        if (
+            settings.settingsAuthRequirement ==
+                SettingsAuthRequirementOption.REQUIRE && !manager.hasValidSession()
+        ) {
+            manager.showAuthenticationPrompt("Settings", "Open settings")
+            if (settings.customAuthPassword.isEmpty()) {
+                prompts.removeLast().succeed()
+            } else {
+                manager.customAuthSuccess(manager.customAuthRequest.value)
+            }
+            assertTrue(manager.hasValidSession())
+        }
     }
 
     private fun enterImportText(text: String) {

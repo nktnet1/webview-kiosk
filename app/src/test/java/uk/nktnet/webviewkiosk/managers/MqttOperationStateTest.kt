@@ -27,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.option.LockStateType
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundErrorRequest
@@ -57,10 +58,9 @@ class MqttOperationStateTest {
         savedJobs = scopeJob.children.toSet()
         savedCancellation = cancellation().getAndSet(false)
         field("pendingDisconnect").set(manager, null)
-        manager.updateConfig(
-            RuntimeEnvironment.getApplication(),
-            rebuildClient = false,
-        )
+        val context = RuntimeEnvironment.getApplication()
+        UserSettings(context).mqttEnabled = true
+        manager.updateConfig(context, rebuildClient = false)
         val config = field("config").get(manager) as MqttConfig
         field("config")
             .set(

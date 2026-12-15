@@ -45,6 +45,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.ui.components.setting.LocalSettingsSearchTarget
 import uk.nktnet.webviewkiosk.ui.components.setting.SETTINGS_SEARCH_FLASH_DELAY_MS
@@ -351,6 +352,7 @@ class SettingsSearchScrollTest {
     fun tapCountSearchResultRejectsInvalidPastedNumbers() {
         val activity = controller.get()
         val settings = UserSettings(activity)
+        settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
         settings.kioskControlPanelRequiredTaps = 23
         val title =
             activity.getString(R.string.web_browsing_kiosk_control_panel_taps_title)

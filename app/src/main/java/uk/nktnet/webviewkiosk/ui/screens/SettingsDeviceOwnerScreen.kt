@@ -37,7 +37,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
@@ -312,6 +314,13 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
             confirmButton = {
                 TextButton(
                     onClick = {
+                        if (
+                            !AuthenticationManager.canSaveSettings(
+                                UserSettings(context),
+                            )
+                        ) {
+                            return@TextButton
+                        }
                         showDeviceOwnerRemovalDialog = false
                         try {
                             DeviceOwnerManager.removeNativeOwner(context)

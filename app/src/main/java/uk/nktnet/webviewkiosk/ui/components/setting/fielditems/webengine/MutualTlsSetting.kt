@@ -26,6 +26,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
@@ -81,6 +82,9 @@ fun MutualTlsSetting() {
                     contentPadding =
                         PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     onClick = {
+                        if (!AuthenticationManager.canSaveSettings(userSettings)) {
+                            return@Button
+                        }
                         val cleared = systemSettings.mutualTlsAliases.clear()
                         try {
                             WebView.clearClientCertPreferences {
@@ -126,6 +130,9 @@ fun MutualTlsSetting() {
                     contentPadding =
                         PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     onClick = {
+                        if (!AuthenticationManager.canSaveSettings(userSettings)) {
+                            return@Button
+                        }
                         try {
                             if (certificateInstallerActivity != null) {
                                 certificateInstallerActivity

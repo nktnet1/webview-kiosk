@@ -37,6 +37,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
@@ -45,8 +46,12 @@ import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowToast
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.option.BackButtonHoldActionOption
+import uk.nktnet.webviewkiosk.config.option.FloatingToolbarModeOption
 import uk.nktnet.webviewkiosk.config.option.KioskControlPanelRegionOption
 import uk.nktnet.webviewkiosk.managers.ToastManager
+import uk.nktnet.webviewkiosk.states.LockStateSingleton
+import uk.nktnet.webviewkiosk.utils.canDisableKioskControlPanelRegion
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -56,14 +61,30 @@ import uk.nktnet.webviewkiosk.managers.ToastManager
 @LooperMode(LooperMode.Mode.PAUSED)
 class KioskControlPanelInputTest {
     @Test
-    fun configuredTapCountOpensThePanelAndPreservesPageInput() {
+    fun anotherUnlockControlAllowsTheTapRegionToBeDisabled() {
+        val settings = UserSettings(RuntimeEnvironment.getApplication())
+        settings.backButtonHoldAction = BackButtonHoldActionOption.DISABLED
+        settings.floatingToolbarMode = FloatingToolbarModeOption.SHOWN
+        assertTrue(canDisableKioskControlPanelRegion(settings))
+
+        settings.floatingToolbarMode = FloatingToolbarModeOption.HIDDEN
+        settings.backButtonHoldAction =
+            BackButtonHoldActionOption.OPEN_KIOSK_CONTROL_PANEL
+        assertTrue(canDisableKioskControlPanelRegion(settings))
+    }
+
+    @Test
+    fun unsafeDisabledRegionUsesTheConfiguredTapCountAndPreservesPageInput() {
         val controller =
             Robolectric.buildActivity(AppCompatActivity::class.java)
                 .setup()
                 .visible()
         val activity = controller.get()
-        UserSettings(activity).kioskControlPanelRegion =
-            KioskControlPanelRegionOption.TOP_LEFT
+        UserSettings(activity).apply {
+            kioskControlPanelRegion = KioskControlPanelRegionOption.DISABLED
+            floatingToolbarMode = FloatingToolbarModeOption.HIDDEN_WHEN_LOCKED
+            backButtonHoldAction = BackButtonHoldActionOption.DISABLED
+        }
         var requiredTaps by mutableIntStateOf(20)
         val page = RecordingPageView(activity)
         val webView = WebView(activity)
@@ -78,7 +99,9 @@ class KioskControlPanelInputTest {
         val compose = ComposeView(activity)
         compose.setParentCompositionContext(recomposer)
         activity.setContentView(compose)
+        val wasLocked = LockStateSingleton.isLocked.value
         try {
+            LockStateSingleton.onLockTaskModeChanged(true)
             compose.setContent {
                 MaterialTheme {
                     Box(Modifier.fillMaxSize()) {
@@ -214,6 +237,7 @@ class KioskControlPanelInputTest {
             assertFalse(statusToast.isCancelled)
             assertEquals(64, page.tapCount)
         } finally {
+            LockStateSingleton.onLockTaskModeChanged(wasLocked)
             compose.disposeComposition()
             ToastManager.cancel()
             recomposer.cancel()

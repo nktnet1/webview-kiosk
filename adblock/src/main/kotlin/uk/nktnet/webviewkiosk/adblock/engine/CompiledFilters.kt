@@ -7,6 +7,7 @@ import uk.nktnet.webviewkiosk.adblock.CosmeticProcedure
 import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.ScriptletInjection
 import uk.nktnet.webviewkiosk.adblock.ScriptletInstruction
+import uk.nktnet.webviewkiosk.adblock.parseSourceUrl
 
 /** Validates rule text and builds the immutable indexes used by request threads. */
 internal object FilterCompiler {
@@ -492,7 +493,7 @@ internal class CompiledFilters(
         if (ResourceTypes.request(type) == ResourceTypes.request("document")) {
             return documentResponse(target, method)
         }
-        val source = httpAddress(sourceUrl)
+        val source = parseSourceUrl(sourceUrl)
         if (source == null && sourceUrl.isNotEmpty()) {
             return BlockingResponse.ALLOW
         }
@@ -679,7 +680,7 @@ internal class CompiledFilters(
             if (resourceType == ResourceTypes.request("document")) {
                 target
             } else {
-                httpAddress(sourceUrl) ?: return url
+                parseSourceUrl(sourceUrl) ?: return url
             }
         val facts =
             RequestFacts(target, source, resourceType, method.uppercase(Locale.ROOT))

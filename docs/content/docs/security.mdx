@@ -67,14 +67,15 @@ This has the benefits of:
 
 In
 [Lock Task Mode](https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode),
-the in-app unlock methods are configurable and can be disabled. An eligible
-DPC can also end Lock Task by updating its policy. The in-app methods are:
+the in-app unlock methods are configurable. An eligible DPC can also end
+Lock Task by updating its policy.
 
-1. Opening the Kiosk Control Panel by either
+1. Selecting Unlock from the floating toolbar when its mode is Shown
+2. Opening the Kiosk Control Panel by either
    - holding the back button
    - tapping the configured region (e.g. Top Left quadrant) in quick succession
      for the [configured number of taps](/docs/settings/web-browsing#kiosk-control-panel-taps)
-2. Adding a custom unlock shortcut (requires a physical keyboard or
+3. Adding a custom unlock shortcut (requires a physical keyboard or
    a method of that sending key combinations, e.g. `CTRL+1`)
 
 For further details, see the [MDM/EMM/DPC activation guide](/docs/activation/mdm-emm-dpc).

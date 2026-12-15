@@ -114,7 +114,8 @@ open class MainActivity : AppCompatActivity() {
     private lateinit var systemSettings: SystemSettings
     private lateinit var backButtonService: BackButtonManager
     private lateinit var clientCertificateInstaller: ClientCertificateInstaller
-    private var lastOnStartTime = 0L
+    private var pendingWebViewLaunch = false
+    private var pendingHomeNavigation = false
     private var pendingAndroid6HomeRedirect = false
     private var pendingAndroid6LockRequest = false
     private var pendingLockOnLaunch = false
@@ -132,6 +133,8 @@ open class MainActivity : AppCompatActivity() {
     // may also keep the private kiosk task alive). Only one activity should own
     // process-wide MQTT events, authentication and the active WebView UI.
     companion object {
+        private const val PENDING_WEBVIEW_LAUNCH = "pendingWebViewLaunch"
+        private const val PENDING_HOME_NAVIGATION = "pendingHomeNavigation"
         private val createdHosts = mutableSetOf<MainActivity>()
         private val startedHosts = mutableSetOf<MainActivity>()
         private var activeEventHost by mutableStateOf<MainActivity?>(null)
@@ -264,7 +267,10 @@ open class MainActivity : AppCompatActivity() {
 
         AuthenticationManager.init(this)
 
-        systemSettings.isFreshLaunch = true
+        pendingWebViewLaunch =
+            savedInstanceState?.getBoolean(PENDING_WEBVIEW_LAUNCH) ?: true
+        pendingHomeNavigation =
+            savedInstanceState?.getBoolean(PENDING_HOME_NAVIGATION) == true
 
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
             // API 23 must enter lock task only after the activity is resumed. Keep
@@ -273,7 +279,7 @@ open class MainActivity : AppCompatActivity() {
             // lock again.
             val lockRequested = consumeAndroid6LockRequest(intent)
             pendingAndroid6HomeRedirect =
-                javaClass == HomeActivity::class.java && isAndroid6HomeIntent(intent)
+                javaClass == HomeActivity::class.java && isAndroidHomeIntent(intent)
             pendingAndroid6LockRequest =
                 !pendingAndroid6HomeRedirect &&
                     (userSettings.lockOnLaunch || lockRequested)
@@ -284,7 +290,13 @@ open class MainActivity : AppCompatActivity() {
         }
 
         if (intent != null) {
-            saveIntentUrl(intent)
+            val handledHome =
+                savedInstanceState == null &&
+                    !pendingAndroid6HomeRedirect &&
+                    requestHomeNavigation(intent)
+            if (!handledHome) {
+                saveIntentUrl(intent)
+            }
         }
 
         setContent {
@@ -583,6 +595,27 @@ open class MainActivity : AppCompatActivity() {
     internal fun openClientCertificatePicker() =
         clientCertificateInstaller.openPicker()
 
+    internal fun consumeWebViewStartUrl(): String? {
+        val resetOnLaunch = pendingWebViewLaunch && userSettings.resetOnLaunch
+        pendingWebViewLaunch = false
+        val goHome = pendingHomeNavigation && userSettings.allowGoHome
+        pendingHomeNavigation = false
+        val intentUrl = systemSettings.intentUrl
+        if (intentUrl.isNotEmpty()) {
+            systemSettings.intentUrl = ""
+            return intentUrl
+        }
+        if (resetOnLaunch || (goHome && userSettings.clearHistoryOnHome)) {
+            // Compose waits for Room before mounting the replacement WebView.
+            systemSettings.history.enqueueClearAll()
+        }
+        return if (goHome || resetOnLaunch) {
+            userSettings.homeUrl
+        } else {
+            null
+        }
+    }
+
     private fun canHandleMqttMessages(): Boolean =
         isApplicationEventHost() &&
             this in startedHosts &&
@@ -643,6 +676,7 @@ open class MainActivity : AppCompatActivity() {
     private fun saveIntentUrl(intent: Intent): Boolean {
         val intentUrlResult = handleMainIntent(intent)
         if (!intentUrlResult.url.isNullOrEmpty()) {
+            pendingHomeNavigation = false
             systemSettings.intentUrl = intentUrlResult.url
             return true
         } else if (intentUrlResult.uploadUri != null) {
@@ -657,7 +691,6 @@ open class MainActivity : AppCompatActivity() {
         startedHosts.add(this)
         activeEventHost = this
         super.onStart()
-        lastOnStartTime = System.currentTimeMillis()
         AuthenticationManager.init(this)
         DeviceOwnerManager.init(this)
         updateDeviceSettings(this)
@@ -794,6 +827,12 @@ open class MainActivity : AppCompatActivity() {
         immersiveModeRecovery?.onUserInteraction()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(PENDING_WEBVIEW_LAUNCH, pendingWebViewLaunch)
+        outState.putBoolean(PENDING_HOME_NAVIGATION, pendingHomeNavigation)
+    }
+
     override fun onStop() {
         super.onStop()
         startedHosts.remove(this)
@@ -828,7 +867,7 @@ open class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
             setIntent(intent)
             if (
-                javaClass == HomeActivity::class.java && isAndroid6HomeIntent(intent)
+                javaClass == HomeActivity::class.java && isAndroidHomeIntent(intent)
             ) {
                 // Always route HOME back to the private task. Reusing that task must
                 // not
@@ -846,44 +885,45 @@ open class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (!this::navController.isInitialized) {
-            return
-        }
         if (
             intent.getBooleanExtraSafely(
                 Constants.INTENT_NAVIGATE_TO_WEBVIEW_SCREEN,
                 false,
             )
         ) {
-            if (callingPackage == packageName) {
+            if (this::navController.isInitialized && callingPackage == packageName) {
                 navigateToWebViewScreen(navController)
             }
             return
         }
-        val isHomeLaunch =
-            isAndroid6HomeIntent(intent) ||
-                (Build.VERSION.SDK_INT == Build.VERSION_CODES.M &&
-                    intent.getBooleanExtraSafely(
-                        Constants.INTENT_HOME_LAUNCH,
-                        false,
-                    ))
+        val openWebView = requestHomeNavigation(intent) || saveIntentUrl(intent)
         if (
-            System.currentTimeMillis() - lastOnStartTime > 100L &&
-                isHomeLaunch &&
-                userSettings.allowGoHome
+            openWebView &&
+                this::navController.isInitialized &&
+                navController.currentBackStackEntry != null
         ) {
-            UserInteractionStateSingleton.onUserInteraction()
-            systemSettings.intentUrl = userSettings.homeUrl
-            navigateToWebViewScreen(navController)
-            return
-        }
-        val hasIntentUrl = saveIntentUrl(intent)
-        if (hasIntentUrl) {
             navigateToWebViewScreen(navController)
         }
     }
 
-    private fun isAndroid6HomeIntent(intent: Intent?): Boolean {
+    private fun requestHomeNavigation(intent: Intent): Boolean {
+        val forwardedHome =
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.M &&
+                this is Android6KioskActivity &&
+                intent.getBooleanExtraSafely(Constants.INTENT_HOME_LAUNCH, false)
+        if (
+            (!isAndroidHomeIntent(intent) && !forwardedHome) ||
+                !userSettings.allowGoHome
+        ) {
+            return false
+        }
+        UserInteractionStateSingleton.onUserInteraction()
+        systemSettings.intentUrl = ""
+        pendingHomeNavigation = true
+        return true
+    }
+
+    private fun isAndroidHomeIntent(intent: Intent?): Boolean {
         return intent?.action == Intent.ACTION_MAIN &&
             intent.hasCategory(Intent.CATEGORY_HOME)
     }
