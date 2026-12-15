@@ -20,7 +20,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,6 +82,7 @@ import uk.nktnet.webviewkiosk.handlers.BackPressHandler
 import uk.nktnet.webviewkiosk.handlers.DimScreenOnInactivityTimeoutHandler
 import uk.nktnet.webviewkiosk.handlers.ResetOnInactivityTimeoutHandler
 import uk.nktnet.webviewkiosk.managers.MqttManager
+import uk.nktnet.webviewkiosk.managers.NetworkAvailability
 import uk.nktnet.webviewkiosk.managers.NetworkManager
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
@@ -610,42 +610,30 @@ fun WebviewScreen(navController: NavController) {
         }
     }
 
-    val isOnline by
-        remember(context) {
-                NetworkManager.isOnline(context)
-            }
-            .collectAsState(initial = true)
-    var previousOnline by remember { mutableStateOf<Boolean?>(null) }
-
-    LaunchedEffect(webView, isOnline) {
-        if (
-            isCurrentWebView() &&
-                previousOnline != null &&
-                previousOnline != isOnline
-        ) {
-            if (isOnline) {
-                when (userSettings.refreshOnNetworkAvailable) {
-                    RefreshOnNetworkAvailableOption.ALWAYS -> {
-                        WebViewNavigation.refresh(
-                            ::customLoadUrl,
-                            systemSettings,
-                            userSettings,
-                        )
+    LaunchedEffect(context, webView) {
+        var previous: NetworkAvailability? = null
+        NetworkManager.availability(context).collect { availability ->
+            val recovered = availability.recoveredSince(previous)
+            previous = availability
+            if (recovered && isCurrentWebView()) {
+                val shouldRefresh =
+                    when (userSettings.refreshOnNetworkAvailable) {
+                        RefreshOnNetworkAvailableOption.ALWAYS -> true
+                        RefreshOnNetworkAvailableOption.ON_PAGE_ERROR ->
+                            lastErrorUrl.isNotEmpty()
+                        RefreshOnNetworkAvailableOption.NEVER -> false
                     }
-                    RefreshOnNetworkAvailableOption.ON_PAGE_ERROR -> {
-                        if (lastErrorUrl.isNotEmpty()) {
-                            WebViewNavigation.refresh(
-                                ::customLoadUrl,
-                                systemSettings,
-                                userSettings,
-                            )
+                if (shouldRefresh) {
+                    val retryUrl = lastErrorUrl.ifEmpty {
+                        systemSettings.currentUrl.ifEmpty {
+                            webView.url ?: userSettings.homeUrl
                         }
                     }
-                    RefreshOnNetworkAvailableOption.NEVER -> Unit
+                    systemSettings.history.onLoadStarted()
+                    customLoadUrl(retryUrl)
                 }
             }
         }
-        previousOnline = isOnline
     }
 
     val addressBarSearch: (String) -> Unit = { input ->

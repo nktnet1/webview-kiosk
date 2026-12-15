@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Insets
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
@@ -63,6 +65,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowWebView
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
@@ -80,6 +84,7 @@ import uk.nktnet.webviewkiosk.config.historyIndex
 import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.ImmersiveModeOption
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
+import uk.nktnet.webviewkiosk.config.option.RefreshOnNetworkAvailableOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
@@ -1123,6 +1128,79 @@ class MainActivityWebViewRefreshTest {
         shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
         frames()
         assertLoadMarker(webView, expected = true)
+    }
+
+    @Test
+    fun lanReconnectionHonorsTheAutomaticRefreshPolicyWithManualRefreshDisabled() {
+        val settings = UserSettings(activity).apply { allowRefresh = false }
+        val webView = webView()
+        val url = "http://192.168.10.15/signage"
+        val connectivity =
+            activity.applicationContext.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+        val callback = shadowOf(connectivity).networkCallbacks.single()
+        connectivity.activeNetwork?.let(callback::onLost)
+        frames()
+        val lan = ShadowNetwork.newInstance(101)
+        val localOnly = ShadowNetworkCapabilities.newInstance()
+        shadowOf(localOnly).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+
+        for (policy in RefreshOnNetworkAvailableOption.entries) {
+            settings.refreshOnNetworkAvailable = policy
+            loadWithMarker(webView, url)
+            callback.onAvailable(lan)
+            callback.onCapabilitiesChanged(lan, localOnly)
+            frames()
+
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertLoadMarker(
+                webView,
+                expected = policy != RefreshOnNetworkAvailableOption.ALWAYS,
+            )
+            callback.onLost(lan)
+            frames()
+        }
+    }
+
+    @Test
+    fun upstreamInternetRecoveryRetriesAnErroredPageOnTheSameNetwork() {
+        UserSettings(activity).apply {
+            allowRefresh = false
+            refreshOnNetworkAvailable = RefreshOnNetworkAvailableOption.ON_PAGE_ERROR
+        }
+        val webView = webView()
+        val url = "https://example.invalid/signage"
+        val connectivity =
+            activity.applicationContext.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+        val callback = shadowOf(connectivity).networkCallbacks.single()
+        val network = connectivity.activeNetwork ?: ShadowNetwork.newInstance(102)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        val shadow = shadowOf(capabilities)
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        frames()
+
+        shadow.removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        loadWithMarker(webView, url)
+        webView.webViewClient.onReceivedHttpError(
+            webView,
+            documentRequest(url),
+            httpError(503),
+        )
+        frames()
+        assertLoadMarker(webView, expected = true)
+
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        frames()
+
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        assertLoadMarker(webView, expected = false)
     }
 
     @Test
