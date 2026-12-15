@@ -1,4 +1,9 @@
-import type { FormValues, QrData } from "#/components/qr/schema";
+import { parse } from "valibot";
+import {
+  type FormValues,
+  type QrData,
+  WifiSecurityType,
+} from "#/components/qr/schema";
 import {
   QR_INSTALLATION_VERSIONS,
   type QrInstallationSource,
@@ -13,6 +18,7 @@ export function buildQrProvisioningPayload(
     QrInstallationVersion
   > = QR_INSTALLATION_VERSIONS,
 ): { payload: QrData; invalidAdminExtras: boolean } {
+  const wifiSecurityType = parse(WifiSecurityType, value.wifiSecurityType);
   const installationVersion = versions[value.downloadSource];
   let invalidAdminExtras = false;
 
@@ -41,9 +47,8 @@ export function buildQrProvisioningPayload(
   if (value.wifiPassword)
     payload["android.app.extra.PROVISIONING_WIFI_PASSWORD"] =
       value.wifiPassword;
-  if (value.wifiSecurityType)
-    payload["android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE"] =
-      value.wifiSecurityType;
+  payload["android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE"] =
+    wifiSecurityType;
   if (value.proxyHost)
     payload["android.app.extra.PROVISIONING_WIFI_PROXY_HOST"] = value.proxyHost;
   if (value.proxyPort)

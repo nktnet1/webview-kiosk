@@ -1,6 +1,11 @@
+import { safeParse } from "valibot";
 import { describe, expect, it } from "vitest";
 import { buildQrProvisioningPayload } from "#/components/qr/payload";
-import type { FormValues } from "#/components/qr/schema";
+import {
+  FormSchema,
+  type FormValues,
+  WifiSecurityType,
+} from "#/components/qr/schema";
 import type {
   QrInstallationSource,
   QrInstallationVersion,
@@ -101,6 +106,21 @@ describe("buildQrProvisioningPayload", () => {
       "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_COOKIE_HEADER":
         "session=token",
     });
+  });
+
+  it("rejects enterprise Wi-Fi in the form and payload builder", () => {
+    const enterpriseSettings = {
+      ...baseValues,
+      wifiSSID: "Enterprise",
+      wifiPassword: "example-password",
+      wifiSecurityType: "EAP",
+    };
+
+    expect(WifiSecurityType.options).toEqual(["NONE", "WPA", "WEP"]);
+    expect(safeParse(FormSchema, enterpriseSettings).success).toBe(false);
+    expect(() =>
+      buildQrProvisioningPayload(enterpriseSettings as FormValues, versions),
+    ).toThrow("For enterprise Wi-Fi (EAP), connect during device setup.");
   });
 
   it("preserves valid admin extras", () => {

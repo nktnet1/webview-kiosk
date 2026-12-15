@@ -2,6 +2,7 @@ import { useForm } from "@tanstack/react-form";
 import { ChevronDown, QrCode, SlidersHorizontal, Wifi } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { is } from "valibot";
 import QrCheckboxField from "#/components/qr/fields/QrCheckboxField";
 import QrSelectField from "#/components/qr/fields/QrSelectField";
 import QrTextField from "#/components/qr/fields/QrTextField";
@@ -138,7 +139,7 @@ export default function QRCodeForm() {
       leaveAllSystemAppsEnabled: false,
       adminExtras: null,
     } as FormValues,
-    validators: { onChange: FormSchema },
+    validators: { onChange: FormSchema, onSubmit: FormSchema },
     onSubmit: ({ value }) => {
       const { payload, invalidAdminExtras } = buildQrProvisioningPayload(value);
       if (invalidAdminExtras) {
@@ -218,7 +219,8 @@ export default function QRCodeForm() {
                 </span>
               </h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                Pre-fill a network, or connect on the device during setup.
+                For enterprise Wi-Fi (EAP), leave the network name and password
+                blank and connect on the device during setup.
               </p>
             </div>
             <div className="space-y-4">
@@ -377,20 +379,15 @@ export default function QRCodeForm() {
 
         <form.Subscribe
           selector={(s) =>
-            JSON.stringify(buildQrProvisioningPayload(s.values).payload)
+            s.canSubmit && is(WifiSecurityType, s.values.wifiSecurityType)
+              ? JSON.stringify(buildQrProvisioningPayload(s.values).payload)
+              : null
           }
           children={(payloadJson) => (
-            <form.Subscribe
-              selector={(s) => s.canSubmit}
-              children={(canSubmit) => (
-                <QrCodePreview
-                  result={result}
-                  hasChanges={
-                    result !== null && result.payloadJson !== payloadJson
-                  }
-                  canSubmit={canSubmit}
-                />
-              )}
+            <QrCodePreview
+              result={result}
+              hasChanges={result !== null && result.payloadJson !== payloadJson}
+              canSubmit={payloadJson !== null}
             />
           )}
         />
