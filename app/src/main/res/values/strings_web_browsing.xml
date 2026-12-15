@@ -53,11 +53,9 @@ When in unlocked mode, if \"Appearance -&gt; Floating Toolbar Mode\" is set to H
 
 The default is Top Left (upper-left quadrant of the screen).
 
-You cannot disable the multi-tap region when both of these apply:
-1. [Appearance -&gt; Floating Toolbar Mode] is set to Hidden
-2. [Device -&gt; Back Button Hold Action] is not set to \"Open Kiosk Control Panel\"
+To disable the multi-tap region, set [Appearance -&gt; Floating Toolbar Mode] to Shown or set [Device -&gt; Back Button Hold Action] to \"Open Kiosk Control Panel\".
 
-In that case, the region stays at Top Left so the panel remains accessible."</string>
+Otherwise, the app uses Top Left to keep the panel accessible while locked."</string>
     <string name="setting_info_kiosk_control_panel_taps" formatted="false">"Number of taps in the configured Kiosk Control Panel Region needed to open the panel. Allow up to 300 ms between taps.
 
 Choose a value from 10 to 30. The default is 10."</string>
@@ -138,7 +136,7 @@ For example, when searching for \"new\", you may get suggested
     <string name="ui_starting_download_for_value">"Starting download for %1$s"</string>
     <string name="ui_sticky" formatted="false">"Sticky"</string>
     <string name="ui_sticky_mode_value">"Sticky mode %1$s"</string>
-    <string name="ui_the_kiosk_control_panel_needs_a_way_to_open_you_cannot" formatted="false">"The Kiosk Control Panel needs a way to open. You cannot disable\nthis region while the floating toolbar is Hidden and Back Button\nHold Action is not set to \"Open Kiosk Control Panel\"."</string>
+    <string name="ui_the_kiosk_control_panel_needs_a_way_to_open_you_cannot" formatted="false">"To disable this region, set Floating Toolbar Mode to Shown or set Back Button Hold Action to \"Open Kiosk Control Panel\"."</string>
     <string name="ui_top_left_cannot_disable" formatted="false">"Top Left (cannot disable)"</string>
     <string name="ui_value_d_ago">"%1$s d ago"</string>
     <string name="ui_value_h_ago">"%1$s h ago"</string>
