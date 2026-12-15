@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 
 object AuthenticationManager {
     private const val BYPASS_AUTH_WINDOW_MS = 5000L
@@ -116,23 +117,41 @@ object AuthenticationManager {
         }
     }
 
-    fun hasValidSession(): Boolean =
-        (_resultState.value == AuthenticationResult.AuthenticationSuccess ||
-            _resultState.value == AuthenticationResult.AuthenticationNotSet) &&
-            session.isValid()
+    private fun hasSuccessfulAuthResult(): Boolean =
+        _resultState.value == AuthenticationResult.AuthenticationSuccess ||
+            _resultState.value == AuthenticationResult.AuthenticationNotSet
+
+    internal fun settingsSessionRemainingMillis(): Long =
+        if (hasSuccessfulAuthResult()) {
+            session.remainingMillis()
+        } else {
+            0L
+        }
+
+    fun hasValidSession(): Boolean = settingsSessionRemainingMillis() > 0
+
+    internal fun expireSettingsSessionIfNeeded() {
+        if (hasSuccessfulAuthResult() && !session.isValid()) {
+            session.reset()
+            _resultState.value = AuthenticationResult.Loading
+        }
+    }
+
+    internal fun canSaveSettings(userSettings: UserSettings): Boolean {
+        if (
+            userSettings.settingsAuthRequirement !=
+                SettingsAuthRequirementOption.REQUIRE || hasValidSession()
+        ) {
+            return true
+        }
+        expireSettingsSessionIfNeeded()
+        return false
+    }
 
     fun checkAuthAndRefreshSession(): Boolean {
         if (!hasValidSession() || !session.refreshIfValid()) {
             session.reset()
-            // Session time is not observable Compose state. Expiration must
-            // invalidate the success result as well as the clock so the auth
-            // wrapper can reliably start a fresh prompt after resuming.
-            if (
-                _resultState.value == AuthenticationResult.AuthenticationSuccess ||
-                    _resultState.value == AuthenticationResult.AuthenticationNotSet
-            ) {
-                _resultState.value = AuthenticationResult.Loading
-            }
+            expireSettingsSessionIfNeeded()
             return false
         }
         return true

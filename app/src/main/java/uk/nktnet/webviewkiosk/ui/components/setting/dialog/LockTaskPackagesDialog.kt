@@ -42,9 +42,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.AppInfo
 import uk.nktnet.webviewkiosk.config.data.AppType
 import uk.nktnet.webviewkiosk.managers.AppFlowManager
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.apps.AppIcon
@@ -188,6 +190,11 @@ fun RemoveLockTaskAppDialog(
             TextButton(
                 onClick = {
                     if (
+                        !AuthenticationManager.canSaveSettings(UserSettings(context))
+                    ) {
+                        return@TextButton
+                    }
+                    if (
                         !DeviceOwnerManager.getCapabilities(context).lockTaskPackages
                     ) {
                         ToastManager.show(
@@ -287,6 +294,9 @@ fun AddLockTaskPackagesDialog(
         },
         progress = progress,
         onSelectApp = { newApp ->
+            if (!AuthenticationManager.canSaveSettings(UserSettings(context))) {
+                return@BaseAppListDialog
+            }
             if (!DeviceOwnerManager.getCapabilities(context).lockTaskPackages) {
                 ToastManager.show(
                     context,

@@ -24,11 +24,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
 import uk.nktnet.webviewkiosk.ui.theme.warning
 
@@ -44,6 +47,8 @@ fun GenericSettingFieldDialog(
     disabledReason: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val context = LocalContext.current
+    val userSettings = remember(context) { UserSettings(context) }
     val resolvedSaveText = saveText ?: stringResource(R.string.ui_save)
     var showInfoDialog by remember { mutableStateOf(false) }
 
@@ -134,7 +139,13 @@ fun GenericSettingFieldDialog(
         },
         confirmButton = {
             if (!restricted && disabledReason == null) {
-                TextButton(onClick = onSave) {
+                TextButton(
+                    onClick = {
+                        if (AuthenticationManager.canSaveSettings(userSettings)) {
+                            onSave()
+                        }
+                    },
+                ) {
                     Text(resolvedSaveText)
                 }
             }

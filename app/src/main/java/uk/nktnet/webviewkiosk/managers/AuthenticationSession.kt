@@ -7,14 +7,22 @@ internal class AuthenticationSession(private val now: () -> Long) {
     private var externalActivityWindowMs = 0L
     private var externalActivityRoundTrip = false
 
-    fun isValid(): Boolean = isValidAt(now())
+    fun isValid(): Boolean = remainingMillis() > 0
 
-    private fun isValidAt(time: Long): Boolean {
-        fun withinWindow(start: Long?, duration: Long): Boolean =
-            start != null && time >= start && time - start < duration
+    fun remainingMillis(): Long = remainingAt(now())
 
-        return withinWindow(lastAuthenticatedAt, AUTH_TIMEOUT_MS) ||
-            withinWindow(externalActivityStartedAt, externalActivityWindowMs)
+    private fun remainingAt(time: Long): Long {
+        fun remaining(start: Long?, duration: Long): Long =
+            if (start != null && time >= start) {
+                (duration - (time - start)).coerceAtLeast(0)
+            } else {
+                0
+            }
+
+        return maxOf(
+            remaining(lastAuthenticatedAt, AUTH_TIMEOUT_MS),
+            remaining(externalActivityStartedAt, externalActivityWindowMs),
+        )
     }
 
     fun authenticate() {
@@ -24,7 +32,7 @@ internal class AuthenticationSession(private val now: () -> Long) {
 
     fun refreshIfValid(): Boolean {
         val time = now()
-        val valid = isValidAt(time)
+        val valid = remainingAt(time) > 0
         if (valid) {
             lastAuthenticatedAt = time
         }
@@ -44,7 +52,7 @@ internal class AuthenticationSession(private val now: () -> Long) {
 
     fun preserveForExternalActivity(durationMs: Long) {
         val time = now()
-        if (durationMs <= 0 || !isValidAt(time)) {
+        if (durationMs <= 0 || remainingAt(time) == 0L) {
             return
         }
         externalActivityStartedAt = time

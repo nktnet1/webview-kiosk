@@ -37,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.data.permissions.SitePermissionListState
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
 import uk.nktnet.webviewkiosk.utils.getPermissionDisplay
@@ -45,6 +47,7 @@ import uk.nktnet.webviewkiosk.utils.getPermissionDisplay
 @Composable
 fun SitePermissionsList(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val userSettings = remember(context) { UserSettings(context) }
     val repository = remember { SystemSettings(context).sitePermissions }
     val permissionsFlow = remember(repository) { repository.observe() }
     val state by
@@ -222,6 +225,9 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
             confirmButton = {
                 TextButton(
                     onClick = {
+                        if (!AuthenticationManager.canSaveSettings(userSettings)) {
+                            return@TextButton
+                        }
                         activeSite?.let {
                             repository.enqueueRevoke(
                                 it,
@@ -262,6 +268,9 @@ fun SitePermissionsList(modifier: Modifier = Modifier) {
             confirmButton = {
                 TextButton(
                     onClick = {
+                        if (!AuthenticationManager.canSaveSettings(userSettings)) {
+                            return@TextButton
+                        }
                         activeSite?.let {
                             val deletion = repository.revokeAll(it)
                             scope.launch {
