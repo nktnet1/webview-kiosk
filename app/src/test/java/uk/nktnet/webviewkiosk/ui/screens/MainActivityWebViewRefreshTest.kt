@@ -1408,6 +1408,46 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Test
+    fun nativeMainFrameRequestsApplyTheWebsiteBlacklistAndWhitelist() {
+        val settings = UserSettings(activity)
+        settings.websiteBlacklist = """^https://forms\.example/"""
+        settings.websiteWhitelist = """^https://forms\.example/allowed$"""
+        navigateToWebViewScreen(controller())
+        frames()
+        val webView = webView()
+        val client = webView.webViewClient
+        val blocked = "https://forms.example/submit"
+
+        val response =
+            requireNotNull(
+                client.shouldInterceptRequest(
+                    webView,
+                    documentRequest(blocked, method = "POST"),
+                ),
+            )
+        assertEquals(403, response.statusCode)
+        assertEquals("no-store", response.responseHeaders["Cache-Control"])
+        assertTrue(
+            response.data
+                .bufferedReader()
+                .use { it.readText() }
+                .contains("URL matches blacklist"),
+        )
+        assertNull(
+            client.shouldInterceptRequest(
+                webView,
+                documentRequest("https://forms.example/allowed", method = "POST"),
+            ),
+        )
+        assertNull(
+            client.shouldInterceptRequest(
+                webView,
+                documentRequest(blocked, mainFrame = false),
+            ),
+        )
+    }
+
+    @Test
     fun nativeDocumentBlockingRespectsSilentActionAndGlobalDisable() {
         documentRules($$"||blocked.example^$document")
         val webView = webView()

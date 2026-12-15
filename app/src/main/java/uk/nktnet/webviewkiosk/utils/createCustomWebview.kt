@@ -82,6 +82,7 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewLifetime
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigationSession
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageHtml
+import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handleMutualTlsRequest
 import uk.nktnet.webviewkiosk.utils.webview.handlers.cancelPdfSourceRequests
@@ -1301,7 +1302,12 @@ fun createCustomWebview(
                                         }
 
                                     // Preserve PDF and local-file handling before
-                                    // applying document filters to web requests.
+                                    // checking web requests. POST navigations
+                                    // can reach interception without an override.
+                                    interceptBlockedNavigation(request)?.let {
+                                        return it
+                                    }
+
                                     WebViewBlocker.intercept(
                                             request,
                                             contentBlocker,
@@ -1318,6 +1324,31 @@ fun createCustomWebview(
                                         }
                                 }
                                 return super.shouldInterceptRequest(view, request)
+                            }
+
+                            private fun interceptBlockedNavigation(
+                                request: WebResourceRequest,
+                            ): WebResourceResponse? {
+                                val uri = request.url
+                                if (
+                                    !request.isForMainFrame ||
+                                        (!uri.scheme.equals("http", true) &&
+                                            !uri.scheme.equals("https", true))
+                                ) {
+                                    return null
+                                }
+                                val url = uri.toString()
+                                val cause =
+                                    getBlockInfo(
+                                            url,
+                                            config.blacklistRegexes,
+                                            config.whitelistRegexes,
+                                            userSettings,
+                                        )
+                                        .second ?: return null
+                                return blockedPageResponse(
+                                    blockedPageHtml(userSettings, url, cause),
+                                )
                             }
 
                             override fun shouldOverrideUrlLoading(

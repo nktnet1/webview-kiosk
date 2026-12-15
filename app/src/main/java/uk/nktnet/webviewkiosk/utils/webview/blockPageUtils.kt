@@ -1,6 +1,7 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
 import android.net.Uri
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.core.net.toUri
 import java.net.URLEncoder
@@ -248,12 +249,6 @@ fun loadBlockedPage(
     url: String,
     blockCause: BlockCause,
 ) {
-    val displayUrl =
-        if (blockCause == BlockCause.INVALID_URL) {
-            url.take(2048)
-        } else {
-            url
-        }
     val baseUrl =
         if (blockCause == BlockCause.INVALID_URL) {
             "about:blank"
@@ -265,7 +260,7 @@ fun loadBlockedPage(
 
     webView?.loadDataWithBaseURL(
         baseUrl,
-        blockedPageHtml(userSettings, displayUrl, blockCause),
+        blockedPageHtml(userSettings, url, blockCause),
         "text/html",
         "UTF-8",
         null,
@@ -278,8 +273,32 @@ fun blockedPageHtml(
     blockCause: BlockCause,
 ): String =
     userSettings.customBlockPageHtml.ifBlank {
-        generateBlockedPageHtml(userSettings.theme, blockCause, userSettings, url)
+        val displayUrl =
+            if (blockCause == BlockCause.INVALID_URL) {
+                url.take(2048)
+            } else {
+                url
+            }
+        generateBlockedPageHtml(
+            userSettings.theme,
+            blockCause,
+            userSettings,
+            displayUrl,
+        )
     }
+
+internal fun blockedPageResponse(html: String): WebResourceResponse =
+    WebResourceResponse(
+        "text/html",
+        "UTF-8",
+        403,
+        "Forbidden",
+        mapOf(
+            "Cache-Control" to "no-store",
+            "X-Content-Type-Options" to "nosniff",
+        ),
+        html.byteInputStream(),
+    )
 
 fun isCustomBlockPageUrl(schemeType: SchemeType, uri: Uri): Boolean {
     return schemeType == SchemeType.APP_CUSTOM && uri.host == BLOCK_HOST

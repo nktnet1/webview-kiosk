@@ -146,6 +146,10 @@ This option will NOT take effect for:
 
 In those other cases, the block page will simply be shown.
 
+For main-frame HTTP(S) requests that WebView reports directly, including POST
+form submissions, the app checks the URL rules before sending the request.
+Blocked requests receive the block page.
+
 **Default:** Show Block Page
 
 ## 13. Address Bar Actions [#address-bar-actions]

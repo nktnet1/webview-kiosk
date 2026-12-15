@@ -8,6 +8,7 @@ import java.io.ByteArrayInputStream
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import uk.nktnet.webviewkiosk.adblock.BlockingResponse
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
 
 /**
  * Native request headers supply resource/initiator facts when available. The current
@@ -186,17 +187,7 @@ internal object WebViewBlocker {
             return null
         }
         if (request.isForMainFrame) {
-            return WebResourceResponse(
-                "text/html",
-                "UTF-8",
-                403,
-                "Forbidden",
-                mapOf(
-                    "Cache-Control" to "no-store",
-                    "X-Content-Type-Options" to "nosniff",
-                ),
-                blockedDocumentHtml(request.url.toString()).byteInputStream(),
-            )
+            return blockedPageResponse(blockedDocumentHtml(request.url.toString()))
         }
         val type =
             response.mimeType
