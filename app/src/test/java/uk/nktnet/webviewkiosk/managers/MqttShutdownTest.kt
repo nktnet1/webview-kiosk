@@ -28,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.testing.runConcurrently
@@ -66,16 +67,12 @@ class MqttShutdownTest {
         field("disconnectRequestId").setLong(manager, 0)
         reconnectCancellation = completion()
         field("reconnectCancellation").set(manager, reconnectCancellation.api)
-        manager.updateConfig(
-            RuntimeEnvironment.getApplication(),
-            rebuildClient = false,
-        )
-        val config = field("config").get(manager) as MqttConfig
-        field("config")
-            .set(
-                manager,
-                config.copy(enabled = true, publishEventTopic = "wk/events"),
-            )
+        val context = RuntimeEnvironment.getApplication()
+        UserSettings(context).apply {
+            mqttEnabled = true
+            mqttPublishEventTopic = "wk/events"
+        }
+        manager.updateConfig(context, rebuildClient = false)
     }
 
     @After

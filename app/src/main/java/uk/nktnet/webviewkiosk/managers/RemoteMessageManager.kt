@@ -103,6 +103,7 @@ object RemoteMessageManager {
         command: InboundCommandMessage,
         source: RemoteMessage.Source,
         context: Context? = null,
+        canDispatch: () -> Boolean = { source != RemoteMessage.Source.MQTT },
         onFailure: ((Exception) -> Unit)? = null,
     ) {
         val appContext = context?.applicationContext
@@ -113,6 +114,9 @@ object RemoteMessageManager {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             commandsMutex.withLock {
                 withContext(Dispatchers.Main) {
+                    if (!canDispatch()) {
+                        return@withContext
+                    }
                     var nativeContext = appContext
 
                     fun reportFailure(e: Exception) {
@@ -174,6 +178,7 @@ object RemoteMessageManager {
                                 RemoteInboundHandler.handleInboundCommand(
                                     selectedNativeContext,
                                     command,
+                                    canDispatch,
                                 )
                             }
                         }
@@ -181,6 +186,9 @@ object RemoteMessageManager {
                         throw e
                     } catch (e: Exception) {
                         reportFailure(e)
+                    }
+                    if (!canDispatch()) {
+                        return@withContext
                     }
                     try {
                         // Resolve the active screen after native work, since it may
@@ -197,7 +205,9 @@ object RemoteMessageManager {
                                     false
                                 }
                             if (
-                                eligible && webViewCommandHandlers.contains(handler)
+                                eligible &&
+                                    webViewCommandHandlers.contains(handler) &&
+                                    canDispatch()
                             ) {
                                 handler.handle(command)
                                 break

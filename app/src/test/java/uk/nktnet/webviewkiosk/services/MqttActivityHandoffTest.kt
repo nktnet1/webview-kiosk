@@ -862,6 +862,7 @@ class MqttActivityHandoffTest {
                         data = InboundToastCommand.ToastData(id),
                     ),
                     source,
+                    canDispatch = { true },
                 )
                 awaitConditionSuspending { dispatched.isCompleted }
                 assertEquals(source, dispatched.await().source)

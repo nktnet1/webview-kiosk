@@ -17,7 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 
 /**
@@ -49,9 +49,8 @@ class MqttLifecycleTest {
             field("pendingCancelConnect").get(manager) as AtomicBoolean
         savedPendingCancellation = pendingCancellation.getAndSet(false)
         val context = RuntimeEnvironment.getApplication()
+        UserSettings(context).mqttEnabled = true
         manager.updateConfig(context, rebuildClient = false)
-        val config = field("config").get(manager) as MqttConfig
-        field("config").set(manager, config.copy(enabled = true))
         fakeClient =
             Proxy.newProxyInstance(
                 Mqtt5AsyncClient::class.java.classLoader,

@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
@@ -80,6 +81,7 @@ class MqttForegroundServiceTest {
     private lateinit var service: MqttForegroundService
     private var destroyed = false
     private lateinit var savedMqttFields: Map<String, Any?>
+    private var savedCancellation = false
     private val publications = LinkedBlockingQueue<Pair<String, ByteArray>>()
     private val mqttState = AtomicReference(MqttClientState.CONNECTED)
     private lateinit var lifecycleThread: Thread
@@ -112,9 +114,19 @@ class MqttForegroundServiceTest {
             )
         settings.historyIndex = 1
         savedMqttFields =
-            listOf("client", "config", "configurationError").associateWith {
-                mqttField(it).get(MqttManager)
-            }
+            listOf(
+                    "client",
+                    "config",
+                    "configurationError",
+                    "pendingDisconnect",
+                    "disconnectRequestId",
+                    "reconnectCancellation",
+                )
+                .associateWith { mqttField(it).get(MqttManager) }
+        savedCancellation = cancellation().getAndSet(false)
+        mqttField("pendingDisconnect").set(MqttManager, null)
+        mqttField("reconnectCancellation")
+            .set(MqttManager, CompletableFuture<Void>())
         MqttManager.updateConfig(context, rebuildClient = false)
         val client =
             Proxy.newProxyInstance(
@@ -123,9 +135,16 @@ class MqttForegroundServiceTest {
             ) { proxy, method, args ->
                 when (method.name) {
                     "getState" -> {
-                        // Startup reads must not consume a background-poll gate.
+                        // Reserve these gates for service status polls.
+                        val thread = Thread.currentThread()
+                        val isPoll =
+                            thread !== lifecycleThread &&
+                                thread.stackTrace.any {
+                                    it.className == MqttManager::class.java.name &&
+                                        it.methodName == "getState"
+                                }
                         val gate =
-                            if (Thread.currentThread() !== lifecycleThread) {
+                            if (isPoll) {
                                 pollReadGates[pollReadCount.incrementAndGet()]
                             } else {
                                 null
@@ -139,7 +158,14 @@ class MqttForegroundServiceTest {
                         }
                         state
                     }
-                    "publishWith" -> publicationBuilder(method.returnType)
+                    "publishWith" ->
+                        messageBuilder(method.returnType) { topic, payload ->
+                            publications.add(topic to payload)
+                        }
+                    "disconnectWith" ->
+                        messageBuilder(method.returnType) { _, _ ->
+                            mqttState.set(MqttClientState.DISCONNECTED)
+                        }
                     "hashCode" -> System.identityHashCode(proxy)
                     "equals" -> proxy === args?.firstOrNull()
                     "toString" -> "ServiceTestMqttClient"
@@ -167,6 +193,7 @@ class MqttForegroundServiceTest {
         savedMqttFields.forEach { [name, savedValue] ->
             mqttField(name).set(MqttManager, savedValue)
         }
+        cancellation().set(savedCancellation)
         ToastManager.cancel()
     }
 
@@ -334,6 +361,7 @@ class MqttForegroundServiceTest {
         userSettings.mqttEnabled = false
         assertEquals(Service.START_NOT_STICKY, start())
         userSettings.mqttEnabled = true
+        mqttState.set(MqttClientState.CONNECTED)
 
         assertEquals(Service.START_STICKY, start(2))
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
@@ -682,6 +710,7 @@ class MqttForegroundServiceTest {
             RemoteMessageManager.emitCommand(
                 InboundClearHistoryCommand(messageId = id, interact = false),
                 Source.MQTT,
+                canDispatch = { true },
             )
             withTimeout(5.seconds) {
                 while (!collector.isCompleted) {
@@ -698,7 +727,13 @@ class MqttForegroundServiceTest {
     private fun mqttField(name: String) =
         MqttManager.javaClass.getDeclaredField(name).apply { isAccessible = true }
 
-    private fun publicationBuilder(type: Class<*>): Any {
+    private fun cancellation() =
+        mqttField("pendingCancelConnect").get(MqttManager) as AtomicBoolean
+
+    private fun messageBuilder(
+        type: Class<*>,
+        onSend: (String, ByteArray) -> Unit,
+    ): Any {
         var topic = ""
         var payload = byteArrayOf()
         fun builder(builderType: Class<*>, parent: Any? = null): Any {
@@ -728,12 +763,12 @@ class MqttForegroundServiceTest {
                     "userProperties" -> builder(method.returnType, proxy)
                     "applyUserProperties" -> requireNotNull(parent)
                     "send" -> {
-                        publications.add(topic to payload)
+                        onSend(topic, payload)
                         CompletableFuture.completedFuture(null)
                     }
                     "hashCode" -> System.identityHashCode(proxy)
                     "equals" -> proxy === args?.firstOrNull()
-                    "toString" -> "ServiceTestPublishBuilder"
+                    "toString" -> "ServiceTestMessageBuilder"
                     else ->
                         throw AssertionError(
                             "Unexpected MQTT builder operation: ${method.name}",

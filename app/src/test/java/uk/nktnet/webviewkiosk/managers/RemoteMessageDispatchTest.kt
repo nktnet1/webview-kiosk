@@ -272,6 +272,7 @@ class RemoteMessageDispatchTest {
                 RemoteMessageManager.emitCommand(
                     InboundGoBackCommand(messageId = "mqtt", interact = false),
                     Source.MQTT,
+                    canDispatch = { true },
                     onFailure = { events.add("failure:${it.message}") },
                 )
                 awaitDispatch(collector)
@@ -316,6 +317,7 @@ class RemoteMessageDispatchTest {
             RemoteMessageManager.emitCommand(
                 InboundGoBackCommand(messageId = "handoff", interact = false),
                 Source.MQTT,
+                canDispatch = { true },
             )
             awaitDispatch(collector)
 
@@ -352,6 +354,7 @@ class RemoteMessageDispatchTest {
                 RemoteMessageManager.emitCommand(
                     InboundGoBackCommand(messageId = "broken", interact = false),
                     Source.MQTT,
+                    canDispatch = { true },
                     onFailure = {
                         failuresReported++
                         throw IllegalStateException("failure observer retired")
@@ -369,6 +372,55 @@ class RemoteMessageDispatchTest {
                     events,
                 )
             } finally {
+                unregister()
+                collector.cancel()
+            }
+        }
+
+    @Test
+    fun queuedMqttCommandRechecksPolicyBeforeDispatchingToTheWebView() =
+        runBlocking {
+            val handled = mutableListOf<String?>()
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            var mqttAllowed = true
+            val unregister =
+                RemoteMessageManager.registerWebViewCommandHandler({ true }) {
+                    if (it.messageId == "blocker") {
+                        started.complete(Unit)
+                        finish.await()
+                    }
+                    handled.add(it.messageId)
+                }
+            val observed = mutableListOf<String?>()
+            val collector =
+                launch(Dispatchers.Unconfined) {
+                    RemoteMessageManager.commandsFlow.take(2).collect {
+                        observed.add(it.message.messageId)
+                    }
+                }
+            try {
+                RemoteMessageManager.emitCommand(
+                    InboundGoBackCommand(messageId = "blocker", interact = false),
+                    Source.UNIFIEDPUSH,
+                )
+                awaitDispatch(started)
+                RemoteMessageManager.emitCommand(
+                    InboundGoBackCommand(messageId = "queued", interact = false),
+                    Source.MQTT,
+                    canDispatch = { mqttAllowed },
+                )
+                mqttAllowed = false
+                RemoteMessageManager.emitCommand(
+                    InboundGoBackCommand(messageId = "marker", interact = false),
+                    Source.UNIFIEDPUSH,
+                )
+                finish.complete(Unit)
+                awaitDispatch(collector)
+                assertEquals(listOf("blocker", "marker"), handled)
+                assertEquals(handled, observed)
+            } finally {
+                finish.complete(Unit)
                 unregister()
                 collector.cancel()
             }

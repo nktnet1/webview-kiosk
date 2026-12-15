@@ -7,8 +7,6 @@ import androidx.compose.ui.res.stringResource
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
-import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent
-import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.BooleanSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 import uk.nktnet.webviewkiosk.utils.initMqttForegroundService
@@ -32,17 +30,10 @@ fun MqttEnabledSetting() {
             val isChanged = isEnabled != userSettings.mqttEnabled
             if (isChanged) {
                 userSettings.mqttEnabled = isEnabled
-                MqttManager.updateConfig(context.applicationContext, false)
-                if (!isEnabled) {
-                    MqttManager.disconnect(
-                        cause =
-                            OutboundDisconnectingEvent.DisconnectCause
-                                .USER_INITIATED_SETTINGS_DISABLED,
-                    )
-                }
                 initMqttForegroundService(
                     context,
-                    isEnabled && userSettings.mqttUseForegroundService,
+                    userSettings.mqttEnabled &&
+                        userSettings.mqttUseForegroundService,
                 )
             }
         },

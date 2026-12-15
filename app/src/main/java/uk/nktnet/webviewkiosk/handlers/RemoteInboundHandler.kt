@@ -48,7 +48,11 @@ object RemoteInboundHandler {
     suspend fun handleInboundCommand(
         context: Context,
         command: InboundCommandMessage,
+        canDispatch: () -> Boolean,
     ) {
+        if (!canDispatch()) {
+            return
+        }
         val userSettings = UserSettings(context)
         val systemSettings = SystemSettings(context)
 
@@ -57,6 +61,9 @@ object RemoteInboundHandler {
                 !DeviceOwnerManager.hasOwnerPermission(context)
         ) {
             DeviceOwnerManager.initWithDhizukuRetry(context.applicationContext)
+            if (!canDispatch()) {
+                return
+            }
         }
 
         if (command.interact) {
@@ -76,11 +83,16 @@ object RemoteInboundHandler {
             }
             is InboundClearHistoryCommand -> {
                 systemSettings.history.awaitReady()
-                WebViewNavigation.clearHistory(systemSettings).await()
+                if (canDispatch()) {
+                    WebViewNavigation.clearHistory(systemSettings).await()
+                }
             }
             is InboundClearCacheCommand -> {
                 WebViewStartup.awaitReady(context.applicationContext)
                 withContext(Dispatchers.Main) {
+                    if (!canDispatch()) {
+                        return@withContext
+                    }
                     try {
                         val webView = WebView(context)
                         try {
