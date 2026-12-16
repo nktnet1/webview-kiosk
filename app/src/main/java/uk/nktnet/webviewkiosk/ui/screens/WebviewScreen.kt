@@ -225,8 +225,6 @@ fun WebviewScreen(navController: NavController) {
         }
     }
 
-    var lastErrorUrl by remember { mutableStateOf("") }
-
     var localNetworkPermissionRequestInFlight by remember { mutableStateOf(false) }
     var retryAfterLocalNetworkPermission by remember { mutableStateOf(false) }
     val localNetworkPermissionLauncher =
@@ -244,6 +242,9 @@ fun WebviewScreen(navController: NavController) {
     var pendingResetHomeUrl by remember { mutableStateOf<String?>(null) }
     var clearHistoryAfterReset by remember { mutableStateOf(false) }
     val creationKey = webViewRecreationKey
+    var lastErrorUrl by remember(creationKey) { mutableStateOf("") }
+    var latestNavigationUrl by
+        remember(creationKey) { mutableStateOf<String?>(null) }
     var historyResetInProgress by remember(creationKey) { mutableStateOf(false) }
     var pdfSignInUrl by remember(creationKey) { mutableStateOf<String?>(null) }
     var mqttLastPublishedUrlJob by
@@ -332,6 +333,10 @@ fun WebviewScreen(navController: NavController) {
                     whitelistRegexes = whitelistRegexes,
                     isActive = ::isCurrentWebView,
                     canRecordHistory = { !historyResetInProgress },
+                    onNavigationStarted = { url ->
+                        latestNavigationUrl = url
+                        lastErrorUrl = ""
+                    },
                     setLastErrorUrl = { errorUrl ->
                         lastErrorUrl = errorUrl
                     },
@@ -362,7 +367,10 @@ fun WebviewScreen(navController: NavController) {
                         (finishedWebView.parent as? WebviewAwareSwipeRefreshLayout)
                             ?.isRefreshing = false
                     },
-                    updateAddressBarAndHistory = { url, _ -> updateAddressBar(url) },
+                    updateAddressBarAndHistory = { url, _ ->
+                        latestNavigationUrl = url
+                        updateAddressBar(url)
+                    },
                     onHttpAuthRequest = { request ->
                         if (isCurrentWebView()) {
                             authRequest?.cancel()
@@ -592,6 +600,14 @@ fun WebviewScreen(navController: NavController) {
         webView.loadUrl(url)
     }
 
+    fun refreshPage() {
+        WebViewNavigation.refresh(
+            { url -> customLoadUrl(url, preservePdfSignIn = true) },
+            systemSettings,
+            userSettings,
+        )
+    }
+
     val canRefreshOnWake by rememberUpdatedState {
         userSettings.refreshOnScreenWake && isCurrentWebView()
     }
@@ -640,9 +656,10 @@ fun WebviewScreen(navController: NavController) {
                     }
                 if (shouldRefresh) {
                     val retryUrl = lastErrorUrl.ifEmpty {
-                        systemSettings.currentUrl.ifEmpty {
-                            webView.url ?: userSettings.homeUrl
-                        }
+                        latestNavigationUrl
+                            ?: systemSettings.currentUrl.ifEmpty {
+                                webView.url ?: userSettings.homeUrl
+                            }
                     }
                     systemSettings.history.onLoadStarted()
                     customLoadUrl(retryUrl, preservePdfSignIn = true)
@@ -661,7 +678,10 @@ fun WebviewScreen(navController: NavController) {
             searchUrl.isNotBlank() &&
                 (searchUrl != systemSettings.currentUrl || userSettings.allowRefresh)
         ) {
-            customLoadUrl(searchUrl)
+            customLoadUrl(
+                searchUrl,
+                preservePdfSignIn = searchUrl == systemSettings.currentUrl,
+            )
         }
     }
 
@@ -729,6 +749,7 @@ fun WebviewScreen(navController: NavController) {
                                         showAppsDialog = { isOpenAppsDialog = true },
                                         webView = webView,
                                         customLoadUrl = ::customLoadUrl,
+                                        onRefresh = ::refreshPage,
                                         isCurrentWebView = ::isCurrentWebView,
                                     )
                                 }
@@ -760,11 +781,7 @@ fun WebviewScreen(navController: NavController) {
                                 userSettings.allowRefresh &&
                                     userSettings.allowPullToRefresh
                             setOnRefreshListener {
-                                WebViewNavigation.refresh(
-                                    ::customLoadUrl,
-                                    systemSettings,
-                                    userSettings,
-                                )
+                                refreshPage()
                             }
                             addView(
                                 webView.apply {
@@ -941,6 +958,7 @@ fun WebviewScreen(navController: NavController) {
         showAppsDialog = { isOpenAppsDialog = true },
         webView = webView,
         customLoadUrl = ::customLoadUrl,
+        onRefresh = ::refreshPage,
         isCurrentWebView = ::isCurrentWebView,
     )
 
@@ -992,12 +1010,7 @@ fun WebviewScreen(navController: NavController) {
                             systemSettings,
                             userSettings,
                         )
-                    is InboundRefreshCommand ->
-                        WebViewNavigation.refresh(
-                            ::customLoadUrl,
-                            systemSettings,
-                            userSettings,
-                        )
+                    is InboundRefreshCommand -> refreshPage()
                     is InboundGoToUrlCommand -> customLoadUrl(command.data.url)
                     is InboundSearchCommand -> addressBarSearch(command.data.query)
                     is InboundLockCommand -> tryLockTask(activity)

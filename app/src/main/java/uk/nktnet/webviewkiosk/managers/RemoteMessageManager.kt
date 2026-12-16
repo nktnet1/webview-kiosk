@@ -45,6 +45,7 @@ object RemoteMessageManager {
         val message: T,
         val source: Source,
         internal val mqttRequestSession: MqttManager.RequestSession? = null,
+        private val canDispatch: () -> Boolean = { true },
     ) {
         enum class Source {
             MQTT,
@@ -54,7 +55,7 @@ object RemoteMessageManager {
         private val claimed = AtomicBoolean(false)
 
         // Activity/service collectors share this claim for settings and requests.
-        fun tryClaim(): Boolean = claimed.compareAndSet(false, true)
+        fun tryClaim(): Boolean = canDispatch() && claimed.compareAndSet(false, true)
     }
 
     val commandsFlow: SharedFlow<RemoteMessage<InboundCommandMessage>>
@@ -229,8 +230,13 @@ object RemoteMessageManager {
     fun emitSettings(
         settings: InboundSettingsMessage,
         source: RemoteMessage.Source,
+        canDispatch: () -> Boolean = { true },
     ) {
-        emitOrdered(settingsFlow, settingsMutex, RemoteMessage(settings, source))
+        emitOrdered(
+            settingsFlow,
+            settingsMutex,
+            RemoteMessage(settings, source, canDispatch = canDispatch),
+        )
     }
 
     fun emitSettingsApplied(
