@@ -1,0 +1,10 @@
+## Changes
+
+- Fixed network recovery and enforced URL rules before navigation
+- Fixed PDF sign-in, refresh, screen wake and rotation
+- Improved kiosk unlock access and settings authentication
+- Fixed MQTT shutdown and stale remote requests
+- Fixed browsing history and form data cleanup
+- Preserved imported file names and excluded kiosk data from backups
+- Improved content-blocking performance
+- Removed unsupported enterprise Wi-Fi QR option
