@@ -117,6 +117,7 @@ fun KioskControlPanel(
     showAppsDialog: () -> Unit,
     webView: WebView,
     customLoadUrl: (newUrl: String) -> Unit,
+    onRefresh: () -> Unit,
     isCurrentWebView: () -> Boolean,
 ) {
     val context = LocalContext.current
@@ -426,11 +427,7 @@ fun KioskControlPanel(
                             action = WebviewControlActionOption.REFRESH,
                             enabled = enableInteraction,
                             onClick = {
-                                WebViewNavigation.refresh(
-                                    customLoadUrl,
-                                    systemSettings,
-                                    userSettings,
-                                )
+                                onRefresh()
                                 showDialog = isSticky
                             },
                             iconRes = R.drawable.baseline_refresh_24,

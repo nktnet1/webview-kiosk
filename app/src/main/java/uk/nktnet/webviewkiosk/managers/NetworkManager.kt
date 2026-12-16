@@ -12,13 +12,13 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 internal data class NetworkAvailability(
-    val connected: Boolean,
-    val internetValidated: Boolean,
+    val connected: Set<Network>,
+    val internetValidated: Set<Network>,
 ) {
     fun recoveredSince(previous: NetworkAvailability?): Boolean =
         previous != null &&
-            ((connected && !previous.connected) ||
-                (internetValidated && !previous.internetValidated))
+            (connected.any { it !in previous.connected } ||
+                internetValidated.any { it !in previous.internetValidated })
 }
 
 object NetworkManager {
@@ -31,35 +31,35 @@ object NetworkManager {
 
             // ConnectivityManager delivers this registration's callbacks serially.
             val networks = mutableMapOf<Network, Boolean>()
-            val initial =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    connectivityManager.activeNetwork?.let { active ->
-                        networks[active] =
-                            connectivityManager
-                                .getNetworkCapabilities(active)
-                                .hasValidatedInternet()
-                    }
-                    NetworkAvailability(
-                        networks.isNotEmpty(),
-                        networks.containsValue(true),
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    NetworkAvailability(
-                        connectivityManager.activeNetworkInfo?.isConnected == true,
-                        internetValidated = false,
-                    )
+            // Seed the registration with existing usable networks, rather than
+            // only the default network. Initial callbacks for an already-connected
+            // secondary network must not be mistaken for a recovery.
+            @Suppress("DEPRECATION")
+            for (network in connectivityManager.allNetworks) {
+                val capabilities =
+                    connectivityManager.getNetworkCapabilities(network) ?: continue
+                if (
+                    capabilities.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_TRUSTED,
+                    ) &&
+                        capabilities.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED,
+                        )
+                ) {
+                    networks[network] = capabilities.hasValidatedInternet()
                 }
-            trySend(initial)
+            }
 
             fun sendAvailability() {
                 trySend(
                     NetworkAvailability(
-                        networks.isNotEmpty(),
-                        networks.containsValue(true),
+                        networks.keys.toSet(),
+                        networks.filterValues { it }.keys.toSet(),
                     ),
                 )
             }
+
+            sendAvailability()
 
             val callback =
                 object : ConnectivityManager.NetworkCallback() {

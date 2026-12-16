@@ -185,6 +185,7 @@ fun AddressBar(
     showAppsDialog: () -> Unit,
     webView: WebView,
     customLoadUrl: (newUrl: String) -> Unit,
+    onRefresh: () -> Unit,
     isCurrentWebView: () -> Boolean,
 ) {
     val context = LocalContext.current
@@ -367,11 +368,7 @@ fun AddressBar(
                         AddressBarMenuItem(
                             action = WebviewControlActionOption.REFRESH,
                             onClick = {
-                                WebViewNavigation.refresh(
-                                    customLoadUrl,
-                                    systemSettings,
-                                    userSettings,
-                                )
+                                onRefresh()
                                 menuExpanded = false
                             },
                             iconRes = R.drawable.baseline_refresh_24,

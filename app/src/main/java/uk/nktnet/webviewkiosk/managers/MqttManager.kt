@@ -1283,7 +1283,11 @@ object MqttManager {
                                     payload,
                                 )
                             ha.settingsCommandTopic ->
-                                handleSettingsMessage(publish, payload)
+                                handleSettingsMessage(
+                                    subscribingClient,
+                                    publish,
+                                    payload,
+                                )
                             ha.requestTopic ->
                                 handleRequestMessage(
                                     subscribingClient,
@@ -1330,7 +1334,7 @@ object MqttManager {
                 config.subscribeSettingsRetainAsPublished,
             ) { publish, payload ->
                 if (publish.topic.toString() !in haControlTopics) {
-                    handleSettingsMessage(publish, payload)
+                    handleSettingsMessage(subscribingClient, publish, payload)
                 }
             }
         }
@@ -1352,7 +1356,15 @@ object MqttManager {
         }
     }
 
-    private fun handleSettingsMessage(publish: Mqtt5Publish, payloadStr: String) {
+    private fun handleSettingsMessage(
+        receivingClient: Mqtt5AsyncClient,
+        publish: Mqtt5Publish,
+        payloadStr: String,
+    ) {
+        val session = RequestSession(receivingClient, subscriptionEpoch.get())
+        if (!isRequestSessionCurrent(session)) {
+            return
+        }
         val settingsMessage = runCatching {
             BaseJson.decodeFromString<InboundSettingsMessage>(payloadStr)
         }
@@ -1381,6 +1393,7 @@ object MqttManager {
             RemoteMessageManager.emitSettings(
                 settingsMessage,
                 RemoteMessageManager.RemoteMessage.Source.MQTT,
+                canDispatch = { isRequestSessionCurrent(session) },
             )
         } else {
             addDebugLog(

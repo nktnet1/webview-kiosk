@@ -288,6 +288,7 @@ data class WebViewConfig(
     val blacklistRegexes: List<String>,
     val whitelistRegexes: List<String>,
     val isActive: () -> Boolean,
+    val onNavigationStarted: (url: String) -> Unit,
     val setLastErrorUrl: (errorUrl: String) -> Unit,
     val onLocalNetworkPermissionMissing: () -> Unit,
     val finishSwipeRefresh: (WebView) -> Unit,
@@ -552,6 +553,9 @@ fun createCustomWebview(
                     userSettings,
                 ) ?: url,
             )
+            // Supersede a previous error before the asynchronous page-start
+            // callback.
+            config.onNavigationStarted(url)
             // Give every accepted main-frame load immediate feedback.
             startLoadingProgress()
         }
@@ -962,7 +966,7 @@ fun createCustomWebview(
                                 backgroundPlayback?.onNavigationStarted()
                                 nativeGps?.onNavigationStarted(url)
                                 awaitingPdfPageStart = false
-                                config.setLastErrorUrl("")
+                                url?.let(config.onNavigationStarted)
                                 config.onHttpAuthRequest(null)
                                 view?.let { completeFileChooser(null, it) }
                                 if (!isCurrentPdfNavigation) {
@@ -1568,7 +1572,7 @@ fun createCustomWebview(
                                     )
                                     clearPdfNavigation()
                                     // Without frame metadata, onPageStarted is
-                                    // responsible for progress tracking.
+                                    // responsible for progress and retry state.
                                     // Fragment-only changes do not load a document.
                                     val currentUrl = view?.url
                                     if (
@@ -1578,6 +1582,7 @@ fun createCustomWebview(
                                                 requestUrl.substringBefore('#') !=
                                                     currentUrl.substringBefore('#'))
                                     ) {
+                                        config.onNavigationStarted(requestUrl)
                                         startLoadingProgress()
                                     }
                                 }

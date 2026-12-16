@@ -1165,6 +1165,49 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Test
+    fun lanRecoveryRetriesAnErroredPageEvenWhileAnotherNetworkIsValidated() {
+        UserSettings(activity).apply {
+            allowRefresh = false
+            refreshOnNetworkAvailable = RefreshOnNetworkAvailableOption.ON_PAGE_ERROR
+        }
+        val webView = webView()
+        val url = "http://192.168.10.15/signage"
+        val connectivity =
+            activity.applicationContext.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+        val callback = shadowOf(connectivity).networkCallbacks.single()
+        val upstream = connectivity.activeNetwork ?: ShadowNetwork.newInstance(104)
+        val internet = ShadowNetworkCapabilities.newInstance()
+        shadowOf(internet).apply {
+            addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+        callback.onCapabilitiesChanged(upstream, internet)
+        val lan = ShadowNetwork.newInstance(105)
+        val local = ShadowNetworkCapabilities.newInstance()
+        shadowOf(local).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        callback.onCapabilitiesChanged(lan, local)
+        frames()
+
+        callback.onLost(lan)
+        loadWithMarker(webView, url)
+        webView.webViewClient.onReceivedHttpError(
+            webView,
+            documentRequest(url),
+            httpError(503),
+        )
+        frames()
+        assertLoadMarker(webView, expected = true)
+        callback.onAvailable(lan)
+        callback.onCapabilitiesChanged(lan, local)
+        frames()
+
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        assertLoadMarker(webView, expected = false)
+    }
+
+    @Test
     fun upstreamInternetRecoveryRetriesAnErroredPageOnTheSameNetwork() {
         UserSettings(activity).apply {
             allowRefresh = false
@@ -1202,6 +1245,98 @@ class MainActivityWebViewRefreshTest {
 
         assertEquals(url, shadowOf(webView).lastLoadedUrl)
         assertLoadMarker(webView, expected = false)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun frameUnknownLegacyOverrideCannotReplaceTheFailedMainFrameRetry() {
+        UserSettings(activity).apply {
+            allowRefresh = false
+            refreshOnNetworkAvailable = RefreshOnNetworkAvailableOption.ON_PAGE_ERROR
+        }
+        val webView = webView()
+        val url = "https://example.invalid/signage"
+        val connectivity =
+            activity.applicationContext.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+        val callback = shadowOf(connectivity).networkCallbacks.single()
+        val network = connectivity.activeNetwork ?: ShadowNetwork.newInstance(106)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        val shadow = shadowOf(capabilities)
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        callback.onCapabilitiesChanged(network, capabilities)
+        frames()
+        loadWithMarker(webView, url)
+        webView.webViewClient.onReceivedHttpError(
+            webView,
+            documentRequest(url),
+            httpError(503),
+        )
+        // Legacy callbacks have no frame identity. An iframe may navigate
+        // without a new main-frame page-start callback.
+        assertFalse(
+            webView.webViewClient.shouldOverrideUrlLoading(
+                webView,
+                "https://iframe.example/secondary",
+            ),
+        )
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        frames()
+
+        assertEquals(url, shadowOf(webView).lastLoadedUrl)
+        assertLoadMarker(webView, expected = false)
+    }
+
+    @Test
+    fun networkRecoveryDoesNotRestoreAnErrorFromASupersededNavigation() {
+        val settings = UserSettings(activity).apply { allowRefresh = false }
+        val webView = webView()
+        val failed = "https://example.invalid/failed"
+        val next = "https://example.invalid/next"
+        val connectivity =
+            activity.applicationContext.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+        val callback = shadowOf(connectivity).networkCallbacks.single()
+        val network = connectivity.activeNetwork ?: ShadowNetwork.newInstance(103)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        val shadow = shadowOf(capabilities)
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        callback.onCapabilitiesChanged(network, capabilities)
+        frames()
+
+        for (policy in
+            listOf(
+                RefreshOnNetworkAvailableOption.ON_PAGE_ERROR,
+                RefreshOnNetworkAvailableOption.ALWAYS,
+            )) {
+            settings.refreshOnNetworkAvailable = policy
+            shadow.removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            callback.onCapabilitiesChanged(network, capabilities)
+            loadWithMarker(webView, failed)
+            webView.webViewClient.onReceivedHttpError(
+                webView,
+                documentRequest(failed),
+                httpError(503),
+            )
+            frames()
+
+            // A new request has been accepted but Chromium has not delivered
+            // its onPageStarted or history callbacks yet.
+            webView.loadUrl(next, mapOf("X-Initial-Load" to "true"))
+            shadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            callback.onCapabilitiesChanged(network, capabilities)
+            frames()
+
+            assertEquals(next, shadowOf(webView).lastLoadedUrl)
+            assertLoadMarker(
+                webView,
+                expected = policy == RefreshOnNetworkAvailableOption.ON_PAGE_ERROR,
+            )
+        }
     }
 
     @Test
@@ -1719,6 +1854,24 @@ class MainActivityWebViewRefreshTest {
                 documentRequest("https://signin.example/login.pdf", redirect = true),
             ),
         )
+
+        // A manual refresh must reload the sign-in page as ordinary web
+        // content, not replace the active sign-in with a new PDF viewer.
+        UserSettings(activity).allowRefresh = true
+        val login = "https://signin.example/login.pdf"
+        loadWithMarker(webView, login)
+        val listenerField =
+            SwipeRefreshLayout::class.java.getDeclaredField("mListener").apply {
+                isAccessible = true
+            }
+        val listener =
+            listenerField.get(webView.parent) as SwipeRefreshLayout.OnRefreshListener
+        listener.onRefresh()
+        frames()
+        assertEquals(login, shadow.lastLoadedUrl)
+        assertNull(webView.getTag(R.id.pdf_source_token))
+        assertLoadMarker(webView, expected = false)
+        UserSettings(activity).allowRefresh = false
 
         val retryLabel = activity.getString(R.string.ui_retry_pdf)
         val retryButton =

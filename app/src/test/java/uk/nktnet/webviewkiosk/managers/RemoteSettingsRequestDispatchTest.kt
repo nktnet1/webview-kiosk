@@ -1,6 +1,7 @@
 package uk.nktnet.webviewkiosk.managers
 
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -15,6 +16,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundRequestMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
@@ -40,6 +42,41 @@ class RemoteSettingsRequestDispatchTest {
                 InboundStatusRequest(messageId = index.toString()),
                 Source.MQTT,
             )
+        }
+    }
+
+    @Test
+    fun queuedSettingsCannotBeClaimedAfterTheirSessionRetires() = runBlocking {
+        val current = AtomicBoolean(true)
+        val deliveries = mutableListOf<RemoteMessage<InboundSettingsMessage>>()
+        val collector =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                RemoteMessageManager.settingsFlow.take(2).collect {
+                    deliveries.add(it)
+                }
+            }
+        try {
+            RemoteMessageManager.emitSettings(
+                InboundSettingsMessage(messageId = "old"),
+                Source.MQTT,
+                canDispatch = current::get,
+            )
+            current.set(false)
+            RemoteMessageManager.emitSettings(
+                InboundSettingsMessage(messageId = "new"),
+                Source.MQTT,
+                canDispatch = { true },
+            )
+            withTimeout(5.seconds) { collector.join() }
+            assertEquals(
+                listOf("old", "new"),
+                deliveries.map { it.message.messageId },
+            )
+            assertFalse(deliveries.first().tryClaim())
+            assertTrue(deliveries.last().tryClaim())
+            assertFalse(deliveries.last().tryClaim())
+        } finally {
+            collector.cancelAndJoin()
         }
     }
 

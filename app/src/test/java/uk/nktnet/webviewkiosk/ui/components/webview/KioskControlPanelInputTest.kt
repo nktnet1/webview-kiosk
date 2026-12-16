@@ -124,6 +124,7 @@ class KioskControlPanelInputTest {
                             showAppsDialog = {},
                             webView = webView,
                             customLoadUrl = {},
+                            onRefresh = {},
                             isCurrentWebView = { true },
                         )
                     }
