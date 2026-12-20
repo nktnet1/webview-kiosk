@@ -69,7 +69,7 @@ fun handleUnlockShortcutKeyEvent(
 @Composable
 fun CustomUnlockShortcutSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context).raw() }
+    val userSettings = remember { UserSettings(context) }
     val focusRequester = remember { FocusRequester() }
 
     var currentValue by remember {

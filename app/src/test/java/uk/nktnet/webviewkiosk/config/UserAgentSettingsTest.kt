@@ -79,7 +79,7 @@ class UserAgentSettingsTest {
     }
 
     @Test
-    fun textPreferencesAcrossSettingsUseTheSharedResolverAndTransfersRemainRaw() {
+    fun onlyOptedInPreferencesExpandAndTransfersRemainRaw() {
         val instanceId = SystemSettings(context).appInstanceId
         val appName = context.getString(R.string.app_name)
         val template = $$"${APP_NAME}/${APP_VERSION}/${APP_INSTANCE_ID}"
@@ -89,13 +89,25 @@ class UserAgentSettingsTest {
         settings.customScriptOnPageStart = template
         settings.mqttServerHost = template
         settings.mqttUsername = template
+        settings.mqttPassword = template
+        settings.customAuthPassword = template
+        settings.mqttHomeAssistantDeviceName = template
+        settings.unifiedPushMessageForDistributor = template
+        settings.searchProviderUrl = template
+        settings.websiteBookmarks = template
         settings.mqttWillPayload = template
         settings.unifiedPushInstance = template
-        assertEquals(expanded, settings.homeUrl)
-        assertEquals("  $expanded  ", settings.websiteBlacklist)
-        assertEquals(expanded, settings.customScriptOnPageStart)
-        assertEquals(expanded, settings.mqttServerHost)
-        assertEquals(expanded, settings.mqttUsername)
+        assertEquals(template, settings.homeUrl)
+        assertEquals("  $template  ", settings.websiteBlacklist)
+        assertEquals(template, settings.customScriptOnPageStart)
+        assertEquals(template, settings.mqttServerHost)
+        assertEquals(template, settings.mqttUsername)
+        assertEquals(template, settings.mqttPassword)
+        assertEquals(template, settings.customAuthPassword)
+        assertEquals(template, settings.mqttHomeAssistantDeviceName)
+        assertEquals(template, settings.unifiedPushMessageForDistributor)
+        assertEquals(template, settings.searchProviderUrl)
+        assertEquals(template, settings.websiteBookmarks)
         assertEquals(expanded, settings.mqttWillPayload)
         assertEquals(expanded, settings.unifiedPushInstance)
         assertEquals(template, settings.raw().homeUrl)
@@ -103,11 +115,11 @@ class UserAgentSettingsTest {
         assertTrue(
             settings.importJson(JSONObject().put(key, "Custom/1.0").toString()),
         )
-        assertEquals(template, settings.raw().homeUrl)
+        assertEquals(template, settings.raw().mqttWillPayload)
         assertEquals(
             template,
-            settings.exportJson().getString(UserSettingsKeys.WebContent.HOME_URL),
+            settings.exportJson().getString(UserSettingsKeys.Mqtt.Will.PAYLOAD),
         )
-        assertEquals(expanded, settings.homeUrl)
+        assertEquals(expanded, settings.mqttWillPayload)
     }
 }

@@ -13,7 +13,7 @@ import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 @Composable
 fun MqttHomeAssistantStatusTopicSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context).raw() }
+    val userSettings = remember { UserSettings(context) }
     val settingKey = UserSettingsKeys.Mqtt.HomeAssistant.STATUS_TOPIC
 
     TextSettingFieldItem(

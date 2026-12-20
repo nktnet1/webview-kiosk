@@ -36,7 +36,7 @@ import uk.nktnet.webviewkiosk.utils.webview.validateMutualTls
 @Composable
 fun MutualTlsSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context).raw() }
+    val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
     val scope = rememberCoroutineScope()
     val certificateInstallerActivity = LocalActivity.current as? MainActivity

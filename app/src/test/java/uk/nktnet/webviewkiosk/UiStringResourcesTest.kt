@@ -190,13 +190,13 @@ class UiStringResourcesTest {
     }
 
     @Test
-    fun everyTextSettingHasGlobalVariableHelp() {
+    fun globalVariableHelpUsesLiteralDollarBraces() {
         assertEquals(
             $$"Global variables (use the ${VARIABLE_NAME} syntax):\n- " +
                 GlobalVariableName.helpList +
                 "\n\nVariables are not secrets. Use them in settings only where their resolved values are appropriate.",
             context.getString(
-                R.string.setting_info_global_variables,
+                R.string.ui_global_variables_help,
                 GlobalVariableName.helpList,
             ),
         )

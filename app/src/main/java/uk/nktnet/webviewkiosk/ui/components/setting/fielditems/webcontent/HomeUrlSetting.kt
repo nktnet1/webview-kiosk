@@ -34,7 +34,7 @@ import uk.nktnet.webviewkiosk.utils.validateUrl
 @Composable
 fun HomeUrlSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context).raw() }
+    val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
     val settingKey = UserSettingsKeys.WebContent.HOME_URL
     val restricted = userSettings.isRestricted(settingKey)

@@ -120,13 +120,14 @@ class FilterSettingsJsonTest {
     }
 
     @Test
-    fun evaluateVariablesWorksForAnyStringSettingAndPreservesOtherTypes() {
-        val key = UserSettingsKeys.WebContent.HOME_URL
+    fun evaluateVariablesWorksOnlyForOptedInSettingsAndPreservesOtherTypes() {
+        val key = UserSettingsKeys.WebEngine.USER_AGENT
         val template = $$"https://example.com/${APP_VERSION}/${UNKNOWN}"
         val settings =
             JSONObject()
                 .put(key, template)
                 .put("newSetting", template)
+                .put(UserSettingsKeys.WebContent.HOME_URL, template)
                 .put("enabled", true)
         val filters =
             arrayOf<JsonElement>(
@@ -139,6 +140,10 @@ class FilterSettingsJsonTest {
                     put("evaluateVariables", true)
                 },
                 buildJsonObject {
+                    put("key", UserSettingsKeys.WebContent.HOME_URL)
+                    put("evaluateVariables", true)
+                },
+                buildJsonObject {
                     put("key", "enabled")
                     put("evaluateVariables", true)
                 },
@@ -148,7 +153,8 @@ class FilterSettingsJsonTest {
         assertEquals(
             buildJsonObject {
                 put(key, expected)
-                put("newSetting", expected)
+                put("newSetting", template)
+                put(UserSettingsKeys.WebContent.HOME_URL, template)
                 put("enabled", true)
             },
             filterSettingsJson(
@@ -160,7 +166,7 @@ class FilterSettingsJsonTest {
     }
 
     @Test
-    fun mqttContextUsesResolvedUsernameAndGlobalVariablesInTheSamePass() {
+    fun mqttContextUsesLiteralUsernameAndGlobalVariablesInTheSamePass() {
         val context = RuntimeEnvironment.getApplication()
         val userSettings = UserSettings(context)
         userSettings.mqttUsername = $$"kiosk-${APP_VERSION}"
@@ -168,7 +174,8 @@ class FilterSettingsJsonTest {
         val key = UserSettingsKeys.Mqtt.Topics.Subscribe.Request.TOPIC
         val template = $$"wk/${USERNAME}/${APP_VERSION}/${EVENT_TYPE}"
         val resolved =
-            "wk/kiosk-${BuildConfig.VERSION_NAME}/${BuildConfig.VERSION_NAME}/" +
+            $$"wk/kiosk-${APP_VERSION}/" +
+                "${BuildConfig.VERSION_NAME}/" +
                 $$"${EVENT_TYPE}"
         assertEquals(resolved, MqttManager.mqttVariableReplacement(template))
         val filters =

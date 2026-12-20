@@ -48,7 +48,7 @@ import uk.nktnet.webviewkiosk.utils.requestFocusWhenPlaced
 @Composable
 fun CustomAuthPasswordSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context).raw() }
+    val userSettings = remember { UserSettings(context) }
     val settingKey = UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD
 
     val restricted = userSettings.isRestricted(settingKey)

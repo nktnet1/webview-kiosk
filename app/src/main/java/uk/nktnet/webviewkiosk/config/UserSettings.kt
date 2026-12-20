@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.util.Base64
 import android.util.Log
 import android.webkit.WebView
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import org.json.JSONArray
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.R
@@ -50,36 +52,53 @@ class UserSettings(
     val context: Context,
     private val resolveVariables: Boolean = true,
 ) {
-    // Settings consumers get effective text by default. Editors and transfers
-    // use the original templates through raw().
+    // Only opted-in settings use the resolving delegate. Editors and
+    // transfers read the original templates through raw().
+    private val rawSettings by lazy { UserSettings(context, false) }
+
     fun raw(): UserSettings =
         if (resolveVariables) {
-            UserSettings(context, false)
+            rawSettings
         } else {
             this
         }
 
     private val variables by lazy { GlobalVariableResolver(context) }
 
-    private fun resolveText(value: String): String =
-        if (resolveVariables) {
-            variables.replace(value, trimResult = false)
-        } else {
-            value
+    private fun withGlobalVariables(
+        key: String,
+        delegate: ReadWriteProperty<Any?, String>,
+    ): ReadWriteProperty<Any?, String> {
+        if (!resolveVariables || !GlobalVariableSettings.supports(key)) {
+            return delegate
         }
+        return object : ReadWriteProperty<Any?, String> {
+            override fun getValue(thisRef: Any?, property: KProperty<*>): String =
+                variables.replace(
+                    delegate.getValue(thisRef, property),
+                    trimResult = false,
+                )
+
+            override fun setValue(
+                thisRef: Any?,
+                property: KProperty<*>,
+                value: String,
+            ) = delegate.setValue(thisRef, property, value)
+        }
+    }
 
     private fun stringPref(
         getRestrictions: () -> Bundle?,
         prefs: SharedPreferences,
         key: String,
         default: String,
-    ) = rawStringPref(getRestrictions, prefs, key, default, ::resolveText)
+    ) = withGlobalVariables(key, rawStringPref(getRestrictions, prefs, key, default))
 
     private fun stringPrefOptional(
         getRestrictions: () -> Bundle?,
         prefs: SharedPreferences,
         key: String,
-    ) = rawStringPrefOptional(getRestrictions, prefs, key, ::resolveText)
+    ) = withGlobalVariables(key, rawStringPrefOptional(getRestrictions, prefs, key))
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(
@@ -1314,14 +1333,8 @@ class UserSettings(
         )
 
     fun refreshMutualTlsState() {
-        val rules =
-            if (resolveVariables) {
-                mutualTls
-            } else {
-                UserSettings(context).mutualTls
-            }
         val activeSiteKeys =
-            parseMutualTlsRules(rules)?.map { it.siteKey }?.toSet() ?: emptySet()
+            parseMutualTlsRules(mutualTls)?.map { it.siteKey }?.toSet() ?: emptySet()
         SystemSettings(context).mutualTlsAliases.enqueueRetain(activeSiteKeys)
         val _ = runCatching { WebView.clearClientCertPreferences(null) }
     }
@@ -1825,7 +1838,7 @@ class UserSettings(
         if (
             settingsAuthRequirement != SettingsAuthRequirementOption.REQUIRE ||
                 isRestricted(UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD) ||
-                raw().customAuthPassword == nextPassword
+                customAuthPassword == nextPassword
         ) {
             return false
         }
@@ -1877,7 +1890,7 @@ class UserSettings(
                         requiresReauthenticationToChangeCustomAuthPassword(
                             json.optString(
                                 UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD,
-                                raw().customAuthPassword,
+                                customAuthPassword,
                             ),
                         ))
             } catch (_: Exception) {

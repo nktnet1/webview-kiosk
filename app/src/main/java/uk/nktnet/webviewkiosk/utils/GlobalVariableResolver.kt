@@ -40,6 +40,14 @@ internal class GlobalVariableResolver(
         additionalReplacementMap: Map<String, String> = emptyMap(),
         trimResult: Boolean = true,
     ): String {
+        if (!value.contains("\${")) {
+            return if (trimResult) {
+                value.trim()
+            } else {
+                value
+            }
+        }
+
         // Resolve values on demand and at most once per template. In particular,
         // unrelated settings must not initialise Android WebView.
         val instanceId by lazy(LazyThreadSafetyMode.NONE) { appInstanceId() }

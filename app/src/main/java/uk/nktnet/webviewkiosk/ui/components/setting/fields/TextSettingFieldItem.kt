@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.GlobalVariableName
+import uk.nktnet.webviewkiosk.config.GlobalVariableSettings
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
@@ -79,11 +80,20 @@ fun TextSettingFieldItem(
         null,
 ) {
     val context = LocalContext.current
-    val variables = remember(context) { GlobalVariableResolver(context) }
+    val supportsVariables = GlobalVariableSettings.supports(settingKey)
+    val variables =
+        remember(context, supportsVariables) {
+            if (supportsVariables) {
+                GlobalVariableResolver(context)
+            } else {
+                null
+            }
+        }
     fun valid(value: String): Boolean =
         validator(
             resolveForValidation?.invoke(value)
-                ?: variables.replace(value, trimResult = false),
+                ?: variables?.replace(value, trimResult = false)
+                ?: value,
         )
 
     val clipboard = LocalClipboard.current
@@ -153,12 +163,16 @@ fun TextSettingFieldItem(
         GenericSettingFieldDialog(
             title = label,
             infoText =
-                infoText +
-                    "\n\n" +
-                    stringResource(
-                        R.string.setting_info_global_variables,
-                        GlobalVariableName.helpList,
-                    ),
+                if (supportsVariables) {
+                    infoText +
+                        "\n\n" +
+                        stringResource(
+                            R.string.ui_global_variables_help,
+                            GlobalVariableName.helpList,
+                        )
+                } else {
+                    infoText
+                },
             settingKey = settingKey,
             restricted = restricted,
             onDismiss = { showDialog = false },

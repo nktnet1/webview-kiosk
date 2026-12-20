@@ -13,7 +13,7 @@ import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 @Composable
 fun CustomBlockPageHtmlSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context).raw() }
+    val userSettings = remember { UserSettings(context) }
     val settingKey = UserSettingsKeys.Appearance.CUSTOM_BLOCK_PAGE_HTML
 
     TextSettingFieldItem(
