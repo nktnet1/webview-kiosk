@@ -144,6 +144,7 @@ internal suspend fun selectMutualTlsCredentials(
     isActive: () -> Boolean,
     chooseAlias: suspend (String?) -> String?,
     loadAlias: suspend (String) -> MutualTlsCredentials?,
+    diagnostics: MutualTlsDiagnostics = MutualTlsDiagnostics(),
 ): MutualTlsSelection? {
     fun active() = isActive() && aliases.isCurrent(revision)
     if (!active()) {
@@ -159,22 +160,45 @@ internal suspend fun selectMutualTlsCredentials(
         return null
     }
     val preselected = rule.alias ?: remembered
+    val source =
+        when {
+            rule.alias != null -> "configured"
+            remembered != null -> "remembered"
+            else -> "none"
+        }
+    diagnostics.info("aliasSource=$source storageAvailable=${aliases.isAvailable}")
     val existing = preselected?.let { loadAlias(it) }
     if (!active()) {
         return null
     }
     if (existing != null && (rule.alias != null || aliases.isAvailable)) {
+        diagnostics.info("reusing credentials")
         return MutualTlsSelection(existing)
     }
     if (existing == null) {
         // A stale KeyChain alias must not remove a newer selection.
-        remembered?.let { aliases.forget(rule.siteKey, it, revision).await() }
+        remembered?.let {
+            val forgotten = aliases.forget(rule.siteKey, it, revision).await()
+            diagnostics.info("forget remembered alias completed=$forgotten")
+        }
     }
     if (!active()) {
         return null
     }
-    val alias =
-        chooseAlias(preselected.takeIf { rule.alias != null || aliases.isAvailable })
+    val pickerAlias = preselected.takeIf {
+        rule.alias != null || aliases.isAvailable
+    }
+    diagnostics.info("picker requested preselected=${pickerAlias != null}")
+    val alias = chooseAlias(pickerAlias)
+    val outcome =
+        when {
+            alias.isNullOrBlank() -> "empty"
+            alias == KeyChain.KEY_ALIAS_SELECTION_DENIED -> "denied"
+            rule.alias != null && alias != rule.alias -> "configured-mismatch"
+            alias == pickerAlias -> "same-alias"
+            else -> "other-alias"
+        }
+    diagnostics.info("picker result=$outcome")
     if (
         alias.isNullOrBlank() ||
             alias == KeyChain.KEY_ALIAS_SELECTION_DENIED ||
@@ -183,6 +207,7 @@ internal suspend fun selectMutualTlsCredentials(
     ) {
         return null
     }
+    diagnostics.info("aliasSource=picker")
     val credentials = loadAlias(alias) ?: return null
     if (!active()) {
         return null
@@ -199,6 +224,11 @@ internal suspend fun selectMutualTlsCredentials(
                     currentCoroutineContext()[Job],
                 )
                 .await()
+    if (rule.alias != null) {
+        diagnostics.info("picker credentials loaded using configured alias")
+    } else {
+        diagnostics.info("picker credentials loaded aliasSaved=$saved")
+    }
     return MutualTlsSelection(credentials, alias.takeUnless { saved }).takeIf {
         active()
     }
@@ -224,6 +254,8 @@ fun handleMutualTlsRequest(
     val aliases = systemSettings.mutualTlsAliases
     val revision = aliases.revision
     val pdfRequest = request as? PdfClientCertRequest
+    val diagnostics = MutualTlsDiagnostics()
+    diagnostics.start(context, pdfRequest != null)
     fun active() =
         isActive() &&
             pdfRequest?.isPending != false &&
@@ -241,6 +273,7 @@ fun handleMutualTlsRequest(
                     aliases = aliases,
                     revision = revision,
                     isActive = ::active,
+                    diagnostics = diagnostics,
                     chooseAlias = { preselected ->
                         suspendCancellableCoroutine { continuation ->
                             val delivered = AtomicBoolean(false)
@@ -259,32 +292,24 @@ fun handleMutualTlsRequest(
                                     request.port,
                                     preselected,
                                 )
-                            } catch (_: Exception) {
+                            } catch (error: Exception) {
+                                diagnostics.failure("choosePrivateKeyAlias", error)
                                 complete(null)
                             }
                         }
                     },
                     loadAlias = { alias ->
                         withContext(Dispatchers.IO) {
-                            runCatching {
-                                val privateKey =
-                                    KeyChain.getPrivateKey(context, alias)
-                                val certificateChain =
-                                    KeyChain.getCertificateChain(context, alias)
-                                if (
-                                    privateKey == null ||
-                                        certificateChain.isNullOrEmpty()
-                                ) {
-                                    null
-                                } else {
-                                    privateKey to certificateChain
-                                }
-                            }
-                                .getOrNull()
+                            loadMutualTlsCredentials(
+                                diagnostics,
+                                { KeyChain.getPrivateKey(context, alias) },
+                                { KeyChain.getCertificateChain(context, alias) },
+                            )
                         }
                     },
                 )
             if (selection != null && active()) {
+                diagnostics.info("proceed with client certificate")
                 proceeded = true
                 if (pdfRequest != null) {
                     pdfRequest.proceed(selection)
@@ -297,6 +322,7 @@ fun handleMutualTlsRequest(
             }
         } finally {
             if (!proceeded) {
+                diagnostics.info("ignore client certificate request")
                 request.ignore()
             }
         }

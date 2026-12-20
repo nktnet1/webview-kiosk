@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
 
@@ -142,6 +143,38 @@ class MutualTlsSelectionTest {
             )
         assertSame(credentials, result?.credentials)
         assertEquals("replacement", database.mutualTlsAliasDao().alias(rule.siteKey))
+    }
+
+    @Test
+    fun logsRememberedAliasFallbackWithoutRevealingAliasOrSite() = runBlocking {
+        ShadowLog.clear()
+        val saved = "sensitive-alias"
+        repository.remember(rule.siteKey, saved, repository.revision).await()
+        var lookups = 0
+        val result =
+            selectMutualTlsCredentials(
+                rule,
+                repository,
+                repository.revision,
+                { true },
+                { saved },
+                {
+                    lookups++
+                    credentials.takeIf { lookups == 2 }
+                },
+            )
+        assertSame(credentials, result?.credentials)
+        val logs = ShadowLog.getLogsForTag("MutualTls").map { it.msg }
+        assertTrue(logs.any { it.contains("aliasSource=remembered") })
+        assertTrue(
+            logs.any { it.contains("forget remembered alias completed=true") },
+        )
+        assertTrue(logs.any { it.contains("picker requested preselected=true") })
+        assertTrue(logs.any { it.contains("picker result=same-alias") })
+        assertTrue(logs.any { it.contains("aliasSource=picker") })
+        assertTrue(logs.any { it.contains("aliasSaved=true") })
+        assertTrue(logs.all { !it.contains(saved) && !it.contains(rule.host) })
+        assertEquals(1, logs.map { it.substringBefore(' ') }.distinct().size)
     }
 
     @Test
