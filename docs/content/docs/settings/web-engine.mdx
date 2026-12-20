@@ -62,13 +62,14 @@ to websites. Some sites may behave differently depending on this value.
 Leave blank to use the system default User Agent.
 
 Supported [global variables](/docs/settings/global-variables#user-agent):
-- `DEFAULT_USER_AGENT` - the system default WebView User Agent
+- `APP_NAME` - the app display name
 - `APP_VERSION` - the installed app version
+- `DEFAULT_USER_AGENT` - the system default WebView User Agent
 
 For example:
 
 ```txt
-${DEFAULT_USER_AGENT} ${APP_VERSION}
+${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})
 ```
 
 The template is stored unchanged and evaluated each time the WebView is created,

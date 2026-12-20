@@ -26,7 +26,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -797,10 +796,7 @@ fun createCustomWebview(
                         domStorageEnabled = userSettings.enableDomStorage
                         cacheMode = userSettings.cacheMode.mode
                         userAgentString =
-                            resolveUserAgent(
-                                userSettings.userAgent,
-                                WebSettings.getDefaultUserAgent(context),
-                            )
+                            resolveUserAgent(context, userSettings.userAgent)
                         layoutAlgorithm = userSettings.layoutAlgorithm.algorithm
                         useWideViewPort = userSettings.useWideViewport
                         loadWithOverviewMode = userSettings.loadWithOverviewMode

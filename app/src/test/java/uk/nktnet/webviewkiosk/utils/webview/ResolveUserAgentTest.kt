@@ -6,20 +6,27 @@ import uk.nktnet.webviewkiosk.BuildConfig
 
 class ResolveUserAgentTest {
     private val defaultAgent = "Mozilla/5.0 TestWebView/123.0"
+    private val appName = "Webview Kiosk"
 
     @Test
     fun blankAgentUsesSystemDefault() {
         for (value in listOf("", "  ", "\t\n")) {
-            assertEquals(defaultAgent, resolveUserAgent(value, defaultAgent))
+            assertEquals(
+                defaultAgent,
+                resolveUserAgent(value, defaultAgent, appName),
+            )
         }
     }
 
     @Test
     fun literalCustomAgentStillWorks() {
-        assertEquals("Custom/1.0", resolveUserAgent("Custom/1.0", defaultAgent))
+        assertEquals(
+            "Custom/1.0",
+            resolveUserAgent("Custom/1.0", defaultAgent, appName),
+        )
         assertEquals(
             "  Custom/1.0  ",
-            resolveUserAgent("  Custom/1.0  ", defaultAgent),
+            resolveUserAgent("  Custom/1.0  ", defaultAgent, appName),
         )
     }
 
@@ -27,27 +34,47 @@ class ResolveUserAgentTest {
     fun expandsDefaultAgentAndInstalledAppVersion() {
         assertEquals(
             "$defaultAgent ${BuildConfig.VERSION_NAME}",
-            resolveUserAgent($$"${DEFAULT_USER_AGENT} ${APP_VERSION}", defaultAgent),
+            resolveUserAgent(
+                $$"${DEFAULT_USER_AGENT} ${APP_VERSION}",
+                defaultAgent,
+                appName,
+            ),
         )
         assertEquals(
             "WebViewKiosk/${BuildConfig.VERSION_NAME}",
-            resolveUserAgent($$"WebViewKiosk/${APP_VERSION}", defaultAgent),
+            resolveUserAgent($$"WebViewKiosk/${APP_VERSION}", defaultAgent, appName),
         )
         assertEquals(
             defaultAgent,
-            resolveUserAgent($$"${DEFAULT_USER_AGENT}", defaultAgent),
+            resolveUserAgent($$"${DEFAULT_USER_AGENT}", defaultAgent, appName),
         )
+    }
+
+    @Test
+    fun expandsAppNameAlongsideTheDefaultAgentAndVersion() {
+        val template = $$"${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})"
+        for (name in listOf(appName, "WK Debug")) {
+            assertEquals(
+                "$defaultAgent ($name ${BuildConfig.VERSION_NAME})",
+                resolveUserAgent(template, defaultAgent, name),
+            )
+            assertEquals(
+                "$name/$name",
+                resolveUserAgent($$"${APP_NAME}/${APP_NAME}", defaultAgent, name),
+            )
+        }
     }
 
     @Test
     fun handlesRepeatedVariablesAndLeavesUnsupportedVariablesUnchanged() {
         assertEquals(
             " $defaultAgent ${BuildConfig.VERSION_NAME} ${BuildConfig.VERSION_NAME} " +
-                $$"${USERNAME} ${APP_INSTANCE_ID} ${app_version} ${unknown} ",
+                $$"${USERNAME} ${APP_INSTANCE_ID} ${app_name} ${app_version} ${unknown} ",
             resolveUserAgent(
                 $$" ${DEFAULT_USER_AGENT} ${APP_VERSION} ${APP_VERSION} " +
-                    $$"${USERNAME} ${APP_INSTANCE_ID} ${app_version} ${unknown} ",
+                    $$"${USERNAME} ${APP_INSTANCE_ID} ${app_name} ${app_version} ${unknown} ",
                 defaultAgent,
+                appName,
             ),
         )
     }
@@ -58,7 +85,7 @@ class ResolveUserAgentTest {
         for (agent in listOf(defaultAgent, "Mozilla/5.0 TestWebView/124.0")) {
             assertEquals(
                 "$agent ${BuildConfig.VERSION_NAME}",
-                resolveUserAgent(template, agent),
+                resolveUserAgent(template, agent, appName),
             )
         }
     }

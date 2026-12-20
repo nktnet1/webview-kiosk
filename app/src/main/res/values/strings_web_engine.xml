@@ -87,11 +87,13 @@ Please use this setting carefully. Proceeding on SSL errors can compromise secur
 Leave blank to use the system default User Agent.
 
 Supported variables:
+- APP_NAME: app display name
 - APP_VERSION: installed app version
 - DEFAULT_USER_AGENT: system default WebView User Agent
 
-Example:
-- ${DEFAULT_USER_AGENT} ${APP_VERSION}"</string>
+Examples:
+- ${DEFAULT_USER_AGENT} ${APP_VERSION}
+- ${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})"</string>
     <!-- UI labels, placeholders, and messages -->
     <string name="ui_clear_certificate_preferences" formatted="false">"Clear certificate preferences"</string>
     <string name="ui_client_certificate_file_exceeds_the_10_mib_limit" formatted="false">"Client certificate file exceeds the 10 MiB limit."</string>

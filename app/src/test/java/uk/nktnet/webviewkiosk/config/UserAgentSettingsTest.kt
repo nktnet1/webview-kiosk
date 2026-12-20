@@ -16,6 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uk.nktnet.webviewkiosk.BuildConfig
+import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.utils.webview.resolveUserAgent
 
 @RunWith(RobolectricTestRunner::class)
@@ -25,7 +26,7 @@ class UserAgentSettingsTest {
     private lateinit var settings: UserSettings
     private lateinit var restrictions: RestrictionsManager
     private val key = UserSettingsKeys.WebEngine.USER_AGENT
-    private val template = $$"${DEFAULT_USER_AGENT} WebViewKiosk/${APP_VERSION}"
+    private val template = $$"${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})"
 
     @Before
     fun setUp() {
@@ -47,9 +48,10 @@ class UserAgentSettingsTest {
         settings.userAgent = template
         assertEquals(template, UserSettings(context).userAgent)
         val defaultAgent = WebSettings.getDefaultUserAgent(context)
+        val appName = context.getString(R.string.app_name)
         assertEquals(
-            "$defaultAgent WebViewKiosk/${BuildConfig.VERSION_NAME}",
-            resolveUserAgent(settings.userAgent, defaultAgent),
+            "$defaultAgent ($appName ${BuildConfig.VERSION_NAME})",
+            resolveUserAgent(context, settings.userAgent),
         )
 
         val exported = settings.exportJson()
@@ -66,9 +68,10 @@ class UserAgentSettingsTest {
             .setApplicationRestrictions(Bundle().apply { putString(key, template) })
         assertTrue(settings.isRestricted(key))
         val defaultAgent = WebSettings.getDefaultUserAgent(context)
+        val appName = context.getString(R.string.app_name)
         assertEquals(
-            "$defaultAgent WebViewKiosk/${BuildConfig.VERSION_NAME}",
-            resolveUserAgent(settings.userAgent, defaultAgent),
+            "$defaultAgent ($appName ${BuildConfig.VERSION_NAME})",
+            resolveUserAgent(context, settings.userAgent),
         )
         assertTrue(
             settings.importJson(JSONObject().put(key, "Other/1.0").toString()),

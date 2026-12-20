@@ -14,10 +14,11 @@ setting, and unrecognised variables are left unchanged.
 
 The [User Agent](/docs/settings/web-engine#user-agent) setting supports:
 
-| Variable Name      | Description                                      |
-| ------------------ | ------------------------------------------------ |
-| APP_VERSION        | Installed app version (e.g. `0.26.31`).          |
-| DEFAULT_USER_AGENT | System default User Agent of Android WebView.     |
+| Variable Name      | Description                                   |
+| ------------------ | --------------------------------------------- |
+| APP_NAME           | App display name (e.g. `Webview Kiosk`).      |
+| APP_VERSION        | Installed app version (e.g. `0.26.31`).       |
+| DEFAULT_USER_AGENT | System default User Agent of Android WebView. |
 
 For example, to append the installed app version to the system default User Agent:
 
@@ -25,10 +26,11 @@ For example, to append the installed app version to the system default User Agen
 ${DEFAULT_USER_AGENT} ${APP_VERSION}
 ```
 
-Or to identify the app by name and version:
+Or to identify the app by name and version. The app display name preserves
+spaces and reflects the installed build variant:
 
 ```txt
-${DEFAULT_USER_AGENT} WebViewKiosk/${APP_VERSION}
+${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})
 ```
 
 ## 2. MQTT [#mqtt]
