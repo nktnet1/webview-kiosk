@@ -36,7 +36,7 @@ import uk.nktnet.webviewkiosk.utils.validateUrl
 @Composable
 fun SearchProviderUrlSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.WebBrowsing.SEARCH_PROVIDER_URL
     val restricted = userSettings.isRestricted(settingKey)
 

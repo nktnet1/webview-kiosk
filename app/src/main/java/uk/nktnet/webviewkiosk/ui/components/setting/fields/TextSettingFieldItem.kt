@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -36,8 +37,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.maskPasswordAccessibilityText
 
 @Composable
@@ -52,6 +55,7 @@ fun TextSettingFieldItem(
     restricted: Boolean,
     onLongClick: ((value: String) -> Unit)? = null,
     validator: (String) -> Boolean = { true },
+    resolveForValidation: ((String) -> String)? = null,
     validationMessage: String? = null,
     onSave: ((String) -> Unit)? = null,
     onSaveDeferred: ((String, () -> Unit) -> Unit)? = null,
@@ -74,6 +78,14 @@ fun TextSettingFieldItem(
         ) -> Unit))? =
         null,
 ) {
+    val context = LocalContext.current
+    val variables = remember(context) { GlobalVariableResolver(context) }
+    fun valid(value: String): Boolean =
+        validator(
+            resolveForValidation?.invoke(value)
+                ?: variables.replace(value, trimResult = false),
+        )
+
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
@@ -140,14 +152,20 @@ fun TextSettingFieldItem(
 
         GenericSettingFieldDialog(
             title = label,
-            infoText = infoText,
+            infoText =
+                infoText +
+                    "\n\n" +
+                    stringResource(
+                        R.string.setting_info_global_variables,
+                        GlobalVariableName.helpList,
+                    ),
             settingKey = settingKey,
             restricted = restricted,
             onDismiss = { showDialog = false },
             saveText = saveText,
             onSave = {
                 val submitted = currentDraft()
-                if (validator(submitted)) {
+                if (valid(submitted)) {
                     if (onSaveDeferred != null) {
                         onSaveDeferred(submitted) {
                             value = submitted
@@ -162,8 +180,7 @@ fun TextSettingFieldItem(
             },
         ) {
             val draftValue = currentDraft()
-            val draftError =
-                remember(draftValue, validator) { !validator(draftValue) }
+            val draftError = remember(draftValue, validator) { !valid(draftValue) }
             val multiline = passwordState == null && isMultiline
 
             Column(modifier = Modifier.fillMaxWidth()) {

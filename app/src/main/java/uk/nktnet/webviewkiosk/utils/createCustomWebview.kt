@@ -26,6 +26,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -107,7 +108,6 @@ import uk.nktnet.webviewkiosk.utils.webview.parseFileChooserResult
 import uk.nktnet.webviewkiosk.utils.webview.parseMutualTlsRules
 import uk.nktnet.webviewkiosk.utils.webview.resolveBlockPageTarget
 import uk.nktnet.webviewkiosk.utils.webview.resolveBlockPageUrl
-import uk.nktnet.webviewkiosk.utils.webview.resolveUserAgent
 import uk.nktnet.webviewkiosk.utils.webview.sameNavigationUrl
 import uk.nktnet.webviewkiosk.utils.webview.scripts.generateDarkReaderScript
 import uk.nktnet.webviewkiosk.utils.webview.scripts.generateDesktopViewportScript
@@ -796,7 +796,9 @@ fun createCustomWebview(
                         domStorageEnabled = userSettings.enableDomStorage
                         cacheMode = userSettings.cacheMode.mode
                         userAgentString =
-                            resolveUserAgent(context, userSettings.userAgent)
+                            userSettings.userAgent.ifBlank {
+                                WebSettings.getDefaultUserAgent(context)
+                            }
                         layoutAlgorithm = userSettings.layoutAlgorithm.algorithm
                         useWideViewPort = userSettings.useWideViewport
                         loadWithOverviewMode = userSettings.loadWithOverviewMode

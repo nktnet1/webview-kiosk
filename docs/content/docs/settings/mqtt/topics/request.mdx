@@ -18,7 +18,7 @@ This pattern is explained in:
 
 ### 1.1. Topic Name [#topic-name]
 
-The [MQTT global variables](/docs/settings/global-variables#mqtt) are supported.
+All [global variables](/docs/settings/global-variables#mqtt) and `USERNAME` are supported.
 For example,
 
 ```js
@@ -71,7 +71,7 @@ the following properties can be provided for all requests:
       <td><code>responseTopic</code></td>
       <td>string <i>(optional)</i></td>
       <td>
-        Topic the server should publish responses to. MQTT global variables are supported.
+        Topic the server should publish responses to. Global variables, `USERNAME` and `RESPONSE_TYPE` are supported.
 
         If empty, the response will be published to the configured *response
         topic name* in settings
@@ -170,15 +170,9 @@ which will return them as an array of strings split by new lines.
 
 #### 2.2.2. Evaluate Variables [#evaluate-variables]
 
-For the following setting keys:
-
-1. `mqtt.connection.client_id`
-1. `mqtt.publish.event.topic`
-1. `mqtt.publish.response.topic`
-1. `mqtt.subscribe.command.topic`
-1. `mqtt.subscribe.settings.topic`
-1. `mqtt.will.topic`
-1. `mqtt.will.payload`
+For any text setting returned by this request, you can evaluate the
+[global variables](/docs/settings/global-variables) in its stored template.
+Settings are returned as raw templates by default.
 
 You can optionally use the object notation below with the `evaluateVariables` property:
 
@@ -195,7 +189,9 @@ You can optionally use the object notation below with the `evaluateVariables` pr
 ]
 ```
 
-which will interpolate MQTT global variables with static values such as `APP_INSTANCE_ID` or `USERNAME`.
+which will evaluate the global variables and any applicable contextual static
+variables such as `USERNAME` for MQTT topics. Message-specific variables
+such as `EVENT_TYPE` and `RESPONSE_TYPE` remain unchanged in a settings response.
 
 #### 2.2.3. Example payload [#example-payload]
 

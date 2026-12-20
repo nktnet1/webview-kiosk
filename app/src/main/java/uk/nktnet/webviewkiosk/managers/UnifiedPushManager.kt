@@ -22,12 +22,10 @@ import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandJsonParser
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
-import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushVariableName
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.utils.BaseJson
 import uk.nktnet.webviewkiosk.utils.isPackageInstalled
 import uk.nktnet.webviewkiosk.utils.isValidVapidPublicKey
-import uk.nktnet.webviewkiosk.utils.replaceVariables
 
 data class UnifiedPushLogEntry(
     val timestamp: Date,
@@ -197,23 +195,14 @@ object UnifiedPushManager {
         }
     }
 
-    fun getInstance(context: Context): String {
-        val userSettings = UserSettings(context)
-        val systemSettings = SystemSettings(context)
-        val instance =
-            if (userSettings.unifiedPushInstance.isNotEmpty()) {
-                replaceVariables(
-                    userSettings.unifiedPushInstance,
-                    mapOf(
-                        UnifiedPushVariableName.APP_INSTANCE_ID.name to
-                            systemSettings.appInstanceId,
-                    ),
-                )
+    fun getInstance(context: Context): String =
+        UserSettings(context).unifiedPushInstance.let {
+            if (it.isNotEmpty()) {
+                it.trim()
             } else {
                 INSTANCE_DEFAULT
             }
-        return instance
-    }
+        }
 
     private fun acceptsInstance(
         context: Context,

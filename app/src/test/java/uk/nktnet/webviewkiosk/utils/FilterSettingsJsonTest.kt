@@ -11,7 +11,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import uk.nktnet.webviewkiosk.BuildConfig
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.managers.MqttManager
 
 @RunWith(RobolectricTestRunner::class)
 class FilterSettingsJsonTest {
@@ -26,7 +30,7 @@ class FilterSettingsJsonTest {
                 put("enabled", true)
                 put("count", 42)
             },
-            filterSettingsJson(settings),
+            filterSettingsJson(RuntimeEnvironment.getApplication(), settings),
         )
     }
 
@@ -49,7 +53,11 @@ class FilterSettingsJsonTest {
                 put("enabled", true)
                 put("count", 42)
             },
-            filterSettingsJson(settings, filters),
+            filterSettingsJson(
+                RuntimeEnvironment.getApplication(),
+                settings,
+                filters,
+            ),
         )
     }
 
@@ -80,7 +88,11 @@ class FilterSettingsJsonTest {
                 )
                 put("other", "first\nsecond")
             },
-            filterSettingsJson(settings, filters),
+            filterSettingsJson(
+                RuntimeEnvironment.getApplication(),
+                settings,
+                filters,
+            ),
         )
     }
 
@@ -99,7 +111,76 @@ class FilterSettingsJsonTest {
 
         assertEquals(
             buildJsonObject { put(key, "first\nsecond") },
-            filterSettingsJson(settings, filters),
+            filterSettingsJson(
+                RuntimeEnvironment.getApplication(),
+                settings,
+                filters,
+            ),
+        )
+    }
+
+    @Test
+    fun evaluateVariablesWorksForAnyStringSettingAndPreservesOtherTypes() {
+        val key = UserSettingsKeys.WebContent.HOME_URL
+        val template = $$"https://example.com/${APP_VERSION}/${UNKNOWN}"
+        val settings =
+            JSONObject()
+                .put(key, template)
+                .put("newSetting", template)
+                .put("enabled", true)
+        val filters =
+            arrayOf<JsonElement>(
+                buildJsonObject {
+                    put("key", key)
+                    put("evaluateVariables", true)
+                },
+                buildJsonObject {
+                    put("key", "newSetting")
+                    put("evaluateVariables", true)
+                },
+                buildJsonObject {
+                    put("key", "enabled")
+                    put("evaluateVariables", true)
+                },
+            )
+        val expected =
+            "https://example.com/${BuildConfig.VERSION_NAME}/" + $$"${UNKNOWN}"
+        assertEquals(
+            buildJsonObject {
+                put(key, expected)
+                put("newSetting", expected)
+                put("enabled", true)
+            },
+            filterSettingsJson(
+                RuntimeEnvironment.getApplication(),
+                settings,
+                filters,
+            ),
+        )
+    }
+
+    @Test
+    fun mqttContextUsesResolvedUsernameAndGlobalVariablesInTheSamePass() {
+        val context = RuntimeEnvironment.getApplication()
+        val userSettings = UserSettings(context)
+        userSettings.mqttUsername = $$"kiosk-${APP_VERSION}"
+        MqttManager.updateConfig(context, rebuildClient = false)
+        val key = UserSettingsKeys.Mqtt.Topics.Subscribe.Request.TOPIC
+        val template = $$"wk/${USERNAME}/${APP_VERSION}/${EVENT_TYPE}"
+        val resolved =
+            "wk/kiosk-${BuildConfig.VERSION_NAME}/${BuildConfig.VERSION_NAME}/" +
+                $$"${EVENT_TYPE}"
+        assertEquals(resolved, MqttManager.mqttVariableReplacement(template))
+        val filters =
+            arrayOf<JsonElement>(
+                buildJsonObject {
+                    put("key", key)
+                    put("evaluateVariables", true)
+                },
+            )
+        assertEquals(
+            buildJsonObject { put(key, resolved) },
+            filterSettingsJson(context, JSONObject().put(key, template), filters),
         )
     }
 }

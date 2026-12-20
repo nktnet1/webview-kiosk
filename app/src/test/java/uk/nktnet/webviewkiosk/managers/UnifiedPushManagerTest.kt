@@ -522,9 +522,10 @@ class UnifiedPushManagerTest {
 
     @Test
     fun instanceVariablesAreExpandedBeforeAcceptingACallback() {
-        val template = "registration-" + '$' + "{APP_INSTANCE_ID}"
+        val template = $$"registration-${APP_INSTANCE_ID}-${APP_VERSION}"
         userSettings.unifiedPushInstance = template
-        val resolved = "registration-" + settings.appInstanceId
+        val resolved =
+            "registration-${settings.appInstanceId}-${uk.nktnet.webviewkiosk.BuildConfig.VERSION_NAME}"
         assertEquals(resolved, UnifiedPushManager.getInstance(context))
 
         send(settingsPayload(), instance = template)

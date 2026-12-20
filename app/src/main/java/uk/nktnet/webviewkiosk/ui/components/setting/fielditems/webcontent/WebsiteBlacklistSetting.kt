@@ -13,7 +13,7 @@ import uk.nktnet.webviewkiosk.utils.validateMultilineRegex
 @Composable
 fun WebsiteBlacklistSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.WebContent.WEBSITE_BLACKLIST
 
     TextSettingFieldItem(

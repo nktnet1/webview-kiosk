@@ -12,7 +12,7 @@ import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 @Composable
 fun MqttWebSocketServerPathSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.Connection.WEBSOCKET_SERVER_PATH
 
     TextSettingFieldItem(

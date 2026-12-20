@@ -90,12 +90,12 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUserPresentEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundVolumeChangedEvent
 import uk.nktnet.webviewkiosk.utils.BaseJson
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
 import uk.nktnet.webviewkiosk.utils.filterSettingsJson
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 import uk.nktnet.webviewkiosk.utils.isValidMqttSubscribeTopic
-import uk.nktnet.webviewkiosk.utils.replaceVariables
 
 data class MqttLogEntry(
     val timestamp: Date,
@@ -232,11 +232,12 @@ object MqttManager {
             return
         }
         val systemSettings = SystemSettings(context)
+        val templates = userSettings.raw()
         config =
             MqttConfig(
                 appInstanceId = systemSettings.appInstanceId,
                 enabled = userSettings.mqttEnabled,
-                clientId = userSettings.mqttClientId,
+                clientId = templates.mqttClientId,
                 serverHost = userSettings.mqttServerHost,
                 serverPort = userSettings.mqttServerPort,
                 username = userSettings.mqttUsername,
@@ -250,32 +251,32 @@ object MqttManager {
                 sessionExpiryInterval = userSettings.mqttSessionExpiryInterval,
                 useWebSocket = userSettings.mqttUseWebSocket,
                 webSocketServerPath = userSettings.mqttWebSocketServerPath,
-                publishEventTopic = userSettings.mqttPublishEventTopic,
+                publishEventTopic = templates.mqttPublishEventTopic,
                 publishEventQos = userSettings.mqttPublishEventQos,
                 publishEventRetain = userSettings.mqttPublishEventRetain,
-                publishResponseTopic = userSettings.mqttPublishResponseTopic,
+                publishResponseTopic = templates.mqttPublishResponseTopic,
                 publishResponseQos = userSettings.mqttPublishResponseQos,
                 publishResponseRetain = userSettings.mqttPublishResponseRetain,
-                subscribeCommandTopic = userSettings.mqttSubscribeCommandTopic,
+                subscribeCommandTopic = templates.mqttSubscribeCommandTopic,
                 subscribeCommandQos = userSettings.mqttSubscribeCommandQos,
                 subscribeCommandRetainHandling =
                     userSettings.mqttSubscribeCommandRetainHandling,
                 subscribeCommandRetainAsPublished =
                     userSettings.mqttSubscribeCommandRetainAsPublished,
-                subscribeSettingsTopic = userSettings.mqttSubscribeSettingsTopic,
+                subscribeSettingsTopic = templates.mqttSubscribeSettingsTopic,
                 subscribeSettingsQos = userSettings.mqttSubscribeSettingsQos,
                 subscribeSettingsRetainHandling =
                     userSettings.mqttSubscribeSettingsRetainHandling,
                 subscribeSettingsRetainAsPublished =
                     userSettings.mqttSubscribeSettingsRetainAsPublished,
-                subscribeRequestTopic = userSettings.mqttSubscribeRequestTopic,
+                subscribeRequestTopic = templates.mqttSubscribeRequestTopic,
                 subscribeRequestQos = userSettings.mqttSubscribeRequestQos,
                 subscribeRequestRetainHandling =
                     userSettings.mqttSubscribeRequestRetainHandling,
                 subscribeRequestRetainAsPublished =
                     userSettings.mqttSubscribeRequestRetainAsPublished,
-                willTopic = userSettings.mqttWillTopic,
-                willPayload = userSettings.mqttWillPayload,
+                willTopic = templates.mqttWillTopic,
+                willPayload = templates.mqttWillPayload,
                 willQos = userSettings.mqttWillQos,
                 willRetain = userSettings.mqttWillRetain,
                 willMessageExpiryInterval =
@@ -1013,7 +1014,11 @@ object MqttManager {
                 correlationData = settingsRequest.correlationData,
                 data =
                     OutboundSettingsResponse.SettingsResponseData(
-                        filterSettingsJson(settings, settingsRequest.data.settings),
+                        filterSettingsJson(
+                            checkNotNull(effectiveSettings).context,
+                            settings,
+                            settingsRequest.data.settings,
+                        ),
                     ),
             )
         publishResponseMessage(
@@ -1919,12 +1924,13 @@ object MqttManager {
         value: String,
         additionalReplacementMap: Map<String, String> = emptyMap(),
     ): String {
-        val variableReplacementMap =
-            mapOf(
-                MqttVariableName.APP_INSTANCE_ID.name to config.appInstanceId,
-                MqttVariableName.USERNAME.name to config.username,
-            ) + additionalReplacementMap
-
-        return replaceVariables(value, variableReplacementMap)
+        val currentConfig = config
+        val context = checkNotNull(effectiveSettings).context
+        return GlobalVariableResolver(context, currentConfig.appInstanceId)
+            .replace(
+                value,
+                mapOf(MqttVariableName.USERNAME.name to currentConfig.username) +
+                    additionalReplacementMap,
+            )
     }
 }

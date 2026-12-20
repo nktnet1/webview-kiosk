@@ -17,7 +17,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uk.nktnet.webviewkiosk.BuildConfig
 import uk.nktnet.webviewkiosk.R
-import uk.nktnet.webviewkiosk.utils.webview.resolveUserAgent
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -46,19 +45,19 @@ class UserAgentSettingsTest {
     @Test
     fun storesAndExportsTemplateRatherThanExpandedUserAgent() {
         settings.userAgent = template
-        assertEquals(template, UserSettings(context).userAgent)
+        assertEquals(template, UserSettings(context).raw().userAgent)
         val defaultAgent = WebSettings.getDefaultUserAgent(context)
         val appName = context.getString(R.string.app_name)
         assertEquals(
             "$defaultAgent ($appName ${BuildConfig.VERSION_NAME})",
-            resolveUserAgent(context, settings.userAgent),
+            settings.userAgent,
         )
 
         val exported = settings.exportJson()
         assertEquals(template, exported.getString(key))
         settings.userAgent = ""
         assertTrue(settings.importJson(exported.toString()))
-        assertEquals(template, settings.userAgent)
+        assertEquals(template, settings.raw().userAgent)
     }
 
     @Test
@@ -71,11 +70,44 @@ class UserAgentSettingsTest {
         val appName = context.getString(R.string.app_name)
         assertEquals(
             "$defaultAgent ($appName ${BuildConfig.VERSION_NAME})",
-            resolveUserAgent(context, settings.userAgent),
+            settings.userAgent,
         )
         assertTrue(
             settings.importJson(JSONObject().put(key, "Other/1.0").toString()),
         )
         assertEquals(template, settings.exportJson().getString(key))
+    }
+
+    @Test
+    fun textPreferencesAcrossSettingsUseTheSharedResolverAndTransfersRemainRaw() {
+        val instanceId = SystemSettings(context).appInstanceId
+        val appName = context.getString(R.string.app_name)
+        val template = $$"${APP_NAME}/${APP_VERSION}/${APP_INSTANCE_ID}"
+        val expanded = "$appName/${BuildConfig.VERSION_NAME}/$instanceId"
+        settings.homeUrl = template
+        settings.websiteBlacklist = "  $template  "
+        settings.customScriptOnPageStart = template
+        settings.mqttServerHost = template
+        settings.mqttUsername = template
+        settings.mqttWillPayload = template
+        settings.unifiedPushInstance = template
+        assertEquals(expanded, settings.homeUrl)
+        assertEquals("  $expanded  ", settings.websiteBlacklist)
+        assertEquals(expanded, settings.customScriptOnPageStart)
+        assertEquals(expanded, settings.mqttServerHost)
+        assertEquals(expanded, settings.mqttUsername)
+        assertEquals(expanded, settings.mqttWillPayload)
+        assertEquals(expanded, settings.unifiedPushInstance)
+        assertEquals(template, settings.raw().homeUrl)
+        assertEquals(template, settings.raw().mqttWillPayload)
+        assertTrue(
+            settings.importJson(JSONObject().put(key, "Custom/1.0").toString()),
+        )
+        assertEquals(template, settings.raw().homeUrl)
+        assertEquals(
+            template,
+            settings.exportJson().getString(UserSettingsKeys.WebContent.HOME_URL),
+        )
+        assertEquals(expanded, settings.homeUrl)
     }
 }

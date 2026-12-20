@@ -10,13 +10,10 @@ The distributor app receives push notifications from the push server and forward
     <string name="setting_info_unified_push_enabled">"Allow %1$s to process new push messages or register new endpoints."</string>
     <string name="setting_info_unified_push_instance">"Registration instance. Can be used to create multiple registrations.
 
-Supported variables:
+Example:
 - %1$s
 
-Example:
-- %2$s
-
-If left blank, %3$s will be used."</string>
+If left blank, %2$s will be used."</string>
     <string name="setting_info_unified_push_message_for_distributor" formatted="false">"A customised message that may be shown by the distributor UI to identify this registration."</string>
     <string name="setting_info_unified_push_process_unencrypted_messages">"When enabled, %1$s will also handle UnifiedPush messages that did not successfully decrypt.
 

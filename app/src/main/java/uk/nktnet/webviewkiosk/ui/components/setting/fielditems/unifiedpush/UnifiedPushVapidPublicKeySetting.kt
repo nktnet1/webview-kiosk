@@ -27,7 +27,7 @@ import uk.nktnet.webviewkiosk.utils.isValidVapidPublicKey
 @Composable
 fun UnifiedPushVapidPublicKeySetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.UnifiedPush.VAPID_PUBLIC_KEY
     val restricted = userSettings.isRestricted(settingKey)
 

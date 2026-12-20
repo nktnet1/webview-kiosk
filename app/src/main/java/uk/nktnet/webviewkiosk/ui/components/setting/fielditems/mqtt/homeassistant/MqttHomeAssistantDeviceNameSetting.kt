@@ -13,7 +13,7 @@ import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 @Composable
 fun MqttHomeAssistantDeviceNameSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.HomeAssistant.DEVICE_NAME
 
     val automaticLabel = stringResource(R.string.ui_automatic)

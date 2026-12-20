@@ -25,33 +25,30 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import uk.nktnet.webviewkiosk.R
-import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
-import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushVariableName
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
-import uk.nktnet.webviewkiosk.utils.replaceVariables
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 
 @Composable
 fun UnifiedPushInstanceSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
-    val systemSettings = remember { SystemSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
+    val variables = remember(context) { GlobalVariableResolver(context) }
     val settingKey = UserSettingsKeys.UnifiedPush.INSTANCE
     val restricted = userSettings.isRestricted(settingKey)
 
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
-    val recommendedClientId =
-        $$"wk-${$${UnifiedPushVariableName.APP_INSTANCE_ID.name}}"
+    val recommendedClientId = $$"wk-${$${GlobalVariableName.APP_INSTANCE_ID.name}}"
 
     TextSettingFieldItem(
         infoText =
             stringResource(
                 settingDefinition(settingKey).descriptionRes,
-                UnifiedPushVariableName.APP_INSTANCE_ID.name,
                 recommendedClientId,
                 INSTANCE_DEFAULT,
             ),
@@ -61,13 +58,7 @@ fun UnifiedPushInstanceSetting() {
             if (it.trim().isEmpty()) {
                 context.getString(R.string.ui_blank)
             } else {
-                replaceVariables(
-                    it,
-                    mapOf(
-                        UnifiedPushVariableName.APP_INSTANCE_ID.name to
-                            systemSettings.appInstanceId,
-                    ),
-                )
+                variables.replace(it)
             }
         },
         settingKey = settingKey,
@@ -78,13 +69,7 @@ fun UnifiedPushInstanceSetting() {
                 val clipData =
                     ClipData.newPlainText(
                         context.getString(R.string.ui_unifiedpush_instance),
-                        replaceVariables(
-                            v,
-                            mapOf(
-                                UnifiedPushVariableName.APP_INSTANCE_ID.name to
-                                    systemSettings.appInstanceId,
-                            ),
-                        ),
+                        variables.replace(v),
                     )
                 clipboard.setClipEntry(clipData.toClipEntry())
             }

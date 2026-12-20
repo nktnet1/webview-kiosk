@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.Bundle
 import android.util.Base64
 import android.util.Log
 import android.webkit.WebView
@@ -36,15 +37,50 @@ import uk.nktnet.webviewkiosk.config.option.ThemeOption
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.option.WebViewInsetOption
 import uk.nktnet.webviewkiosk.config.option.WebviewControlActionOption
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.booleanPref
 import uk.nktnet.webviewkiosk.utils.enumListPref
 import uk.nktnet.webviewkiosk.utils.intPref
 import uk.nktnet.webviewkiosk.utils.stringEnumPref
-import uk.nktnet.webviewkiosk.utils.stringPref
-import uk.nktnet.webviewkiosk.utils.stringPrefOptional
+import uk.nktnet.webviewkiosk.utils.stringPref as rawStringPref
+import uk.nktnet.webviewkiosk.utils.stringPrefOptional as rawStringPrefOptional
 import uk.nktnet.webviewkiosk.utils.webview.parseMutualTlsRules
 
-class UserSettings(val context: Context) {
+class UserSettings(
+    val context: Context,
+    private val resolveVariables: Boolean = true,
+) {
+    // Settings consumers get effective text by default. Editors and transfers
+    // use the original templates through raw().
+    fun raw(): UserSettings =
+        if (resolveVariables) {
+            UserSettings(context, false)
+        } else {
+            this
+        }
+
+    private val variables by lazy { GlobalVariableResolver(context) }
+
+    private fun resolveText(value: String): String =
+        if (resolveVariables) {
+            variables.replace(value, trimResult = false)
+        } else {
+            value
+        }
+
+    private fun stringPref(
+        getRestrictions: () -> Bundle?,
+        prefs: SharedPreferences,
+        key: String,
+        default: String,
+    ) = rawStringPref(getRestrictions, prefs, key, default, ::resolveText)
+
+    private fun stringPrefOptional(
+        getRestrictions: () -> Bundle?,
+        prefs: SharedPreferences,
+        key: String,
+    ) = rawStringPrefOptional(getRestrictions, prefs, key, ::resolveText)
+
     private val prefs: SharedPreferences =
         context.getSharedPreferences(
             UserSettingsKeys.PREFS_NAME,
@@ -1278,13 +1314,22 @@ class UserSettings(val context: Context) {
         )
 
     fun refreshMutualTlsState() {
+        val rules =
+            if (resolveVariables) {
+                mutualTls
+            } else {
+                UserSettings(context).mutualTls
+            }
         val activeSiteKeys =
-            parseMutualTlsRules(mutualTls)?.map { it.siteKey }?.toSet() ?: emptySet()
+            parseMutualTlsRules(rules)?.map { it.siteKey }?.toSet() ?: emptySet()
         SystemSettings(context).mutualTlsAliases.enqueueRetain(activeSiteKeys)
         val _ = runCatching { WebView.clearClientCertPreferences(null) }
     }
 
     fun exportJson(): JSONObject {
+        if (resolveVariables) {
+            return raw().exportJson()
+        }
         val json =
             JSONObject().apply {
                 put(UserSettingsKeys.WebContent.HOME_URL, homeUrl)
@@ -1780,7 +1825,7 @@ class UserSettings(val context: Context) {
         if (
             settingsAuthRequirement != SettingsAuthRequirementOption.REQUIRE ||
                 isRestricted(UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD) ||
-                customAuthPassword == nextPassword
+                raw().customAuthPassword == nextPassword
         ) {
             return false
         }
@@ -1832,7 +1877,7 @@ class UserSettings(val context: Context) {
                         requiresReauthenticationToChangeCustomAuthPassword(
                             json.optString(
                                 UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD,
-                                customAuthPassword,
+                                raw().customAuthPassword,
                             ),
                         ))
             } catch (_: Exception) {
@@ -1842,6 +1887,9 @@ class UserSettings(val context: Context) {
     }
 
     fun importJson(jsonStr: String): Boolean {
+        if (resolveVariables) {
+            return raw().importJson(jsonStr)
+        }
         return try {
             val json = JSONObject(jsonStr)
 

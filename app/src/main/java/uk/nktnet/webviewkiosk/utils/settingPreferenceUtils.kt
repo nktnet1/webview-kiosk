@@ -14,24 +14,26 @@ fun stringPref(
     prefs: SharedPreferences,
     key: String,
     default: String,
+    transform: (String) -> String = { it },
 ) =
     object : ReadWriteProperty<Any?, String> {
         override fun getValue(thisRef: Any?, property: KProperty<*>) =
-            if (getRestrictions()?.containsKey(key) == true) {
-                try {
-                    getRestrictions()?.getString(key)?.takeIf { it.isNotBlank() }
-                        ?: default
-                } catch (_: Exception) {
-                    prefs.edit {
-                        putString(key, default)
+            (if (getRestrictions()?.containsKey(key) == true) {
+                    try {
+                        getRestrictions()?.getString(key)?.takeIf { it.isNotBlank() }
+                            ?: default
+                    } catch (_: Exception) {
+                        prefs.edit {
+                            putString(key, default)
+                        }
+                        default
                     }
-                    default
-                }
-            } else {
-                prefs.getString(key, null)?.takeIf {
-                    it.isNotBlank()
-                } ?: default
-            }
+                } else {
+                    prefs.getString(key, null)?.takeIf {
+                        it.isNotBlank()
+                    } ?: default
+                })
+                .let(transform)
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
             if (getRestrictions()?.containsKey(key) != true) {
@@ -46,19 +48,21 @@ fun stringPrefOptional(
     getRestrictions: () -> Bundle? = { null },
     prefs: SharedPreferences,
     key: String,
+    transform: (String) -> String = { it },
 ) =
     object : ReadWriteProperty<Any?, String> {
         override fun getValue(thisRef: Any?, property: KProperty<*>) =
-            if (getRestrictions()?.containsKey(key) == true) {
-                getRestrictions()?.getString(key) ?: ""
-            } else {
-                try {
-                    prefs.getString(key, null) ?: ""
-                } catch (_: Exception) {
-                    prefs.edit { putString(key, "") }
-                    ""
-                }
-            }
+            (if (getRestrictions()?.containsKey(key) == true) {
+                    getRestrictions()?.getString(key) ?: ""
+                } else {
+                    try {
+                        prefs.getString(key, null) ?: ""
+                    } catch (_: Exception) {
+                        prefs.edit { putString(key, "") }
+                        ""
+                    }
+                })
+                .let(transform)
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
             if (getRestrictions()?.containsKey(key) != true) {

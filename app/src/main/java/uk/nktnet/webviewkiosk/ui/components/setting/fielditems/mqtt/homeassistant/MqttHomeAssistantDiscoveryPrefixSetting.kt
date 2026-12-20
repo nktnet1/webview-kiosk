@@ -13,7 +13,7 @@ import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 @Composable
 fun MqttHomeAssistantDiscoveryPrefixSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.HomeAssistant.DISCOVERY_PREFIX
 
     TextSettingFieldItem(

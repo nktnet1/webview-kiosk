@@ -27,7 +27,7 @@ import uk.nktnet.webviewkiosk.utils.isPackageInstalled
 @Composable
 fun UnifiedPushDistributorSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.UnifiedPush.DISTRIBUTOR
     val restricted = userSettings.isRestricted(settingKey)
 

@@ -35,7 +35,7 @@ import uk.nktnet.webviewkiosk.utils.validateUrl
 @Composable
 fun WebsiteBookmarksSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val systemSettings = remember { SystemSettings(context) }
     val settingKey = UserSettingsKeys.WebContent.WEBSITE_BOOKMARKS
     val restricted = userSettings.isRestricted(settingKey)
