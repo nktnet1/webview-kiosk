@@ -19,7 +19,7 @@ The settings below are modelled after HiveMQ client library's documentation for
 The MQTT topic to publish the last will message if the client
 disconnects unexpectedly.
 
-All global variables are supported, e.g. you can use
+[MQTT global variables](/docs/settings/global-variables#mqtt) are supported, e.g. you can use
 
 ```js
 wk/${USERNAME}/${APP_INSTANCE_ID}/will
@@ -38,6 +38,8 @@ Determines the guarantee of message delivery in case of client disconnect.
 
 The MQTT payload to send for the last will message if the client
 disconnects unexpectedly.
+
+[MQTT global variables](/docs/settings/global-variables#mqtt) are supported.
 
 **Default:**
 

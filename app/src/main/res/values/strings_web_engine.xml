@@ -81,9 +81,17 @@ Options:
 Please use this setting carefully. Proceeding on SSL errors can compromise security."</string>
     <string name="setting_info_support_zoom" formatted="false">"Sets whether the WebView should support zooming using its on-screen zoom controls and gestures."</string>
     <string name="setting_info_use_wide_view_port" formatted="false">"Enable wide viewport support in the WebView for responsive pages."</string>
+    <!-- Translators: Preserve ${VARIABLE} tokens in the User Agent example. -->
     <string name="setting_info_user_agent" formatted="false">"The User Agent string controls how the web engine identifies itself to websites. Some sites may behave differently depending on this value.
 
-Leave blank to use the system default User Agent."</string>
+Leave blank to use the system default User Agent.
+
+Supported variables:
+- APP_VERSION: installed app version
+- DEFAULT_USER_AGENT: system default WebView User Agent
+
+Example:
+- ${DEFAULT_USER_AGENT} ${APP_VERSION}"</string>
     <!-- UI labels, placeholders, and messages -->
     <string name="ui_clear_certificate_preferences" formatted="false">"Clear certificate preferences"</string>
     <string name="ui_client_certificate_file_exceeds_the_10_mib_limit" formatted="false">"Client certificate file exceeds the 10 MiB limit."</string>

@@ -189,6 +189,19 @@ class UiStringResourcesTest {
     }
 
     @Test
+    fun userAgentVariableExampleKeepsItsLiteralDollarBraces() {
+        assertEquals(
+            "The User Agent string controls how the web engine identifies itself to " +
+                "websites. Some sites may behave differently depending on this value.\n\n" +
+                "Leave blank to use the system default User Agent.\n\n" +
+                "Supported variables:\n- APP_VERSION: installed app version\n" +
+                "- DEFAULT_USER_AGENT: system default WebView User Agent\n\n" +
+                $$"Example:\n- ${DEFAULT_USER_AGENT} ${APP_VERSION}",
+            context.getString(R.string.setting_info_user_agent),
+        )
+    }
+
+    @Test
     fun mqttVariableExamplesKeepTheirLiteralDollarBraces() {
         assertEquals(
             "The MQTT topic to publish event messages.\n\n" +

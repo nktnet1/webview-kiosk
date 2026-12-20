@@ -18,7 +18,7 @@ This pattern is explained in:
 
 ### 1.1. Topic Name [#topic-name]
 
-All [global variables](/docs/settings/mqtt/#global-variables) are supported.
+The [MQTT global variables](/docs/settings/global-variables#mqtt) are supported.
 For example,
 
 ```js
@@ -71,7 +71,7 @@ the following properties can be provided for all requests:
       <td><code>responseTopic</code></td>
       <td>string <i>(optional)</i></td>
       <td>
-        Topic the server should publish responses to. Global variables are supported.
+        Topic the server should publish responses to. MQTT global variables are supported.
 
         If empty, the response will be published to the configured *response
         topic name* in settings
@@ -195,7 +195,7 @@ You can optionally use the object notation below with the `evaluateVariables` pr
 ]
 ```
 
-which will interpolates global variables with static values such as `APP_INSTANCE_ID` or `USERNAME`.
+which will interpolate MQTT global variables with static values such as `APP_INSTANCE_ID` or `USERNAME`.
 
 #### 2.2.3. Example payload [#example-payload]
 

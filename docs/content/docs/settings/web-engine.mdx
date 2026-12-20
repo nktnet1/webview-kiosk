@@ -61,6 +61,19 @@ to websites. Some sites may behave differently depending on this value.
 
 Leave blank to use the system default User Agent.
 
+Supported [global variables](/docs/settings/global-variables#user-agent):
+- `DEFAULT_USER_AGENT` - the system default WebView User Agent
+- `APP_VERSION` - the installed app version
+
+For example:
+
+```txt
+${DEFAULT_USER_AGENT} ${APP_VERSION}
+```
+
+The template is stored unchanged and evaluated each time the WebView is created,
+so app and WebView updates are reflected automatically.
+
 **Android API:** [WebSettings#setUserAgentString(java.lang.String)](https://developer.android.com/reference/android/webkit/WebSettings#setUserAgentString(java.lang.String))
 
 **Default:** (blank)

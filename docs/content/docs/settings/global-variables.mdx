@@ -1,0 +1,72 @@
+---
+title: Global Variables
+description: Dynamic values in supported settings
+---
+
+Supported settings can contain variables using the syntax `${VARIABLE_NAME}`.
+Variables are replaced when the setting is used, rather than when it is saved.
+This lets you reuse a settings template across devices and app versions.
+
+Variable names are case-sensitive. The variables available depend on the
+setting, and unrecognised variables are left unchanged.
+
+## 1. User Agent [#user-agent]
+
+The [User Agent](/docs/settings/web-engine#user-agent) setting supports:
+
+| Variable Name      | Description                                      |
+| ------------------ | ------------------------------------------------ |
+| APP_VERSION        | Installed app version (e.g. `0.26.31`).          |
+| DEFAULT_USER_AGENT | System default User Agent of Android WebView.     |
+
+For example, to append the installed app version to the system default User Agent:
+
+```txt
+${DEFAULT_USER_AGENT} ${APP_VERSION}
+```
+
+Or to identify the app by name and version:
+
+```txt
+${DEFAULT_USER_AGENT} WebViewKiosk/${APP_VERSION}
+```
+
+## 2. MQTT [#mqtt]
+
+The [MQTT](/docs/settings/mqtt) client ID, topic names and will payload support:
+
+| Variable Name   | Description                             |
+| --------------- | --------------------------------------- |
+| APP_INSTANCE_ID | Unique identifier for the app instance. |
+| USERNAME        | MQTT username used for authentication.  |
+
+For example:
+
+```js
+wk/${USERNAME}/${APP_INSTANCE_ID}/command
+```
+
+which may evaluate to a string such as
+
+```txt
+// [!code word:kiosk_user_01]
+// [!code word:b8378168-ca69-11f0-af20-5a93ec0e6f90]
+wk/kiosk_user_01/b8378168-ca69-11f0-af20-5a93ec0e6f90/command
+```
+
+Additional variables are supported in specific MQTT topics:
+
+- `EVENT_TYPE` in the [event topic](/docs/settings/mqtt/topics/event#topic-name).
+- `RESPONSE_TYPE` in the [response topic](/docs/settings/mqtt/topics/response#topic-name),
+  including a request's custom response topic.
+
+## 3. UnifiedPush [#unifiedpush]
+
+The [UnifiedPush instance](/docs/settings/unifiedpush#instance) setting supports
+`APP_INSTANCE_ID`, the unique identifier for the app instance.
+
+For example:
+
+```txt
+wk-${APP_INSTANCE_ID}
+```
