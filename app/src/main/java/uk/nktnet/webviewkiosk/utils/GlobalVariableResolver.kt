@@ -40,7 +40,7 @@ internal class GlobalVariableResolver(
         additionalReplacementMap: Map<String, String> = emptyMap(),
         trimResult: Boolean = true,
     ): String {
-        if (!value.contains("\${")) {
+        if (!value.contains($$"${")) {
             return if (trimResult) {
                 value.trim()
             } else {

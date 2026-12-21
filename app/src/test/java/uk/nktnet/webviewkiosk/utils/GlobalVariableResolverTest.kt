@@ -58,7 +58,7 @@ class GlobalVariableResolverTest {
     fun missingWebViewDoesNotPreventOtherVariablesFromResolving() {
         val resolver = GlobalVariableResolver({ instanceId }, { appName }, { null })
         assertEquals(
-            "$appName " + $$"${DEFAULT_USER_AGENT}",
+            $$"$$appName ${DEFAULT_USER_AGENT}",
             resolver.replace($$"${APP_NAME} ${DEFAULT_USER_AGENT}"),
         )
     }
