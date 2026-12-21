@@ -43,6 +43,16 @@ class UserAgentSettingsTest {
     }
 
     @Test
+    fun blankAndLiteralUserAgentsRemainUnchanged() {
+        assertEquals("", settings.userAgent)
+        settings.userAgent = "  "
+        assertEquals("  ", settings.userAgent)
+        settings.userAgent = "Custom/1.0"
+        assertEquals("Custom/1.0", settings.userAgent)
+        assertEquals("Custom/1.0", settings.raw().userAgent)
+    }
+
+    @Test
     fun storesAndExportsTemplateRatherThanExpandedUserAgent() {
         settings.userAgent = template
         assertEquals(template, UserSettings(context).raw().userAgent)

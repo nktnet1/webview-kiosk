@@ -1,7 +1,6 @@
 {
   "defaultOpen": true,
   "pages": [
-    "global-variables",
     "web-content",
     "web-browsing",
     "web-engine",
@@ -11,6 +10,7 @@
     "js-scripts",
     "mqtt",
     "unifiedpush",
-    "about"
+    "about",
+    "global-variables"
   ]
 }

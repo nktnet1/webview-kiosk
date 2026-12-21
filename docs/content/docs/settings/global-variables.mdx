@@ -3,16 +3,8 @@ title: Global Variables
 description: Reusable variables in supported settings
 ---
 
-Settings that intentionally support variable templates can contain variables using
-the syntax `${VARIABLE_NAME}`. Variable support is opt-in. Other settings are
-read literally without performing variable replacement.
-
-The supported settings are:
-
-- User Agent
-- MQTT client ID, publish and subscribe topics, will topic and will payload
-- UnifiedPush instance
-
+Supported settings can contain variables using the syntax `${VARIABLE_NAME}`.
+Variable support is opt-in and limited to the settings listed below.
 All other settings, including URLs, passwords, custom scripts, regex lists,
 and bookmarks, are read literally.
 
@@ -39,36 +31,28 @@ JSON-escape or escape regular expressions. Choose values suitable for the
 setting's format. Numbers, switches and enumerated options retain their
 original types and do not support text interpolation.
 
-Global variables are not secrets. Only disclose the instance identifier in
-network requests if intended.
-Do not use changing values such as `APP_VERSION` or `DEFAULT_USER_AGENT` in
-identifiers or topics that must remain stable across updates.
+Global variables are not secrets. Only disclose the instance identifier to
+websites or other network services if intended.
+Use stable values such as `APP_INSTANCE_ID` in identifiers or topics that must
+remain stable across updates. `APP_VERSION` and `DEFAULT_USER_AGENT` can change.
 
 ## 1. User Agent [#user-agent]
 
-The [User Agent](/docs/settings/web-engine#user-agent) setting supports all
-global variables.
-
-For example, to append the installed app version to the system default User Agent:
+The [User Agent](/docs/settings/web-engine#user-agent) setting supports global
+variables. For example, append the installed app version to the default User Agent:
 
 ```txt
 ${DEFAULT_USER_AGENT} ${APP_VERSION}
 ```
 
-Or to identify the app by name and version:
-
-```txt
-${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})
-```
-
-Only include `APP_INSTANCE_ID` in the User Agent if you intend to disclose
-the identifier to websites.
-
 ## 2. MQTT [#mqtt]
 
-The [MQTT](/docs/settings/mqtt) client ID, publish and subscribe topics,
-will topic and will payload support global variables as well as `USERNAME`
-(the literal MQTT username used for authentication).
+The following MQTT settings support global variables as well as `USERNAME`
+(the literal MQTT username used for authentication):
+
+- [Client ID](/docs/settings/mqtt/connection#client-id)
+- [Publish and subscribe topics](/docs/settings/mqtt/topics)
+- [Will topic](/docs/settings/mqtt/will#topic) and [will payload](/docs/settings/mqtt/will#payload)
 
 For example, a will payload can include the app version:
 
@@ -98,12 +82,6 @@ Additional variables are supported in specific MQTT topics:
 
 ## 3. UnifiedPush [#unifiedpush]
 
-The [UnifiedPush instance](/docs/settings/unifiedpush#instance) supports all
-global variables. Use a stable value such as `APP_INSTANCE_ID` to avoid
-changing the registration instance after app or WebView updates.
-
-For example:
-
-```txt
-wk-${APP_INSTANCE_ID}
-```
+The [UnifiedPush instance](/docs/settings/unifiedpush#instance) supports global
+variables. Use a stable registration identifier to avoid changing the instance
+after app or WebView updates.
