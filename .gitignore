@@ -29,6 +29,9 @@ local.properties
 .env*
 *.jks
 
+# Google Play Developer Reporting API credentials
+/.wk-sa-key.json
+
 *.bundle
 *.patch
 

@@ -39,6 +39,55 @@ pnpm -C docs test:e2e
 
 See [docs/README.md](../docs/README.md) for site development.
 
+## Google Play crash and ANR exports
+
+Enable the [Google Play Developer Reporting API](https://developers.google.com/play/developer/reporting/overview)
+in your Google Cloud project. Create a service account and invite it in Play
+Console with **View app information (read-only)** access to Webview Kiosk.
+Save the downloaded service account JSON key as
+`.wk-sa-key.json` in the repository root.
+This file is ignored by Git. Never commit or share the key.
+
+From the repository root, run:
+
+```bash
+python3 scripts/maintenance/export_play_vitals.py
+```
+
+The script automatically creates and reuses an isolated Python environment
+under `build/play-vitals-venv/` and installs the required packages when they
+are missing. The first run requires internet access for the package installation.
+No system Python packages are modified.
+
+The exporter uses the Play Store package (`com.nktnet.webview_kiosk`) and finds
+the active production release with the highest version code, including any
+other version codes in that release. It searches the last 90 days up to the
+latest completed UTC hour.
+
+Each export creates a new directory under `build/reports/play-vitals/`, which
+is ignored by Git, containing:
+
+- `crash_issues.json` and `anr_issues.json`: grouped issues, affected user
+  totals, occurrence counts and a sample report when available.
+- `crash_reports.json` and `anr_reports.json`: all available detailed reports
+  matching the selected version codes and time range.
+- `summary.json`: the selected app, release, UTC time range and file counts.
+
+Once the JSON export is complete, the script also creates a `.tar.gz` archive
+next to the export directory and prints its path. The archive contains only
+the exported JSON files, including the summary, and never the local
+service-account key or Python environment. The original JSON files are kept.
+
+Use `--issues-only` for a smaller diagnostic export, `--since YYYY-MM-DD` or
+`--days N` to change the date range, and `--version-code N` (repeatable) to
+select exact version codes instead of the latest production release.
+`--key` can select a different credentials file.
+
+Reports are limited to telemetry available through the API. Google
+deduplicates identical reports, so the number of exported detailed reports
+is not the total number of crashes or ANRs. Google also documents that ANRs
+from Android 10 and earlier are [only available in Play Console](https://support.google.com/googleplay/android-developer/answer/9859174).
+
 ## Android Studio inspections
 
 The root Gradle project marks the website directory (`docs/`) as excluded in
