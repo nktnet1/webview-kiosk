@@ -15,7 +15,6 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -96,6 +95,7 @@ import uk.nktnet.webviewkiosk.utils.handleMainIntent
 import uk.nktnet.webviewkiosk.utils.launchAndroid6KioskTask
 import uk.nktnet.webviewkiosk.utils.navigateToAdminRestrictionsChangedIfReady
 import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
+import uk.nktnet.webviewkiosk.utils.setAssistSafeContent
 import uk.nktnet.webviewkiosk.utils.setupLockTaskPackage
 import uk.nktnet.webviewkiosk.utils.shouldBeImmersed
 import uk.nktnet.webviewkiosk.utils.tryLockTask
@@ -299,7 +299,7 @@ open class MainActivity : AppCompatActivity() {
             }
         }
 
-        setContent {
+        setAssistSafeContent {
             // Authentication placeholders have no inset consumers. Keep the
             // activity's Compose inset listener attached across navigation, even
             // when the settings screen or NavHost temporarily leaves composition,
