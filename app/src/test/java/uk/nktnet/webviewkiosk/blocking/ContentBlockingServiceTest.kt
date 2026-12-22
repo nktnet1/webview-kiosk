@@ -5,6 +5,7 @@ import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -429,8 +430,10 @@ class ContentBlockingServiceTest {
         service.start()
         service.awaitInitialLoad()
         service.awaitReload(service.reload())
+        assertTrue(executor.queue.isEmpty())
         executor.runAll()
         assertEquals(0, engine.replacements)
+        assertEquals(0, engine.clears)
         assertEquals(BlockingStatus.DISABLED, service.status.value)
         assertTrue(store.list().single { it.id == item.id }.enabled)
 
@@ -438,6 +441,25 @@ class ContentBlockingServiceTest {
         executor.runAll()
         assertEquals(1, engine.replacements)
         assertTrue(service.hasActiveRules)
+    }
+
+    @Test
+    fun disablingReleasesTheCompiledSnapshotWithoutHoldingTheGate() = runBlocking {
+        store.importFrom("test.txt", "||ads.example^".byteInputStream())
+        service.start()
+        executor.runAll()
+        assertTrue(engine.hasCompiledRules)
+
+        service.setEnabled(false)
+        withTimeout(5_000) { service.awaitReload(service.reload()) }
+        assertFalse(service.hasActiveRules)
+        assertEquals(BlockingStatus.DISABLED, service.status.value)
+        assertTrue(service.initialLoadComplete.value)
+        assertEquals(1, executor.queue.size)
+
+        executor.runAll()
+        assertEquals(1, engine.clears)
+        assertFalse(engine.hasCompiledRules)
     }
 
     @Test
@@ -450,6 +472,50 @@ class ContentBlockingServiceTest {
         assertFalse(service.hasActiveRules)
         assertTrue(service.initialLoadComplete.value)
         assertNull(service.lastError.value)
+        assertEquals(1, engine.replacements)
+        assertEquals(1, engine.clears)
+        assertFalse(engine.hasCompiledRules)
+    }
+
+    @Test
+    fun reenableBeforeCleanupReleasesOldRulesBeforeCompilingTheNewSnapshot() {
+        store.importFrom("test.txt", "||ads.example^".byteInputStream())
+        service.start()
+        executor.runAll()
+        assertTrue(engine.hasCompiledRules)
+
+        service.setEnabled(false)
+        service.setEnabled(true)
+        engine.duringReplace = { assertFalse(engine.hasCompiledRules) }
+        executor.runNext()
+        assertFalse(engine.hasCompiledRules)
+        assertEquals(BlockingStatus.LOADING, service.status.value)
+        executor.runAll()
+
+        assertEquals(1, engine.clears)
+        assertEquals(2, engine.replacements)
+        assertTrue(engine.hasCompiledRules)
+        assertTrue(service.hasActiveRules)
+        assertEquals(BlockingStatus.ACTIVE, service.status.value)
+    }
+
+    @Test
+    fun failedCleanupDoesNotEnableBlockingAndCanBeRetried() {
+        store.importFrom("test.txt", "||ads.example^".byteInputStream())
+        service.start()
+        executor.runAll()
+        engine.duringClear = { error("failed to clear") }
+
+        service.setEnabled(false)
+        executor.runAll()
+        assertFalse(service.hasActiveRules)
+        assertEquals(BlockingStatus.DISABLED, service.status.value)
+        assertTrue(service.initialLoadComplete.value)
+
+        engine.duringClear = {}
+        service.reload()
+        executor.runAll()
+        assertFalse(engine.hasCompiledRules)
     }
 
     private class FakeEngine : NetworkFilterEngine {
@@ -460,6 +526,8 @@ class ContentBlockingServiceTest {
         var duringReplace: () -> Unit = {}
         var duringClear: () -> Unit = {}
         private var list = ""
+        val hasCompiledRules: Boolean
+            get() = list.isNotEmpty()
 
         override fun replace(lists: List<String>) {
             duringReplace()
