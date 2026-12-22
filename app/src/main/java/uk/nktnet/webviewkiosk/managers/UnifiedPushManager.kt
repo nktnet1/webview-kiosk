@@ -2,13 +2,7 @@ package uk.nktnet.webviewkiosk.managers
 
 import android.content.Context
 import android.util.Log
-import java.util.ArrayDeque
 import java.util.Date
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
@@ -36,31 +30,18 @@ data class UnifiedPushLogEntry(
 )
 
 object UnifiedPushManager {
-    private val scope = CoroutineScope(Dispatchers.Default)
-    private val logHistory = ArrayDeque<UnifiedPushLogEntry>(100)
-    val debugLog: SharedFlow<UnifiedPushLogEntry>
-        field = MutableSharedFlow<UnifiedPushLogEntry>(extraBufferCapacity = 100)
+    private val logHistory = DebugLogBuffer<UnifiedPushLogEntry>()
+    val debugLogs = logHistory.entries
 
     fun addDebugLog(tag: String, message: String? = null) {
-        val logEntry = UnifiedPushLogEntry(Date(), tag, message)
-        synchronized(logHistory) {
-            if (logHistory.size >= 100) {
-                logHistory.removeFirst()
-            }
-            logHistory.addLast(logEntry)
-        }
-        scope.launch {
-            debugLog.emit(logEntry)
-        }
+        logHistory.append(UnifiedPushLogEntry(Date(), tag, message))
     }
 
     val debugLogHistory: List<UnifiedPushLogEntry>
-        get() = synchronized(logHistory) { logHistory.toList() }
+        get() = debugLogs.value
 
     fun clearLogs() {
-        synchronized(logHistory) {
-            logHistory.clear()
-        }
+        logHistory.clear()
     }
 
     fun getSavedDistributor(context: Context): String? {

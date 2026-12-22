@@ -32,8 +32,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -130,9 +128,8 @@ object MqttManager {
 
     private val scope = CoroutineScope(Dispatchers.Default)
 
-    private val logHistory = ArrayDeque<MqttLogEntry>(100)
-    val debugLog: SharedFlow<MqttLogEntry>
-        field = MutableSharedFlow<MqttLogEntry>(extraBufferCapacity = 100)
+    private val logHistory = DebugLogBuffer<MqttLogEntry>()
+    val debugLogs = logHistory.entries
     private val pendingCancelConnect: AtomicBoolean = AtomicBoolean(false)
     // A reconnect can reuse the same HiveMQ client while replacing its broker
     // session.
@@ -162,20 +159,11 @@ object MqttManager {
         message: String? = null,
         messageId: String? = null,
     ) {
-        val logEntry = MqttLogEntry(Date(), tag, message, messageId)
-        synchronized(logHistory) {
-            if (logHistory.size >= 100) {
-                logHistory.removeFirst()
-            }
-            logHistory.addLast(logEntry)
-        }
-        scope.launch {
-            debugLog.emit(logEntry)
-        }
+        logHistory.append(MqttLogEntry(Date(), tag, message, messageId))
     }
 
     val debugLogHistory: List<MqttLogEntry>
-        get() = synchronized(logHistory) { logHistory.toList() }
+        get() = debugLogs.value
 
     // Keep enforcing managed and local changes when no activity is alive.
     // Called under the manager lock by updateConfig and connect.
@@ -1910,9 +1898,7 @@ object MqttManager {
     }
 
     fun clearLogs() {
-        synchronized(logHistory) {
-            logHistory.clear()
-        }
+        logHistory.clear()
     }
 
     fun mqttVariableReplacement(
