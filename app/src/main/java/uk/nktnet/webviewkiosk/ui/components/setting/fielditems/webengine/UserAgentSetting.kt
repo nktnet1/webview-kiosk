@@ -26,7 +26,7 @@ import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 @Composable
 fun UserAgentSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.WebEngine.USER_AGENT
 
     val desktopAgent =

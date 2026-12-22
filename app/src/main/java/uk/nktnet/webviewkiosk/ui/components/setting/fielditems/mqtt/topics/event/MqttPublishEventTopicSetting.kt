@@ -15,7 +15,7 @@ import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 @Composable
 fun MqttPublishEventTopicSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.Topics.Publish.Event.TOPIC
 
     TextSettingFieldItem(
@@ -23,7 +23,6 @@ fun MqttPublishEventTopicSetting() {
             stringResource(
                 settingDefinition(settingKey).descriptionRes,
                 MqttVariableName.EVENT_TYPE.name,
-                MqttVariableName.APP_INSTANCE_ID.name,
                 MqttVariableName.USERNAME.name,
             ),
         placeholder = $$"e.g. wk/event/${$${MqttVariableName.EVENT_TYPE.name}}",

@@ -15,7 +15,7 @@ import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 @Composable
 fun MqttPublishResponseTopicSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.Topics.Publish.Response.TOPIC
 
     TextSettingFieldItem(
@@ -23,7 +23,6 @@ fun MqttPublishResponseTopicSetting() {
             stringResource(
                 settingDefinition(settingKey).descriptionRes,
                 MqttVariableName.RESPONSE_TYPE.name,
-                MqttVariableName.APP_INSTANCE_ID.name,
                 MqttVariableName.USERNAME.name,
             ),
         placeholder =

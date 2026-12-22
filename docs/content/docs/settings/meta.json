@@ -10,6 +10,7 @@
     "js-scripts",
     "mqtt",
     "unifiedpush",
-    "about"
+    "about",
+    "global-variables"
   ]
 }

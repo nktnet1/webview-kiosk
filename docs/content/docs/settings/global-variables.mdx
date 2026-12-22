@@ -1,0 +1,85 @@
+---
+title: Global Variables
+description: Reusable variables in supported settings
+---
+
+Use `${VARIABLE_NAME}` to insert values into the settings listed below.
+In all other settings, including URLs, passwords, custom scripts, regex lists
+and bookmarks, variables are treated as ordinary text.
+
+The app replaces variables when it reads a setting, not when you save it.
+The original text is kept in the settings editor, JSON and Base64 exports,
+and managed configurations, so you can reuse the same configuration across
+different devices and app versions.
+
+Use the exact variable names shown below, including capital letters.
+The app leaves unknown variables unchanged.
+
+These variables are available in all the supported settings:
+
+| Variable Name      | Description                                   |
+| ------------------ | --------------------------------------------- |
+| APP_INSTANCE_ID    | Unique identifier for the app instance.        |
+| APP_NAME           | App display name (e.g. `Webview Kiosk`).       |
+| APP_VERSION        | Installed app version (e.g. `0.26.31`).        |
+| DEFAULT_USER_AGENT | System default User Agent of Android WebView. |
+
+`APP_NAME` uses the name of the installed app, including any spaces.
+If Android WebView is unavailable, `DEFAULT_USER_AGENT` is left unchanged.
+
+Values are inserted as-is. The app does not automatically encode or escape
+special characters for URLs, JSON or regular expressions.
+If a replacement value contains another variable, it is not replaced again.
+
+Only use `APP_INSTANCE_ID` in requests or messages if you want the recipient
+to receive your app instance ID.
+Use a value such as `APP_INSTANCE_ID` for identifiers or topics that need to stay
+the same after updates, since `APP_VERSION` and `DEFAULT_USER_AGENT` can change.
+
+## 1. User Agent [#user-agent]
+
+For example, to add the app version to the default [User Agent](/docs/settings/web-engine#user-agent):
+
+```txt
+${DEFAULT_USER_AGENT} ${APP_VERSION}
+```
+
+## 2. MQTT [#mqtt]
+
+These MQTT settings also support `USERNAME`, the username used to connect to
+the broker:
+
+- [Client ID](/docs/settings/mqtt/connection#client-id)
+- [Publish and subscribe topics](/docs/settings/mqtt/topics)
+- [Will topic](/docs/settings/mqtt/will#topic) and [will payload](/docs/settings/mqtt/will#payload)
+
+Example will payload:
+
+```json
+{"app": "${APP_NAME}", "version": "${APP_VERSION}", "instance": "${APP_INSTANCE_ID}"}
+```
+
+Example command topic:
+
+```js
+wk/${USERNAME}/${APP_INSTANCE_ID}/command
+```
+
+This could become:
+
+```txt
+// [!code word:kiosk_user_01]
+// [!code word:b8378168-ca69-11f0-af20-5a93ec0e6f90]
+wk/kiosk_user_01/b8378168-ca69-11f0-af20-5a93ec0e6f90/command
+```
+
+Two more variables are available in specific MQTT topics:
+
+- `EVENT_TYPE` in the [event topic](/docs/settings/mqtt/topics/event#topic-name).
+- `RESPONSE_TYPE` in the [response topic](/docs/settings/mqtt/topics/response#topic-name),
+  including a request's custom response topic.
+
+## 3. UnifiedPush [#unifiedpush]
+
+Use a value for the [UnifiedPush instance](/docs/settings/unifiedpush#instance)
+that stays the same after app or WebView updates.

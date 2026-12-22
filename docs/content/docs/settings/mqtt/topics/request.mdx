@@ -18,8 +18,7 @@ This pattern is explained in:
 
 ### 1.1. Topic Name [#topic-name]
 
-All [global variables](/docs/settings/mqtt/#global-variables) are supported.
-For example,
+Example using [MQTT variables](/docs/settings/global-variables#mqtt):
 
 ```js
 wk/${USERNAME}/${APP_INSTANCE_ID}/request
@@ -71,11 +70,9 @@ the following properties can be provided for all requests:
       <td><code>responseTopic</code></td>
       <td>string <i>(optional)</i></td>
       <td>
-        Topic the server should publish responses to. Global variables are supported.
+        Topic the app should publish responses to. Supports <a href="/docs/settings/global-variables#mqtt">MQTT variables</a>.
 
-        If empty, the response will be published to the configured *response
-        topic name* in settings
-        (default: <code>wk/response/\$\{RESPONSE_NAME\}</code>).
+        If empty, the response will be published to the configured <a href="/docs/settings/mqtt/topics/response#topic-name">response topic</a>.
 
         This is provided as a fallback, and will be overridden by MQTT's V5 metadata
         (<a href="https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901066" className="underline text-blue-600" >3.1.3.2.6. Response Topic</a>)
@@ -170,15 +167,9 @@ which will return them as an array of strings split by new lines.
 
 #### 2.2.2. Evaluate Variables [#evaluate-variables]
 
-For the following setting keys:
-
-1. `mqtt.connection.client_id`
-1. `mqtt.publish.event.topic`
-1. `mqtt.publish.response.topic`
-1. `mqtt.subscribe.command.topic`
-1. `mqtt.subscribe.settings.topic`
-1. `mqtt.will.topic`
-1. `mqtt.will.payload`
+For settings that support [global variables](/docs/settings/global-variables),
+you can evaluate the stored template. Settings are returned as raw templates
+by default. For other settings, this option leaves the original value unchanged.
 
 You can optionally use the object notation below with the `evaluateVariables` property:
 
@@ -195,7 +186,8 @@ You can optionally use the object notation below with the `evaluateVariables` pr
 ]
 ```
 
-which will interpolates global variables with static values such as `APP_INSTANCE_ID` or `USERNAME`.
+which will evaluate global and applicable static contextual variables.
+Message-specific variables remain unchanged in a settings response.
 
 #### 2.2.3. Example payload [#example-payload]
 

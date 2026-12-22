@@ -55,14 +55,15 @@ class SystemSettings(val context: Context) {
         )
 
     val appInstanceId: String
-        get() {
-            var id = prefs.getString(APP_INSTANCE_ID, null)
-            if (id.isNullOrEmpty()) {
-                id = UUID.randomUUID().toString()
-                prefs.edit { putString(APP_INSTANCE_ID, id) }
+        get() =
+            synchronized(appInstanceIdLock) {
+                var id = prefs.getString(APP_INSTANCE_ID, null)
+                if (id.isNullOrEmpty()) {
+                    id = UUID.randomUUID().toString()
+                    prefs.edit { putString(APP_INSTANCE_ID, id) }
+                }
+                id
             }
-            return id
-        }
 
     internal val sitePermissions by lazy { SitePermissionRepository.get(context) }
 
@@ -102,6 +103,7 @@ class SystemSettings(val context: Context) {
     var urlBeingHandled by mutableStateOf("")
 
     companion object {
+        private val appInstanceIdLock = Any()
         private const val PREFS_NAME = "system_settings"
         private const val MENU_OFFSET_X = "menu_offset_x"
         private const val MENU_OFFSET_Y = "menu_offset_y"

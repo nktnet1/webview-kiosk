@@ -12,7 +12,10 @@ When disabled, the client will resume the previous session (subscriptions, in-fl
 
 Leave this field blank if you want the broker server to generate a client ID for %1$s.
 
-Supports global variables such as APP_INSTANCE_ID and USERNAME, which you can use like:
+Additional MQTT variable:
+- USERNAME
+
+Example:
 - %2$s"</string>
     <string name="setting_info_mqtt_connect_timeout" formatted="false">"The timeout between sending the Connect and receiving the ConnAck message.
 
@@ -36,10 +39,9 @@ It is used to determine if the connection is still up."</string>
     <string name="setting_info_mqtt_publish_event_retain" formatted="false">"Keep event topic messages retained for new subscribers."</string>
     <string name="setting_info_mqtt_publish_event_topic">"The MQTT topic to publish event messages.
 
-Supported variables:
+Additional MQTT variables:
 - %1$s
 - %2$s
-- %3$s
 
 Example:
 - wk/event/${%1$s}"</string>
@@ -49,10 +51,9 @@ Example:
 
 If a responseTopic is specified in the request, either in the payload or in MQTT V5\'s metadata, the reply will be published to that responseTopic instead.
 
-Supported variables:
+Additional MQTT variables:
 - %1$s
 - %2$s
-- %3$s
 
 Example:
 - wk/response/${%1$s}"</string>
@@ -88,8 +89,7 @@ Use 0 to disable the timeout."</string>
     <string name="setting_info_mqtt_subscribe_command_retain_handling">"Control whether %1$s should receive existing retained messages when subscribing."</string>
     <string name="setting_info_mqtt_subscribe_command_topic">"The MQTT topic name to receive commands.
 
-Supported variables:
-- %1$s
+Additional MQTT variable:
 - %2$s
 
 Example:
@@ -99,8 +99,7 @@ Example:
     <string name="setting_info_mqtt_subscribe_request_retain_handling">"Control whether %1$s should receive existing retained messages when subscribing."</string>
     <string name="setting_info_mqtt_subscribe_request_topic">"The MQTT topic name to receive requests.
 
-Supported variables:
-- %1$s
+Additional MQTT variable:
 - %2$s
 
 Example:
@@ -110,8 +109,7 @@ Example:
     <string name="setting_info_mqtt_subscribe_settings_retain_handling">"Control whether %1$s should receive existing retained messages when subscribing."</string>
     <string name="setting_info_mqtt_subscribe_settings_topic">"The MQTT topic name to receive settings updates.
 
-Supported variables:
-- %1$s
+Additional MQTT variable:
 - %2$s
 
 Example:
@@ -142,6 +140,9 @@ Must start with a \'/\', e.g. /mqtt"</string>
     <string name="setting_info_mqtt_will_message_expiry_interval" formatted="false">"The lifetime in seconds of the last will message on the broker after it is sent. A value of 0 means the message does not expire."</string>
     <string name="setting_info_mqtt_will_payload">"The MQTT payload to send for the last will message if the client disconnects unexpectedly.
 
+Additional MQTT variable:
+- %1$s
+
 For example,
   {
     \"message\": \"Client has disconnected.\",
@@ -152,7 +153,10 @@ For example,
     <string name="setting_info_mqtt_will_retain" formatted="false">"Set to true to retain the last will message on the broker after it is sent."</string>
     <string name="setting_info_mqtt_will_topic">"The MQTT topic to publish the last will message if the client disconnects unexpectedly.
 
-All global variables are supported, e.g. you can use
+Additional MQTT variable:
+- %1$s
+
+Example:
 - wk/${%1$s}/${%2$s}/will"</string>
     <!-- UI labels, placeholders, and messages -->
     <string name="ui_already_cancelling_please_wait_up_to_value_seconds">"Already cancelling - please wait up to %1$s seconds."</string>

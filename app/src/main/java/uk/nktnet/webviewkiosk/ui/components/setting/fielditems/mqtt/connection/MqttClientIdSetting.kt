@@ -24,9 +24,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
-import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
@@ -34,14 +34,14 @@ import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 @Composable
 fun MqttClientIdSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.Connection.CLIENT_ID
     val restricted = userSettings.isRestricted(settingKey)
 
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
-    val recommendedClientId = $$"wk-${$${MqttVariableName.APP_INSTANCE_ID.name}}"
+    val recommendedClientId = $$"wk-${$${GlobalVariableName.APP_INSTANCE_ID.name}}"
 
     TextSettingFieldItem(
         infoText =

@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.Bundle
 import android.util.Base64
 import android.util.Log
 import android.webkit.WebView
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import org.json.JSONArray
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.R
@@ -36,15 +39,67 @@ import uk.nktnet.webviewkiosk.config.option.ThemeOption
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.option.WebViewInsetOption
 import uk.nktnet.webviewkiosk.config.option.WebviewControlActionOption
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.booleanPref
 import uk.nktnet.webviewkiosk.utils.enumListPref
 import uk.nktnet.webviewkiosk.utils.intPref
 import uk.nktnet.webviewkiosk.utils.stringEnumPref
-import uk.nktnet.webviewkiosk.utils.stringPref
-import uk.nktnet.webviewkiosk.utils.stringPrefOptional
+import uk.nktnet.webviewkiosk.utils.stringPref as rawStringPref
+import uk.nktnet.webviewkiosk.utils.stringPrefOptional as rawStringPrefOptional
 import uk.nktnet.webviewkiosk.utils.webview.parseMutualTlsRules
 
-class UserSettings(val context: Context) {
+class UserSettings(
+    val context: Context,
+    private val resolveVariables: Boolean = true,
+) {
+    // Only opted-in settings use the resolving delegate. Editors and
+    // transfers read the original templates through raw().
+    private val rawSettings by lazy { UserSettings(context, false) }
+
+    fun raw(): UserSettings =
+        if (resolveVariables) {
+            rawSettings
+        } else {
+            this
+        }
+
+    private val variables by lazy { GlobalVariableResolver(context) }
+
+    private fun withGlobalVariables(
+        key: String,
+        delegate: ReadWriteProperty<Any?, String>,
+    ): ReadWriteProperty<Any?, String> {
+        if (!resolveVariables || !GlobalVariableSettings.supports(key)) {
+            return delegate
+        }
+        return object : ReadWriteProperty<Any?, String> {
+            override fun getValue(thisRef: Any?, property: KProperty<*>): String =
+                variables.replace(
+                    delegate.getValue(thisRef, property),
+                    trimResult = false,
+                )
+
+            override fun setValue(
+                thisRef: Any?,
+                property: KProperty<*>,
+                value: String,
+            ) = delegate.setValue(thisRef, property, value)
+        }
+    }
+
+    private fun stringPref(
+        getRestrictions: () -> Bundle?,
+        prefs: SharedPreferences,
+        key: String,
+        default: String,
+    ) = withGlobalVariables(key, rawStringPref(getRestrictions, prefs, key, default))
+
+    private fun stringPrefOptional(
+        getRestrictions: () -> Bundle?,
+        prefs: SharedPreferences,
+        key: String,
+    ) = withGlobalVariables(key, rawStringPrefOptional(getRestrictions, prefs, key))
+
     private val prefs: SharedPreferences =
         context.getSharedPreferences(
             UserSettingsKeys.PREFS_NAME,
@@ -1285,6 +1340,9 @@ class UserSettings(val context: Context) {
     }
 
     fun exportJson(): JSONObject {
+        if (resolveVariables) {
+            return raw().exportJson()
+        }
         val json =
             JSONObject().apply {
                 put(UserSettingsKeys.WebContent.HOME_URL, homeUrl)
@@ -1842,6 +1900,9 @@ class UserSettings(val context: Context) {
     }
 
     fun importJson(jsonStr: String): Boolean {
+        if (resolveVariables) {
+            return raw().importJson(jsonStr)
+        }
         return try {
             val json = JSONObject(jsonStr)
 

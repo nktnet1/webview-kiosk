@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Webview Kiosk</string>
+    <string name="ui_global_variables_help">"Global variables (use the ${VARIABLE_NAME} syntax):
+- %1$s
+
+Variables are not secrets. Use them in settings only where their resolved values are appropriate."</string>
 </resources>

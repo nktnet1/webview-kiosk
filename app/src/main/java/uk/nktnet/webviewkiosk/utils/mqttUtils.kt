@@ -12,6 +12,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.GlobalVariableSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
@@ -51,18 +52,8 @@ private val ALLOW_PARSED_AS_ARRAY_SETTING_KEYS =
         UserSettingsKeys.WebContent.WEBSITE_BOOKMARKS,
     )
 
-private val ALLOW_EVALUATE_VARIABLES_SETTING_KEYS =
-    setOf(
-        UserSettingsKeys.Mqtt.Connection.CLIENT_ID,
-        UserSettingsKeys.Mqtt.Topics.Publish.Event.TOPIC,
-        UserSettingsKeys.Mqtt.Topics.Publish.Response.TOPIC,
-        UserSettingsKeys.Mqtt.Topics.Subscribe.Command.TOPIC,
-        UserSettingsKeys.Mqtt.Topics.Subscribe.Settings.TOPIC,
-        UserSettingsKeys.Mqtt.Will.TOPIC,
-        UserSettingsKeys.Mqtt.Will.PAYLOAD,
-    )
-
 fun filterSettingsJson(
+    context: Context,
     settings: JSONObject,
     filterKeys: Array<JsonElement> = emptyArray(),
 ): JsonObject {
@@ -84,6 +75,7 @@ fun filterSettingsJson(
     }
 
     return buildJsonObject {
+        val variables by lazy { GlobalVariableResolver(context) }
         for (keyElem in filterKeys) {
             val keyStr =
                 when (keyElem) {
@@ -98,16 +90,24 @@ fun filterSettingsJson(
             }
 
             val options = keyElem as? JsonObject
+            val rawValue = settings.get(keyStr)
             val evaluateVariables =
                 (options?.get("evaluateVariables") as? JsonPrimitive)
-                    ?.booleanOrNull == true &&
-                    keyStr in ALLOW_EVALUATE_VARIABLES_SETTING_KEYS
+                    ?.booleanOrNull == true
 
             val value =
-                if (evaluateVariables) {
-                    MqttManager.mqttVariableReplacement(settings.getString(keyStr))
+                if (
+                    evaluateVariables &&
+                        rawValue is String &&
+                        GlobalVariableSettings.supports(keyStr)
+                ) {
+                    if (GlobalVariableSettings.supportsMqttContext(keyStr)) {
+                        MqttManager.mqttVariableReplacement(rawValue)
+                    } else {
+                        variables.replace(rawValue, trimResult = false)
+                    }
                 } else {
-                    settings.get(keyStr)
+                    rawValue
                 }
 
             val parseAsArray =

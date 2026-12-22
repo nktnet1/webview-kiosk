@@ -7,6 +7,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import uk.nktnet.webviewkiosk.config.GlobalVariableName
 
 /**
  * Regression checks for exact on-screen text after moving Kotlin literals to
@@ -189,21 +190,46 @@ class UiStringResourcesTest {
     }
 
     @Test
+    fun globalVariableHelpUsesLiteralDollarBraces() {
+        assertEquals(
+            $$"Global variables (use the ${VARIABLE_NAME} syntax):\n- " +
+                GlobalVariableName.helpList +
+                "\n\nVariables are not secrets. Use them in settings only where their resolved values are appropriate.",
+            context.getString(
+                R.string.ui_global_variables_help,
+                GlobalVariableName.helpList,
+            ),
+        )
+    }
+
+    @Test
+    fun userAgentVariableExampleKeepsItsLiteralDollarBraces() {
+        assertEquals(
+            "The User Agent string controls how the web engine identifies itself to " +
+                "websites. Some sites may behave differently depending on this value.\n\n" +
+                "Leave blank to use the system default User Agent.\n\n" +
+                $$"Examples:\n- ${DEFAULT_USER_AGENT} ${APP_VERSION}\n" +
+                $$"- ${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})\n\n" +
+                "Only include APP_INSTANCE_ID if you want to reveal this identifier to websites.",
+            context.getString(R.string.setting_info_user_agent),
+        )
+    }
+
+    @Test
     fun mqttVariableExamplesKeepTheirLiteralDollarBraces() {
         assertEquals(
             "The MQTT topic to publish event messages.\n\n" +
-                "Supported variables:\n- EVENT_TYPE\n- APP_INSTANCE_ID\n- USERNAME\n\n" +
+                "Additional MQTT variables:\n- EVENT_TYPE\n- USERNAME\n\n" +
                 $$"Example:\n- wk/event/${EVENT_TYPE}",
             context.getString(
                 R.string.setting_info_mqtt_publish_event_topic,
                 "EVENT_TYPE",
-                "APP_INSTANCE_ID",
                 "USERNAME",
             ),
         )
         assertEquals(
             "The MQTT payload to send for the last will message if the client " +
-                "disconnects unexpectedly.\n\nFor example,\n  {\n" +
+                "disconnects unexpectedly.\n\nAdditional MQTT variable:\n- USERNAME\n\nFor example,\n  {\n" +
                 "    \"message\": \"Client has disconnected.\",\n" +
                 $$"    \"username\": \"${USERNAME}\",\n" +
                 $$"    \"appInstanceId\": \"${APP_INSTANCE_ID}\"\n  }",
