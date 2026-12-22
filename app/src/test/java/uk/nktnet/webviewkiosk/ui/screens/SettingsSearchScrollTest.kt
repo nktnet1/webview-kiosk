@@ -22,6 +22,8 @@ import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import java.time.Duration
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -257,6 +260,112 @@ class SettingsSearchScrollTest {
         for (page in settingsPages) {
             assertEquals(page.route, settingsGraph.findNode(page.route)?.route)
         }
+    }
+
+    @Test
+    fun settingsSearchShowsOnlyTheCurrentQueryAndCancelsPendingResults() {
+        val activity = controller.get()
+        val tasks = ArrayDeque<Runnable>()
+        val dispatcher =
+            object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    tasks.addLast(block)
+                }
+            }
+        var builds = 0
+        val session =
+            SettingsSearchSession(dispatcher) {
+                builds++
+                SettingsSearchIndex(activity)
+            }
+        val navigation = NavController(activity)
+        val firstKey = UserSettingsKeys.WebBrowsing.ALLOW_PULL_TO_REFRESH
+        val secondKey = UserSettingsKeys.UnifiedPush.VAPID_PUBLIC_KEY
+        val firstTitle = activity.getString(settingDefinition(firstKey).titleRes)
+        val secondTitle = activity.getString(settingDefinition(secondKey).titleRes)
+        val noResults = activity.getString(R.string.settings_search_no_results)
+        val homeTitle = activity.getString(R.string.settings_web_content_title)
+
+        view.setContent {
+            MaterialTheme { SettingsListScreen(navigation, session) }
+        }
+
+        fun render() {
+            repeat(5) { renderFrame(advanceTime = false) }
+        }
+
+        fun nodes() =
+            roots
+                .filter { it.view.isAttachedToWindow }
+                .flatMap {
+                    it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+                }
+
+        fun enterQuery(query: String) {
+            val field = nodes().single {
+                it.config.getOrNull(SemanticsProperties.TestTag) ==
+                    "settings_search_field"
+            }
+            assertTrue(
+                field.config[SemanticsActions.SetText].action?.invoke(
+                    AnnotatedString(query),
+                ) == true,
+            )
+            render()
+        }
+
+        fun hasText(text: String): Boolean =
+            nodes().any { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any {
+                    it.text == text
+                } == true
+            }
+
+        fun isLoading(): Boolean =
+            nodes().any {
+                it.config.getOrNull(SemanticsProperties.TestTag) ==
+                    "settings_search_loading"
+            }
+
+        fun finishSearches() {
+            while (tasks.isNotEmpty()) {
+                tasks.removeFirst().run()
+            }
+            render()
+        }
+
+        render()
+        assertTrue(hasText(homeTitle))
+        assertTrue(tasks.isEmpty())
+        assertEquals(0, builds)
+
+        enterQuery(firstKey)
+        assertTrue(isLoading())
+        assertFalse(hasText(noResults))
+        enterQuery(secondKey)
+        assertTrue(isLoading())
+        finishSearches()
+        assertTrue(hasText(secondTitle))
+        assertFalse(hasText(firstTitle))
+        assertFalse(isLoading())
+        assertEquals(1, builds)
+
+        enterQuery("unlikely-setting-query-123456")
+        assertTrue(isLoading())
+        assertFalse(hasText(secondTitle))
+        assertFalse(hasText(noResults))
+        finishSearches()
+        assertTrue(hasText(noResults))
+
+        enterQuery(firstKey)
+        assertTrue(isLoading())
+        enterQuery("")
+        finishSearches()
+        assertTrue(hasText(homeTitle))
+        assertFalse(hasText(firstTitle))
+        assertFalse(hasText(noResults))
+        assertFalse(isLoading())
+        assertEquals(1, builds)
     }
 
     @Test

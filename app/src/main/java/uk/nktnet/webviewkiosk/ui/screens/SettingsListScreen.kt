@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.ui.screens
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,19 +58,43 @@ import uk.nktnet.webviewkiosk.ui.components.setting.SettingsHeaderMenu
 @Composable
 fun SettingsListScreen(navController: NavController) {
     val context = LocalContext.current
+    val configuration = Configuration(LocalConfiguration.current)
+    val searchSession =
+        remember(context, configuration) {
+            SettingsSearchSession {
+                val resourceContext =
+                    context.createConfigurationContext(configuration)
+                SettingsSearchIndex(resourceContext)
+            }
+        }
+    SettingsListScreen(navController, searchSession)
+}
+
+@Composable
+internal fun SettingsListScreen(
+    navController: NavController,
+    searchSession: SettingsSearchSession,
+) {
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     var query by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
-    LaunchedEffect(query) { listState.scrollToItem(0) }
-    val configuration = LocalConfiguration.current
-    val searchIndex =
-        remember(context, configuration) { SettingsSearchIndex(context) }
-    val results =
-        if (query.isBlank()) {
-            emptyList()
-        } else {
-            searchIndex.search(query)
+    val searchQuery = query
+    LaunchedEffect(searchQuery) { listState.scrollToItem(0) }
+    // Key the state as well as the effect so a new query or configuration
+    // immediately removes old results, even before the old effect is cancelled.
+    var searchResults by
+        remember(searchSession, searchQuery) {
+            mutableStateOf<List<SettingsSearchResult>?>(null)
         }
+    LaunchedEffect(searchSession, searchQuery) {
+        if (searchQuery.isNotBlank()) {
+            searchResults = searchSession.search(searchQuery)
+        }
+    }
+    val groups =
+        remember(searchResults) { searchResults?.let(::groupSettingsSearchResults) }
+    val homePages = remember { settingsPages.filter { it.showOnHome } }
 
     Column(
         modifier =
@@ -82,7 +108,7 @@ fun SettingsListScreen(navController: NavController) {
         SettingDivider()
 
         SettingsSearchField(
-            query,
+            searchQuery,
             onQueryChange = { query = it },
             modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
         )
@@ -93,16 +119,15 @@ fun SettingsListScreen(navController: NavController) {
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement =
                 Arrangement.spacedBy(
-                    if (query.isBlank()) {
+                    if (searchQuery.isBlank()) {
                         8.dp
                     } else {
                         0.dp
                     },
                 ),
         ) {
-            if (query.isBlank()) {
-                items(settingsPages.filter { it.showOnHome }, key = { it.route }) {
-                    page ->
+            if (searchQuery.isBlank()) {
+                items(homePages, key = { it.route }) { page ->
                     SettingListItem(
                         title = stringResource(page.titleRes),
                         description =
@@ -112,7 +137,16 @@ fun SettingsListScreen(navController: NavController) {
                         onClick = { navController.navigate(page.route) },
                     )
                 }
-            } else if (results.isEmpty()) {
+            } else if (groups == null) {
+                item(key = "search-loading") {
+                    LinearProgressIndicator(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(vertical = 16.dp)
+                                .testTag("settings_search_loading"),
+                    )
+                }
+            } else if (groups.isEmpty()) {
                 item {
                     Text(
                         text = stringResource(R.string.settings_search_no_results),
@@ -120,9 +154,7 @@ fun SettingsListScreen(navController: NavController) {
                     )
                 }
             } else {
-                groupSettingsSearchResults(results).forEachIndexed {
-                    index,
-                    [section, matches] ->
+                groups.forEachIndexed { index, [section, matches] ->
                     val sectionTopPadding =
                         if (index == 0) {
                             12.dp
