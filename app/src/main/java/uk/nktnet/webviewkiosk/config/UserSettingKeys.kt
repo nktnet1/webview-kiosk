@@ -136,6 +136,8 @@ object UserSettingsKeys {
                 const val REQUEST_PERMISSION_ON_LAUNCH =
                     "device.owner.dhizuku.request_permission_on_launch"
             }
+
+            const val NETWORK_WATCHDOG = "device.owner.network_watchdog"
         }
     }
 
