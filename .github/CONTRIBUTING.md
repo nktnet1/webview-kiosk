@@ -48,13 +48,16 @@ Save the downloaded service account JSON key as
 `.wk-sa-key.json` in the repository root.
 This file is ignored by Git. Never commit or share the key.
 
-From the repository root, use an isolated Python environment:
+From the repository root, run:
 
 ```bash
-python3 -m venv build/play-vitals-venv
-build/play-vitals-venv/bin/python -m pip install "google-auth[requests]"
-build/play-vitals-venv/bin/python scripts/maintenance/export_play_vitals.py
+python3 scripts/maintenance/export_play_vitals.py
 ```
+
+The script automatically creates and reuses an isolated Python environment
+under `build/play-vitals-venv/` and installs the required packages when they
+are missing. The first run requires internet access for the package installation.
+No system Python packages are modified.
 
 The exporter uses the Play Store package (`com.nktnet.webview_kiosk`) and finds
 the active production release with the highest version code, including any
@@ -69,6 +72,11 @@ is ignored by Git, containing:
 - `crash_reports.json` and `anr_reports.json`: all available detailed reports
   matching the selected version codes and time range.
 - `summary.json`: the selected app, release, UTC time range and file counts.
+
+Once the JSON export is complete, the script also creates a `.tar.gz` archive
+next to the export directory and prints its path. The archive contains only
+the exported JSON files, including the summary, and never the local
+service-account key or Python environment. The original JSON files are kept.
 
 Use `--issues-only` for a smaller diagnostic export, `--since YYYY-MM-DD` or
 `--days N` to change the date range, and `--version-code N` (repeatable) to

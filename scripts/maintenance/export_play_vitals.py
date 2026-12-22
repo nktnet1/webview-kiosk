@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Export Webview Kiosk's Google Play crash and ANR issues and reports as JSON.
+"""Export Webview Kiosk's Google Play crash and ANR issues and reports.
 
-Python 3.10+. Install dependencies with:
-    python3 -m pip install "google-auth[requests]"
-
-Run from the repository root:
+Python 3.10+. Run from the repository root:
     python3 scripts/maintenance/export_play_vitals.py
+
+The script creates and reuses its own Python virtual environment and installs
+missing dependencies automatically. It writes JSON files and a .tar.gz archive.
 
 The service account needs View app information (read-only) for the app.
 Enable the Google Play Developer Reporting API in its Google Cloud project.
@@ -21,8 +21,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -33,11 +37,35 @@ SCOPE = "https://www.googleapis.com/auth/playdeveloperreporting"
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_KEY = ROOT / ".wk-sa-key.json"
 DEFAULT_OUTPUT = ROOT / "build/reports/play-vitals"
+VENV_DIR = ROOT / "build/play-vitals-venv"
+DEPENDENCY = "google-auth[requests]"
 # The Play Store branch retains the original package name.
 DEFAULT_PACKAGE = "com.nktnet.webview_kiosk"
 UTC = timezone.utc
 JsonObject = dict[str, Any]
 Fetch = Callable[[str, JsonObject], JsonObject]
+
+# Check imports in a fresh interpreter and distinguish missing dependencies
+# from an unusable environment. Never install into a non-virtual environment.
+MISSING_DEPENDENCIES = 3
+DEPENDENCY_PROBE = """
+from pathlib import Path
+import sys
+
+prefix = Path(sys.prefix).resolve()
+if prefix != Path(sys.argv[1]).resolve() or prefix == Path(sys.base_prefix).resolve():
+    sys.exit(2)
+
+try:
+    from google.auth.exceptions import GoogleAuthError
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.service_account import Credentials
+    from requests.adapters import HTTPAdapter
+    from requests.exceptions import RequestException
+    from urllib3.util.retry import Retry
+except ImportError:
+    sys.exit(3)
+"""
 
 
 class ExportError(Exception):
@@ -81,8 +109,71 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--issues-only", action="store_true",
                         help="export only issue clusters, with a sample report per issue")
     parser.add_argument("--output", type=Path,
-                        help="new output directory (default: under build/reports/play-vitals/)")
+                        help="new output directory and neighbouring .tar.gz archive "
+                             "(default: under build/reports/play-vitals/)")
     return parser.parse_args(argv)
+
+
+def in_managed_environment() -> bool:
+    prefix = Path(sys.prefix).resolve()
+    return prefix == VENV_DIR.resolve() and prefix != Path(sys.base_prefix).resolve()
+
+
+def environment_python() -> Path:
+    relative = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    python = VENV_DIR / relative
+    if not python.is_file() or not (VENV_DIR / "pyvenv.cfg").is_file():
+        print(f"Creating Python environment: {VENV_DIR}", flush=True)
+        subprocess.run([sys.executable, "-I", "-m", "venv", str(VENV_DIR)], check=True)
+        if not python.is_file() or not (VENV_DIR / "pyvenv.cfg").is_file():
+            raise ExportError(f"Virtual environment creation did not produce {python}.")
+    return python
+
+
+def dependencies_ready(python: Path) -> bool:
+    result = subprocess.run(
+        [str(python), "-I", "-c", DEPENDENCY_PROBE, str(VENV_DIR)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+    if result.returncode == 0:
+        return True
+    if result.returncode == MISSING_DEPENDENCIES:
+        return False
+    raise ExportError(
+        f"The managed Python environment is unusable: {VENV_DIR}. "
+        "Remove that environment and run the exporter again.",
+    )
+
+
+def ensure_dependencies(python: Path) -> bool:
+    """Install only missing dependencies, returning whether installation occurred."""
+    if dependencies_ready(python):
+        return False
+
+    print(f"Installing Play Vitals dependencies in {VENV_DIR} ...", flush=True)
+    pip = [str(python), "-I", "-m", "pip"]
+    if subprocess.run([*pip, "--version"], stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL, check=False).returncode != 0:
+        subprocess.run([str(python), "-I", "-m", "ensurepip", "--upgrade"], check=True)
+    subprocess.run([*pip, "install", DEPENDENCY], check=True)
+    if not dependencies_ready(python):
+        raise ExportError("The Play Vitals dependencies could not be imported after installation.")
+    return True
+
+
+def prepare_environment(argv: list[str]) -> int | None:
+    """Run the exporter in its isolated environment, preserving the user's arguments."""
+    managed = in_managed_environment()
+    python = Path(sys.executable) if managed else environment_python()
+    installed = ensure_dependencies(python)
+    # A fresh process is needed after installing packages. Isolated mode
+    # also prevents PYTHONPATH or user site-packages from overriding the venv.
+    if managed and not installed and sys.flags.isolated:
+        return None
+    result = subprocess.run(
+        [str(python), "-I", str(Path(__file__).resolve()), *argv], check=False,
+    )
+    return result.returncode if result.returncode >= 0 else 128 - result.returncode
 
 
 def make_fetch(session: Any) -> Fetch:
@@ -262,6 +353,46 @@ def write_json_array(path: Path, records: Iterable[JsonObject]) -> int:
     return count
 
 
+def archive_path(directory: Path) -> Path:
+    return directory.with_name(directory.name + ".tar.gz")
+
+
+def require_new_archive(path: Path) -> None:
+    if path.exists() or path.is_symlink():
+        raise FileExistsError(f"Archive already exists: {path}")
+
+
+def write_archive(directory: Path, filenames: Iterable[str]) -> Path:
+    """Compress only the completed export files, without credentials or local metadata."""
+    destination = archive_path(directory)
+    require_new_archive(destination)
+    temporary: Path | None = None
+    try:
+        # A private temporary file avoids exposing reports or leaving a broken
+        # .tar.gz if compression is interrupted. It is on the same filesystem.
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=destination.parent, prefix=".play-vitals-",
+            suffix=".tar.gz.part", delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            with tarfile.open(name="", fileobj=output, mode="w:gz", compresslevel=6) as archive:
+                for filename in filenames:
+                    source = directory / filename
+                    if Path(filename).name != filename or source.is_symlink() or not source.is_file():
+                        raise ExportError(f"Expected a regular export file: {filename}")
+                    with source.open("rb") as content:
+                        member = tarfile.TarInfo(filename)
+                        member.size = os.fstat(content.fileno()).st_size
+                        member.mode = 0o600
+                        archive.addfile(member, content)
+        require_new_archive(destination)
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return destination
+
+
 def export(fetch: Fetch, args: argparse.Namespace) -> Path:
     start, end = interval_bounds(args)
     app = select_app(fetch, args.package)
@@ -275,6 +406,9 @@ def export(fetch: Fetch, args: argparse.Namespace) -> Path:
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     directory = (args.output or DEFAULT_OUTPUT /
                  f"{package}-{max(codes)}-{timestamp}").expanduser()
+    if directory.exists() or directory.is_symlink():
+        raise FileExistsError(f"Output directory already exists: {directory}")
+    require_new_archive(archive_path(directory))
     directory.mkdir(parents=True, exist_ok=False, mode=0o700)
 
     print(f"App: {app.get('displayName', package)} ({package})")
@@ -315,16 +449,31 @@ def export(fetch: Fetch, args: argparse.Namespace) -> Path:
     with atomic_output(directory / "summary.json") as file:
         json.dump(summary, file, indent=2)
         file.write("\n")
+    print("Creating compressed archive ...", flush=True)
+    archive = write_archive(directory, [*counts, "summary.json"])
     print(f"Export complete: {directory.resolve()}")
+    print(f"Archive: {archive.resolve()}")
     return directory
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    args = parse_args(arguments)
     key = args.key.expanduser()
     if not key.is_file():
         print(f"Key not found: {key}. Supply --key /path/to/key.json.", file=sys.stderr)
         return 1
+
+    try:
+        result = prepare_environment(arguments)
+        if result is not None:
+            return result
+    except (ExportError, OSError, subprocess.CalledProcessError) as error:
+        print(f"Unable to prepare the Play Vitals Python environment: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nEnvironment preparation cancelled.", file=sys.stderr)
+        return 130
 
     try:
         from google.auth.exceptions import GoogleAuthError
@@ -334,8 +483,7 @@ def main(argv: list[str] | None = None) -> int:
         from requests.exceptions import RequestException
         from urllib3.util.retry import Retry
     except ImportError:
-        print('Install dependencies: python3 -m pip install "google-auth[requests]"',
-              file=sys.stderr)
+        print("Unable to import dependencies from the managed Python environment.", file=sys.stderr)
         return 1
 
     try:
@@ -354,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
         with AuthorizedSession(credentials) as session:
             session.mount(BASE_URL + "/", HTTPAdapter(max_retries=retry))
             export(make_fetch(session), args)
-    except (ExportError, OSError) as error:
+    except (ExportError, OSError, tarfile.TarError) as error:
         print(f"Export failed: {error}", file=sys.stderr)
         return 1
     except GoogleAuthError:
