@@ -119,20 +119,21 @@ class SystemSafeAssistTest {
     fun normalAssistAndAutofillStillDispatchToTheChild() {
         val child =
             object : View(activity) {
-                override fun dispatchProvideStructure(structure: ViewStructure) {
-                    structure.setText("assist")
-                }
+                    override fun dispatchProvideStructure(structure: ViewStructure) {
+                        structure.setText("assist")
+                    }
 
-                override fun dispatchProvideAutofillStructure(
-                    structure: ViewStructure,
-                    flags: Int,
-                ) {
-                    structure.setAutofillId(autofillId)
-                    structure.setText("autofill")
+                    override fun dispatchProvideAutofillStructure(
+                        structure: ViewStructure,
+                        flags: Int,
+                    ) {
+                        structure.setAutofillId(autofillId)
+                        structure.setText("autofill")
+                    }
                 }
-            }.apply {
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            }
+                .apply {
+                    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+                }
         val root = AssistSafeFrameLayout(activity).apply { addView(child) }
         layout(root)
         val (assist, assistNode) = newStructure()
@@ -155,15 +156,16 @@ class SystemSafeAssistTest {
         val failure = reportedFailure()
         val child =
             object : View(activity) {
-                override fun dispatchProvideAutofillStructure(
-                    structure: ViewStructure,
-                    flags: Int,
-                ) {
-                    throw failure
+                    override fun dispatchProvideAutofillStructure(
+                        structure: ViewStructure,
+                        flags: Int,
+                    ) {
+                        throw failure
+                    }
                 }
-            }.apply {
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            }
+                .apply {
+                    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+                }
         val root = AssistSafeFrameLayout(activity).apply { addView(child) }
         layout(root)
         val (structure, _) = newStructure()

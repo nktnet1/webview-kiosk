@@ -49,9 +49,9 @@ internal fun normaliseSettingsSearch(text: String): String =
         .trim()
 
 /**
- * A screen-scoped search session, recreated when the resource configuration
- * changes. Build the index at most once and keep all index work off the UI
- * thread. Waiting for an in-progress build is cancellable.
+ * A screen-scoped search session, recreated when the resource configuration changes.
+ * Build the index at most once and keep all index work off the UI thread. Waiting
+ * for an in-progress build is cancellable.
  */
 internal class SettingsSearchSession(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -67,8 +67,9 @@ internal class SettingsSearchSession(
                 return@withContext emptyList()
             }
 
-            val searchIndex =
-                indexMutex.withLock { index ?: buildIndex().also { index = it } }
+            val searchIndex = indexMutex.withLock {
+                index ?: buildIndex().also { index = it }
+            }
             ensureActive()
             searchIndex.searchNormalised(normalised) { ensureActive() }
         }

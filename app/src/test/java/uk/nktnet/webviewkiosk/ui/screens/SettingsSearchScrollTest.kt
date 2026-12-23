@@ -302,14 +302,17 @@ class SettingsSearchScrollTest {
                 }
 
         fun enterQuery(query: String) {
-            val field = nodes().single {
-                it.config.getOrNull(SemanticsProperties.TestTag) ==
-                    "settings_search_field"
-            }
+            val field =
+                nodes().single {
+                    it.config.getOrNull(SemanticsProperties.TestTag) ==
+                        "settings_search_field"
+                }
             assertTrue(
-                field.config[SemanticsActions.SetText].action?.invoke(
-                    AnnotatedString(query),
-                ) == true,
+                field.config[SemanticsActions.SetText]
+                    .action
+                    ?.invoke(
+                        AnnotatedString(query),
+                    ) == true,
             )
             render()
         }

@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * One bounded history for both late subscribers and live debug screens.
- * Conflating snapshots avoids queuing an emission coroutine for every message.
+ * One bounded history for both late subscribers and live debug screens. Conflating
+ * snapshots avoids queuing an emission coroutine for every message.
  */
 internal class DebugLogBuffer<T> {
     private val _entries = MutableStateFlow<List<T>>(emptyList())

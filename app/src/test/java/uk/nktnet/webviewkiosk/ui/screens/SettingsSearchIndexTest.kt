@@ -37,12 +37,11 @@ class SettingsSearchIndexTest {
     fun sessionBuildsLazilyOffThreadAndReusesTheIndex() = runBlocking {
         val caller = Thread.currentThread()
         val builds = AtomicInteger()
-        val session =
-            SettingsSearchSession {
-                assertTrue(Thread.currentThread() !== caller)
-                builds.incrementAndGet()
-                SettingsSearchIndex(context)
-            }
+        val session = SettingsSearchSession {
+            assertTrue(Thread.currentThread() !== caller)
+            builds.incrementAndGet()
+            SettingsSearchIndex(context)
+        }
 
         assertTrue(session.search(" ").isEmpty())
         assertTrue(session.search("---_.").isEmpty())

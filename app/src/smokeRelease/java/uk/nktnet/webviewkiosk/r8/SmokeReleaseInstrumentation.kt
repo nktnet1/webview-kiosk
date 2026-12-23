@@ -253,6 +253,9 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
             val inboundReceived = CountDownLatch(1)
             val subscribed = CountDownLatch(Mqtt5LoopbackBroker.EXPECTED_TOPICS.size)
             val confirmedTopics = Collections.synchronizedSet(HashSet<String>())
+            // StateFlow replays the latest snapshot. Do not let the previous TCP
+            // probe satisfy the WebSocket probe.
+            MqttManager.clearLogs()
             // Empty context lets the coroutine builder select its default
             // dispatcher while we attach the collectors before connecting.
             val scope =
@@ -292,18 +295,21 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                 }
             val ackJob =
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    MqttManager.debugLog.collect(
-                        object : FlowCollector<MqttLogEntry> {
-                            override suspend fun emit(value: MqttLogEntry) {
-                                if (value.tag == "subscribe success") {
-                                    val topic =
-                                        value.message?.removePrefix("topic: ")
-                                    if (
-                                        topic in
-                                            Mqtt5LoopbackBroker.EXPECTED_TOPICS &&
-                                            confirmedTopics.add(topic)
-                                    ) {
-                                        subscribed.countDown()
+                    MqttManager.debugLogs.collect(
+                        object : FlowCollector<List<MqttLogEntry>> {
+                            override suspend fun emit(value: List<MqttLogEntry>) {
+                                for (entry in value) {
+                                    if (entry.tag == "subscribe success") {
+                                        val topic =
+                                            entry.message?.removePrefix("topic: ")
+                                        if (
+                                            topic in
+                                                Mqtt5LoopbackBroker
+                                                    .EXPECTED_TOPICS &&
+                                                confirmedTopics.add(topic)
+                                        ) {
+                                            subscribed.countDown()
+                                        }
                                     }
                                 }
                             }

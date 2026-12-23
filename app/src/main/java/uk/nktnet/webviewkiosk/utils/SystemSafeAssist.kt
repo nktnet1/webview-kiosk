@@ -47,9 +47,9 @@ internal fun AppCompatActivity.installAssistSafeContent(
 }
 
 /**
- * Some Android 14 builds dereference a null AccessibilityNodeInfo while building
- * an Assist structure. Guard the activity's traversal, not accessibility itself
- * or the separate autofill traversal.
+ * Some Android 14 builds dereference a null AccessibilityNodeInfo while building an
+ * Assist structure. Guard the activity's traversal, not accessibility itself or the
+ * separate autofill traversal.
  */
 @RequiresApi(Build.VERSION_CODES.M)
 internal class AssistSafeFrameLayout(context: Context) : FrameLayout(context) {
