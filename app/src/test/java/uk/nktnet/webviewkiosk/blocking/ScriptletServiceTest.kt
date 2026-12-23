@@ -83,9 +83,24 @@ class ScriptletServiceTest {
         service.setEnabled(false)
         assertNull(service.scriptletInjection.value)
         assertFalse(service.hasActiveRules)
+        assertEquals(1, tasks.size)
         service.setEnabled(true)
         assertNull(service.scriptletInjection.value)
+        assertEquals(2, tasks.size)
+
+        // The disabled snapshot must be cleared before compilation can publish
+        // again.
+        tasks.removeFirst().run()
+        assertNull(engine.scriptletInjection())
+        assertTrue(engine.scriptlets("https://other.example").isEmpty())
+        assertNull(service.scriptletInjection.value)
+        assertFalse(service.hasActiveRules)
+
         tasks.removeFirst().run()
         assertNotNull(service.scriptletInjection.value)
+        assertTrue(service.hasActiveRules)
+        assertTrue(engine.scriptlets("https://site.example").isEmpty())
+        assertFalse(engine.scriptlets("https://other.example").isEmpty())
+        assertTrue(tasks.isEmpty())
     }
 }
