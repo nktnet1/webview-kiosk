@@ -6,6 +6,7 @@ import java.util.concurrent.Executor
 import kotlinx.coroutines.runBlocking
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
+import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryRepository
 
 class HistoryTestApplication : Application() {
     private val direct = Executor { it.run() }
@@ -41,8 +42,14 @@ class HistoryTestApplication : Application() {
                 historyDatabase.value.close()
             }
         } finally {
-            HistoryRepository.testFactory = null
-            super.onTerminate()
+            try {
+                val discovery = MqttDiscoveryRepository.get(this)
+                runBlocking { discovery.retireForTest() }
+                WebviewKioskDatabase.closeForTest(this)
+            } finally {
+                HistoryRepository.testFactory = null
+                super.onTerminate()
+            }
         }
     }
 }
