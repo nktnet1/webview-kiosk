@@ -27,6 +27,13 @@ For focused checks:
 python3 scripts/ci/test_local.py checks
 ```
 
+The Gradle pre-commit hooks append `--enable-native-access=ALL-UNNAMED` to
+`GRADLE_OPTS` for the launcher, which may run on JDK 24 or newer before starting
+the pinned JetBrains JDK 21 daemon. When invoking the wrapper directly with such
+a launcher, add the same option to `GRADLE_OPTS` or use JDK 21 instead. This
+allows Gradle's native-platform library to load without suppressing Android lint
+warnings.
+
 For documentation:
 
 ```bash
