@@ -8,28 +8,41 @@ import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 
 class HistoryTestApplication : Application() {
-    internal var historyWorker = Executor { it.run() }
+    private val direct = Executor { it.run() }
+    internal var historyWorker = direct
+    internal val historyDatabase = lazy {
+        Room.inMemoryDatabaseBuilder(
+                applicationContext,
+                WebviewKioskDatabase::class.java,
+            )
+            .allowMainThreadQueries()
+            .setQueryExecutor(direct)
+            .setTransactionExecutor(direct)
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
         HistoryRepository.testFactory = { context ->
-            val direct = Executor { it.run() }
             HistoryRepository(
                 context = context,
-                databaseFactory = {
-                    Room.inMemoryDatabaseBuilder(
-                            context,
-                            WebviewKioskDatabase::class.java,
-                        )
-                        .allowMainThreadQueries()
-                        .setQueryExecutor(direct)
-                        .setTransactionExecutor(direct)
-                        .build()
-                },
+                databaseFactory = { historyDatabase.value },
                 worker = { historyWorker.execute(it) },
                 main = direct,
                 reportError = { throw AssertionError("History storage failed", it) },
             )
+        }
+    }
+
+    override fun onTerminate() {
+        // Robolectric invokes this hook when tearing down each test application.
+        try {
+            if (historyDatabase.isInitialized()) {
+                historyDatabase.value.close()
+            }
+        } finally {
+            HistoryRepository.testFactory = null
+            super.onTerminate()
         }
     }
 }
