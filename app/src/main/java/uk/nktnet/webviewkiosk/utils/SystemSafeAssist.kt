@@ -62,7 +62,7 @@ internal class AssistSafeFrameLayout(context: Context) : FrameLayout(context) {
             }
             // The framework may have reserved child slots it never populated.
             // Do not let the system serialise an incomplete subtree.
-            structure.setChildCount(0)
+            structure.childCount = 0
             Log.w(Constants.APP_SCHEME, "Incomplete Android Assist structure", error)
         }
     }

@@ -57,7 +57,7 @@ class SystemSafeAssistTest {
                             structure: ViewStructure,
                         ) {
                             visited++
-                            structure.setText("first child")
+                            structure.text = "first child"
                         }
                     },
                 )
@@ -67,7 +67,7 @@ class SystemSafeAssistTest {
                             structure: ViewStructure,
                         ) {
                             visited++
-                            structure.setChildCount(1)
+                            structure.childCount = 1
                             throw reportedFailure()
                         }
                     },
@@ -75,7 +75,7 @@ class SystemSafeAssistTest {
                 addView(View(activity))
             }
         layout(root)
-        val (structure, node) = newStructure()
+        val [structure, node] = newStructure()
 
         root.dispatchProvideStructure(structure)
 
@@ -105,7 +105,7 @@ class SystemSafeAssistTest {
                     )
                 }
             layout(root)
-            val (structure, _) = newStructure()
+            val [structure, _] = newStructure()
             assertSame(
                 failure,
                 assertThrows(NullPointerException::class.java) {
@@ -120,15 +120,19 @@ class SystemSafeAssistTest {
         val child =
             object : View(activity) {
                     override fun dispatchProvideStructure(structure: ViewStructure) {
-                        structure.setText("assist")
+                        structure.text = "assist"
                     }
 
                     override fun dispatchProvideAutofillStructure(
                         structure: ViewStructure,
                         flags: Int,
                     ) {
+                        // The SDK getter is nullable but its setter is non-nullable.
+                        // Kotlin therefore exposes autofillId as a read-only
+                        // property.
+                        @Suppress("UsePropertyAccessSyntax")
                         structure.setAutofillId(autofillId)
-                        structure.setText("autofill")
+                        structure.text = "autofill"
                     }
                 }
                 .apply {
@@ -136,8 +140,8 @@ class SystemSafeAssistTest {
                 }
         val root = AssistSafeFrameLayout(activity).apply { addView(child) }
         layout(root)
-        val (assist, assistNode) = newStructure()
-        val (autofill, autofillNode) = newStructure()
+        val [assist, assistNode] = newStructure()
+        val [autofill, autofillNode] = newStructure()
 
         root.dispatchProvideStructure(assist)
         root.dispatchProvideAutofillStructure(
@@ -149,6 +153,7 @@ class SystemSafeAssistTest {
         assertEquals("assist", assistNode.getChildAt(0).text.toString())
         assertEquals(1, autofillNode.childCount)
         assertEquals("autofill", autofillNode.getChildAt(0).text.toString())
+        assertEquals(child.autofillId, autofillNode.getChildAt(0).autofillId)
     }
 
     @Test
@@ -168,7 +173,7 @@ class SystemSafeAssistTest {
                 }
         val root = AssistSafeFrameLayout(activity).apply { addView(child) }
         layout(root)
-        val (structure, _) = newStructure()
+        val [structure, _] = newStructure()
         assertSame(
             failure,
             assertThrows(NullPointerException::class.java) {
@@ -224,7 +229,7 @@ class SystemSafeAssistTest {
         val node =
             ReflectionHelpers.callConstructor(AssistStructure.ViewNode::class.java)
         val builderClass =
-            Class.forName("android.app.assist.AssistStructure\$ViewNodeBuilder")
+            Class.forName($$"android.app.assist.AssistStructure$ViewNodeBuilder")
                 .asSubclass(ViewStructure::class.java)
         val builder =
             ReflectionHelpers.callConstructor(

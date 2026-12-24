@@ -112,6 +112,22 @@ only. Disable individual false-positive grammar rules under **Editor > Natural
 Languages > Grammar and Style > Rules**. Keep Android Lint and correctness
 inspections enabled.
 
+The shared profile treats the Kotlin inspections for multi-dollar strings,
+unused declarations, protected members in final classes, destructuring name
+mismatches, legacy `Long` time overloads and Java property access as errors.
+Use square brackets for positional destructuring, multi-dollar interpolation
+for literal dollar signs, typed `Duration` values for coroutine timeouts and
+delays, and Kotlin property access when Java getters and setters expose a
+matching Kotlin property. If the SDK types prevent a writable property, retain
+the explicit setter and document a narrowly scoped inspection exception. Keep
+Robolectric `@Implementation` methods public in final shadows and document
+a narrowly scoped `@Suppress("unused")` when they are invoked only by reflection.
+
+The compiler rejects destructuring name mismatches, and
+`./gradlew checkFormatting` also rejects protected members in final classes.
+Run **Code > Inspect Code** with the shared profile for the remaining
+type-aware IDE inspections, which are not part of Android Lint or Spotless.
+
 ## Releases and CI
 
 CI checks are defined in [Android CI](./workflows/tests.yaml) and

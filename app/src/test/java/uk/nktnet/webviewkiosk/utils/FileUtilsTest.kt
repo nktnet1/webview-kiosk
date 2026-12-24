@@ -425,6 +425,23 @@ class FileUtilsTest {
 
     @Test
     @Config(shadows = [ShadowContentResolverRejectingAssetOpens::class])
+    fun assetOpenRejectingShadowInterceptsResolverCalls() {
+        val resolver = RuntimeEnvironment.getApplication().contentResolver
+        val uri = Uri.fromFile(temporaryFolder.newFile("unexpected-open.txt"))
+
+        val error =
+            assertThrows(AssertionError::class.java) {
+                resolver.openAssetFileDescriptor(uri, "r")?.close()
+            }
+
+        assertEquals(
+            "Unexpected asset descriptor open for $uri in r mode",
+            error.message,
+        )
+    }
+
+    @Test
+    @Config(shadows = [ShadowContentResolverRejectingAssetOpens::class])
     fun missingImportSourceDoesNotCreateAnEmptyDestinationFile() {
         val destination = temporaryFolder.newFolder("missing-import")
         val missing = File(temporaryFolder.root, "not-found.txt")
@@ -582,8 +599,10 @@ class FileUtilsTest {
 
     @Implements(ContentResolver::class)
     class ShadowContentResolverRejectingAssetOpens : ShadowContentResolver() {
+        // Robolectric invokes this implementation reflectively.
+        @Suppress("unused")
         @Implementation
-        protected fun openAssetFileDescriptor(
+        fun openAssetFileDescriptor(
             uri: Uri,
             mode: String,
         ): AssetFileDescriptor? {

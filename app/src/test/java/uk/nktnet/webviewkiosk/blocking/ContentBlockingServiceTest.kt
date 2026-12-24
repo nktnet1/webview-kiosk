@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.blocking
 
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -451,7 +452,7 @@ class ContentBlockingServiceTest {
         assertTrue(engine.hasCompiledRules)
 
         service.setEnabled(false)
-        withTimeout(5_000) { service.awaitReload(service.reload()) }
+        withTimeout(5.seconds) { service.awaitReload(service.reload()) }
         assertFalse(service.hasActiveRules)
         assertEquals(BlockingStatus.DISABLED, service.status.value)
         assertTrue(service.initialLoadComplete.value)

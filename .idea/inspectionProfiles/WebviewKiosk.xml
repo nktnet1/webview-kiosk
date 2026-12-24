@@ -1,6 +1,7 @@
 <component name="InspectionProjectProfileManager">
   <profile version="1.0">
     <option name="myName" value="WebviewKiosk" />
+    <inspection_tool class="CanConvertToMultiDollarString" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="CheckImageSize" enabled="false" level="WARNING" enabled_by_default="false" />
     <inspection_tool class="ClassHasNoToStringMethod" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false">
@@ -42,6 +43,7 @@
       <scope name="Website Docs" level="ERROR" enabled="false" />
       <option name="composableFile" value="true" />
     </inspection_tool>
+    <inspection_tool class="ConvertLongToDuration" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="CustomClassloader" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
@@ -57,6 +59,7 @@
     <inspection_tool class="DesignForExtension" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
+    <inspection_tool class="DestructingShortFormNameMismatch" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="FieldNotUsedInToString" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
@@ -191,6 +194,7 @@
       <scope name="Website Docs" level="ERROR" enabled="false" />
       <option name="composableFile" value="true" />
     </inspection_tool>
+    <inspection_tool class="ProtectedInFinal" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="PublicStaticArrayField" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
@@ -250,6 +254,7 @@
     <inspection_tool class="UnsecureRandomNumberGeneration" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
+    <inspection_tool class="UnusedSymbol" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="UseOfAWTPeerClass" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
@@ -262,6 +267,7 @@
     <inspection_tool class="UseOfSunClasses" enabled="true" level="WARNING" enabled_by_default="true">
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
+    <inspection_tool class="UsePropertyAccessSyntax" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="unused" enabled="false" level="WARNING" enabled_by_default="false" checkParameterExcludingHierarchy="false">
       <option name="LOCAL_VARIABLE" value="true" />
       <option name="FIELD" value="true" />

@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.managers
 
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +66,7 @@ class DebugLogBufferTest {
 
             assertEquals(
                 listOf(1_000),
-                withTimeout(5_000) { nextSnapshot.await() },
+                withTimeout(5.seconds) { nextSnapshot.await() },
             )
         } finally {
             collector.cancelAndJoin()
