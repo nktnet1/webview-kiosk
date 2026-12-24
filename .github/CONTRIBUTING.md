@@ -115,15 +115,18 @@ inspections enabled.
 The shared profile treats the Kotlin inspections for multi-dollar strings,
 unused declarations, protected members in final classes, destructuring name
 mismatches, legacy `Long` time overloads, redundant conditional statements,
-redundant suppressions and unnecessary type arguments as errors.
+redundant suppressions, unnecessary type arguments and unnamed Boolean
+literal arguments as errors.
 Use square brackets for positional destructuring, multi-dollar interpolation
 for literal dollar signs, typed `Duration` values for coroutine timeouts and
 delays, and Kotlin property access when Java getters and setters expose a
 matching Kotlin property. The Java property-access inspection is an error in
-production code but disabled in the IDE's Tests scope so explicit Robolectric
-shadow setters do not need individual suppressions. If SDK types prevent a
-writable property in production, retain the explicit setter and document a
-narrowly scoped inspection exception. Keep
+production code but disabled in the shared Kotlin Test Sources scope and the
+IDE's Tests scope so explicit Robolectric shadow setters do not need individual
+suppressions. The shared scope covers Gradle test source-set paths and split
+IDE test modules even when the IDE does not recognise their test roots. If SDK
+types prevent a writable property in production, retain the explicit setter and
+document a narrowly scoped inspection exception. Keep
 Robolectric `@Implementation` methods public in final shadows and document
 a narrowly scoped `@Suppress("unused")` when they are invoked only by reflection.
 

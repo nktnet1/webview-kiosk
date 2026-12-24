@@ -1,6 +1,7 @@
 <component name="InspectionProjectProfileManager">
   <profile version="1.0">
     <option name="myName" value="WebviewKiosk" />
+    <inspection_tool class="BooleanLiteralArgument" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="CanConvertToMultiDollarString" enabled="true" level="ERROR" enabled_by_default="true" />
     <inspection_tool class="CheckImageSize" enabled="false" level="WARNING" enabled_by_default="false" />
     <inspection_tool class="ClassHasNoToStringMethod" enabled="true" level="WARNING" enabled_by_default="true">
@@ -271,6 +272,7 @@
       <scope name="Website Docs" level="WARNING" enabled="false" />
     </inspection_tool>
     <inspection_tool class="UsePropertyAccessSyntax" enabled="true" level="ERROR" enabled_by_default="true">
+      <scope name="Kotlin Test Sources" level="ERROR" enabled="false" />
       <scope name="Tests" level="ERROR" enabled="false" />
     </inspection_tool>
     <inspection_tool class="unused" enabled="false" level="WARNING" enabled_by_default="false" checkParameterExcludingHierarchy="false">
