@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.managers
 
 import android.app.Activity

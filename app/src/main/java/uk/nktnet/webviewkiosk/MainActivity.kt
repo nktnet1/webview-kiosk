@@ -14,7 +14,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
-import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -52,6 +51,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -124,7 +124,7 @@ open class MainActivity : AppCompatActivity() {
     private var pendingAndroid6HomeRedirect = false
     private var pendingAndroid6LockRequest by mutableStateOf(false)
     private var pendingLockOnLaunch by mutableStateOf(false)
-    private var resumedForLockTask = false
+    @Volatile private var resumedForLockTask = false
     private var hasFocusedWindow = false
     private var activityCreatedAtMillis = 0L
     private var pendingDhizukuPermissionRequest = false
@@ -401,7 +401,6 @@ open class MainActivity : AppCompatActivity() {
                 AuthenticationManager.promptResults.collectAsState()
             val context = LocalContext.current
 
-            val activity = LocalActivity.current
             val handlesApplicationEvents = isApplicationEventHost()
             val currentBackStackEntry by navController.currentBackStackEntryAsState()
             LaunchedEffect(
@@ -466,61 +465,9 @@ open class MainActivity : AppCompatActivity() {
                 waitingForUnlock,
                 biometricResult,
                 handlesAuthentication,
+                lifecycleState,
             ) {
-                val isAndroid6 = Build.VERSION.SDK_INT == Build.VERSION_CODES.M
-                if (
-                    !handlesAuthentication ||
-                        (isAndroid6 &&
-                            (lifecycle.currentState != Lifecycle.State.RESUMED ||
-                                !WaitingForUnlockStateSingleton.waitingForUnlock
-                                    .value))
-                ) {
-                    return@LaunchedEffect
-                }
-                if (waitingForUnlock) {
-                    if (
-                        biometricResult ==
-                            AuthenticationManager.AuthenticationResult.Loading ||
-                            biometricResult ==
-                                AuthenticationManager.AuthenticationResult.Pending
-                    ) {
-                        return@LaunchedEffect
-                    }
-                    if (isAndroid6) {
-                        // Consume the result before emitting a suspending event. A
-                        // second host
-                        // must not process the same unlock if activity lifecycles
-                        // change.
-                        WaitingForUnlockStateSingleton.stopWaiting()
-                    }
-                    if (
-                        biometricResult ==
-                            AuthenticationManager.AuthenticationResult
-                                .AuthenticationSuccess ||
-                            biometricResult ==
-                                AuthenticationManager.AuthenticationResult
-                                    .AuthenticationNotSet
-                    ) {
-                        val unlocked = tryUnlockTask(activity)
-                        if (isAndroid6) {
-                            if (unlocked) {
-                                // stopWaiting changes this effect's key. Send the
-                                // notification
-                                // in the activity scope so that recomposition cannot
-                                // cancel it.
-                                lifecycleScope.launch {
-                                    WaitingForUnlockStateSingleton
-                                        .emitUnlockSuccess()
-                                }
-                            }
-                        } else if (unlocked) {
-                            WaitingForUnlockStateSingleton.emitUnlockSuccess()
-                        }
-                    }
-                    if (!isAndroid6) {
-                        WaitingForUnlockStateSingleton.stopWaiting()
-                    }
-                }
+                completePendingUnlockAuthentication()
             }
 
             val isDarkTheme = resolveTheme(ThemeStateSingleton.currentTheme.value)
@@ -649,6 +596,46 @@ open class MainActivity : AppCompatActivity() {
         logWindowLifecycle("onCreate completed")
     }
 
+    internal fun completePendingUnlockAuthentication(): Job? {
+        if (
+            !isApplicationEventHost() ||
+                lifecycle.currentState != Lifecycle.State.RESUMED
+        ) {
+            return null
+        }
+        val result = AuthenticationManager.promptResults.value
+        if (
+            result == null ||
+                result == AuthenticationManager.AuthenticationResult.Loading ||
+                result == AuthenticationManager.AuthenticationResult.Pending ||
+                !WaitingForUnlockStateSingleton.consumeWaiting()
+        ) {
+            return null
+        }
+        if (
+            result !=
+                AuthenticationManager.AuthenticationResult.AuthenticationSuccess &&
+                result !=
+                    AuthenticationManager.AuthenticationResult.AuthenticationNotSet
+        ) {
+            return null
+        }
+        val approval = AuthenticationManager.captureApproval() ?: return null
+        // Consuming the result changes the LaunchedEffect key. Run the entire
+        // suspending action in the activity scope, not the cancelling effect.
+        return lifecycleScope.launch {
+            val unlocked =
+                tryUnlockTask(
+                    this@MainActivity,
+                    canDispatch = { resumedForLockTask && approval() },
+                    canUseActivity = ::isApplicationEventHost,
+                )
+            if (unlocked) {
+                WaitingForUnlockStateSingleton.emitUnlockSuccess()
+            }
+        }
+    }
+
     internal fun openClientCertificatePicker() =
         clientCertificateInstaller.openPicker()
 
@@ -762,14 +749,7 @@ open class MainActivity : AppCompatActivity() {
         deviceOwnerInitJob?.cancel()
         deviceOwnerInitJob = lifecycleScope.launch {
             try {
-                val initialMode = DeviceOwnerManager.init(applicationContext)
-                DeviceOwnerManager.withPolicy {
-                    if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
-                        setupLockTaskPackage(applicationContext)
-                    } else {
-                        applyLockTaskFeatures(applicationContext)
-                    }
-                }
+                val initialMode = prepareOwnerForHost()
                 ownerReadyForLock = true
                 startPendingLaunchLockIfFocused()
                 val mode =
@@ -825,6 +805,29 @@ open class MainActivity : AppCompatActivity() {
             }
         }
         logWindowLifecycle("onStart completed")
+    }
+
+    private suspend fun prepareOwnerForHost(): DeviceOwnerMode {
+        while (true) {
+            try {
+                val mode = DeviceOwnerManager.init(applicationContext)
+                DeviceOwnerManager.withPolicy {
+                    if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
+                        setupLockTaskPackage(applicationContext)
+                    } else {
+                        applyLockTaskFeatures(applicationContext)
+                    }
+                }
+                return mode
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A transient system-service failure must not leave lock-on-launch
+                // stuck on the loading screen until the next activity restart.
+                Log.w(javaClass.simpleName, "Unable to prepare device owner", e)
+                delay(1.seconds)
+            }
+        }
     }
 
     override fun onResume() {

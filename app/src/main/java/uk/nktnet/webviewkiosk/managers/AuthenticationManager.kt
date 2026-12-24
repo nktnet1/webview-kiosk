@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.states.WaitingForUnlockStateSingleton
 
 object AuthenticationManager {
     private const val BYPASS_AUTH_WINDOW_MS = 5000L
@@ -37,6 +38,7 @@ object AuthenticationManager {
     private val _customAuthRequest = mutableStateOf<Any?>(null)
     val customAuthRequest: State<Any?> = _customAuthRequest
 
+    @Volatile
     internal var session = AuthenticationSession(SystemClock::elapsedRealtime)
     internal var biometricPromptFactory:
         (
@@ -130,6 +132,18 @@ object AuthenticationManager {
 
     fun hasValidSession(): Boolean = settingsSessionRemainingMillis() > 0
 
+    /** Thread-safe approval for an action that may suspend before it executes. */
+    internal fun captureApproval(): (() -> Boolean)? {
+        if (!hasSuccessfulAuthResult()) {
+            return null
+        }
+        val approvedSession = session
+        val isCurrent = approvedSession.captureApproval() ?: return null
+        return {
+            session === approvedSession && hasSuccessfulAuthResult() && isCurrent()
+        }
+    }
+
     internal fun expireSettingsSessionIfNeeded() {
         if (hasSuccessfulAuthResult() && !session.isValid()) {
             session.reset()
@@ -175,6 +189,9 @@ object AuthenticationManager {
         }
         session.reset(preserveExternalActivitySession && hasValidSession())
         if (!preserveExternalActivitySession) {
+            // An explicitly cancelled challenge must not turn a later settings
+            // authentication into an unlock request.
+            WaitingForUnlockStateSingleton.consumeWaiting()
             val pending = pendingAuthentication
             // Invalidate the callback before cancellation, which can deliver an
             // error inline.
@@ -234,6 +251,10 @@ object AuthenticationManager {
         startAuthenticationPrompt(title, description)
     }
 
+    internal fun showUnlockAuthenticationPrompt(title: String, description: String) {
+        startAuthenticationPrompt(title, description, forUnlock = true)
+    }
+
     /** Require a *new* credential challenge, independent of the settings session. */
     fun requestReauthentication(
         title: String,
@@ -283,9 +304,17 @@ object AuthenticationManager {
         description: String,
         onReauthenticated: (() -> Unit)? = null,
         onVerificationFailed: ((ReauthenticationFailure) -> Unit)? = null,
+        forUnlock: Boolean = false,
     ): PendingAuthentication? {
         if (pendingAuthentication != null) {
             return null
+        }
+        // Only a newly accepted unlock challenge may establish the waiting flag.
+        // Starting a different challenge abandons any unconsumed prior result.
+        if (forUnlock) {
+            WaitingForUnlockStateSingleton.startWaiting()
+        } else {
+            WaitingForUnlockStateSingleton.consumeWaiting()
         }
         val activity =
             this.activity

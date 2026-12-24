@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.ui.components.auth
 
 import android.app.KeyguardManager

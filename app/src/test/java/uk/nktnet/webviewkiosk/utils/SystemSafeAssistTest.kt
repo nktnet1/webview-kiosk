@@ -130,7 +130,6 @@ class SystemSafeAssistTest {
                         // The SDK getter is nullable but its setter is non-nullable.
                         // Kotlin therefore exposes autofillId as a read-only
                         // property.
-                        @Suppress("UsePropertyAccessSyntax")
                         structure.setAutofillId(autofillId)
                         structure.text = "autofill"
                     }

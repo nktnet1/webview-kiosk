@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.managers
 
 /** Session intervals use a monotonic clock that includes time spent asleep. */
 internal class AuthenticationSession(private val now: () -> Long) {
+    private var generation = 0L
     private var lastAuthenticatedAt: Long? = null
     private var externalActivityStartedAt: Long? = null
     private var externalActivityWindowMs = 0L
@@ -27,8 +28,23 @@ internal class AuthenticationSession(private val now: () -> Long) {
 
     @Synchronized
     fun authenticate() {
+        generation++
         lastAuthenticatedAt = now()
         clearExternalActivityWindow()
+    }
+
+    /** An approval belongs to this authentication, not to a later session. */
+    @Synchronized
+    fun captureApproval(): (() -> Boolean)? {
+        if (!isValid()) {
+            return null
+        }
+        val approvedGeneration = generation
+        return {
+            synchronized(this) {
+                generation == approvedGeneration && isValid()
+            }
+        }
     }
 
     @Synchronized
@@ -46,6 +62,7 @@ internal class AuthenticationSession(private val now: () -> Long) {
     fun reset(preserveExternalActivitySession: Boolean = false) {
         val preserveWindow =
             preserveExternalActivitySession && externalActivityRoundTrip && isValid()
+        generation++
         lastAuthenticatedAt = null
         if (!preserveWindow) {
             clearExternalActivityWindow()

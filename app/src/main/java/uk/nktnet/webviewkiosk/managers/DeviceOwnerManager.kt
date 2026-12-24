@@ -123,15 +123,23 @@ object DeviceOwnerManager {
     internal fun initBlocking(context: Context) {
         // Rechecking a live shared owner must not briefly publish None: a
         // concurrent permission callback would otherwise be discarded.
-        resetToPlatformDpm(context, publishStatus = false)
-
         val nativeMode =
-            when {
-                DPM.isDeviceOwnerApp(context.packageName) ->
-                    DeviceOwnerMode.DeviceOwner
-                DPM.isProfileOwnerApp(context.packageName) ->
-                    DeviceOwnerMode.ProfileOwner
-                else -> DeviceOwnerMode.None
+            try {
+                resetToPlatformDpm(context, publishStatus = false)
+                when {
+                    DPM.isDeviceOwnerApp(context.packageName) ->
+                        DeviceOwnerMode.DeviceOwner
+                    DPM.isProfileOwnerApp(context.packageName) ->
+                        DeviceOwnerMode.ProfileOwner
+                    else -> DeviceOwnerMode.None
+                }
+            } catch (e: Exception) {
+                // The transport may have changed before the live authority
+                // check failed. Do not leave an earlier owner status published.
+                pendingPermissionRequests.invalidate()
+                dhizukuBinderAvailableSince = 0L
+                updateStatus(DeviceOwnerMode.None)
+                throw e
             }
         if (nativeMode != DeviceOwnerMode.None) {
             pendingPermissionRequests.invalidate()
@@ -395,13 +403,22 @@ object DeviceOwnerManager {
     }
 
     @WorkerThread
+    internal fun editLockTaskPackage(
+        context: Context,
+        packageName: String,
+        allowed: Boolean,
+    ): Boolean = editLockTaskPackage(context, packageName, allowed) { true }
+
+    @WorkerThread
     @Synchronized
     internal fun editLockTaskPackage(
         context: Context,
         packageName: String,
         allowed: Boolean,
+        canDispatch: () -> Boolean,
     ): Boolean {
-        return hasOwnerPermission(context) &&
+        return canDispatch() &&
+            hasOwnerPermission(context) &&
             try {
                 val current = readLockTaskPackages().toSet()
                 val updated =
@@ -410,11 +427,14 @@ object DeviceOwnerManager {
                     } else {
                         current - packageName
                     }
+                if (!canDispatch()) {
+                    return false
+                }
                 if (current != updated) {
                     DPM.setLockTaskPackages(DAR, updated.toTypedArray())
                 }
                 // Policies can conflict or become unaffiliated while the UI is open.
-                (packageName in readLockTaskPackages()) == allowed
+                canDispatch() && (packageName in readLockTaskPackages()) == allowed
             } catch (e: Exception) {
                 Log.w(javaClass.simpleName, "Unable to update lock task package", e)
                 false

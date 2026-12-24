@@ -1,6 +1,7 @@
 package uk.nktnet.webviewkiosk.managers
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -168,5 +169,29 @@ class AuthenticationSessionTest {
         session.reset(preserveExternalActivitySession = true)
 
         assertFalse(session.isValid())
+    }
+
+    @Test
+    fun aCapturedApprovalExpiresAtTheSessionDeadline() {
+        assertNull(session.captureApproval())
+        session.authenticate()
+        val approved = checkNotNull(session.captureApproval())
+
+        time = 299_999
+        assertTrue(approved())
+        time = 300_000
+        assertFalse(approved())
+    }
+
+    @Test
+    fun freshAuthenticationCannotReviveAnEarlierApproval() {
+        session.authenticate()
+        val first = checkNotNull(session.captureApproval())
+
+        session.reset()
+        assertFalse(first())
+        session.authenticate()
+        assertTrue(checkNotNull(session.captureApproval())())
+        assertFalse(first())
     }
 }

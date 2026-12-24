@@ -30,6 +30,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowRestrictionsManager
 import org.robolectric.util.ReflectionHelpers
 import org.unifiedpush.android.connector.data.PushMessage
@@ -151,6 +152,50 @@ class ManagedRestrictionsTest {
         } finally {
             release.countDown()
             binding.close()
+        }
+    }
+
+    @Test
+    fun aQueuedNotificationBelongsOnlyToCurrentSubscribersAtPublication() {
+        val settings = UserSettings(app)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        // A second refresh ensures the first notification has been queued before
+        // the main looper drains it.
+        runBlocking {
+            store.refresh()
+            store.refresh()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val activeNotifications = mutableListOf<Boolean>()
+        val closedNotifications = mutableListOf<Boolean>()
+        val lateNotifications = mutableListOf<Boolean>()
+        val active = store.observeChanges {
+            activeNotifications.add(settings.allowUniversalAccessFromFileURLs)
+        }
+        val closed = store.observeChanges {
+            closedNotifications.add(settings.allowUniversalAccessFromFileURLs)
+        }
+        var late: AutoCloseable? = null
+        try {
+            BlockingRestrictionsShadow.onRead = { restricted(true) }
+            runBlocking { store.refresh() }
+            late = store.observeChanges {
+                lateNotifications.add(settings.allowUniversalAccessFromFileURLs)
+            }
+            closed.close()
+
+            // No new changes, but the previous main-thread notification has
+            // definitely been posted before this refresh completes.
+            runBlocking { store.refresh() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(true), activeNotifications)
+            assertTrue(closedNotifications.isEmpty())
+            assertTrue(lateNotifications.isEmpty())
+        } finally {
+            active.close()
+            closed.close()
+            late?.close()
         }
     }
 
@@ -326,6 +371,48 @@ class ManagedRestrictionsTest {
         val ignored = UnifiedPushManager.debugLogHistory.single()
         assertEquals("message received (ignored)", ignored.tag)
         assertTrue(ignored.message.orEmpty().contains("UnifiedPush is not enabled"))
+    }
+
+    @Test
+    fun stalledManagedSettingsCannotGrowThePushCallbackQueueWithoutBound() {
+        UnifiedPushManager.clearLogs()
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            }
+        }
+        val controller =
+            Robolectric.buildService(UnifiedPushService::class.java).create()
+        try {
+            val service = controller.get()
+            val capacity = UnifiedPushService.MAX_PENDING_CALLBACKS
+            val message = PushMessage("{}".toByteArray(Charsets.UTF_8), true)
+            service.onMessage(message, "default")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            repeat(capacity + 5) {
+                service.onMessage(message, "default")
+            }
+            val rejected =
+                ShadowLog.getLogsForTag("UnifiedPushService").count {
+                    it.msg.contains("Push callback rejected")
+                }
+            // The worker has taken the first callback, so exactly five of the
+            // subsequent submissions exceed the bounded queue's capacity.
+            assertEquals(5, rejected)
+            assertTrue(UnifiedPushManager.debugLogHistory.isEmpty())
+            release.countDown()
+            awaitMainThreadCondition {
+                UnifiedPushManager.debugLogHistory.size == capacity + 1
+            }
+        } finally {
+            release.countDown()
+            controller.destroy()
+        }
     }
 
     @Test

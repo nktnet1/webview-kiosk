@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.services
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +24,10 @@ class UnifiedPushService : PushService() {
     companion object {
         // The connector can unbind immediately after delivering a callback.
         // Keep accepted callbacks ordered across short-lived service instances.
-        private val pendingCallbacks = Channel<PendingCallback>(Channel.UNLIMITED)
+        internal const val MAX_PENDING_CALLBACKS = 64
+
+        private val pendingCallbacks =
+            Channel<PendingCallback>(MAX_PENDING_CALLBACKS)
         private val callbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         init {
@@ -32,6 +36,8 @@ class UnifiedPushService : PushService() {
                     try {
                         ManagedRestrictions.get(callback.app).awaitReady()
                         callback.action(callback.app)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(
                             UnifiedPushService::class.java.simpleName,
@@ -45,7 +51,18 @@ class UnifiedPushService : PushService() {
     }
 
     private fun afterSettingsLoaded(action: (Context) -> Unit) {
-        pendingCallbacks.trySend(PendingCallback(applicationContext, action))
+        // Do not let a stalled managed-configuration service accumulate an
+        // unlimited number of payloads or block the connector callback thread.
+        if (
+            pendingCallbacks
+                .trySend(PendingCallback(applicationContext, action))
+                .isFailure
+        ) {
+            Log.w(
+                javaClass.simpleName,
+                "Push callback rejected because the pending queue is full or closed",
+            )
+        }
     }
 
     override fun onMessage(message: PushMessage, instance: String) {

@@ -566,7 +566,6 @@ class Android6KioskLifecycleTest {
 
     @Suppress(
         "DEPRECATION",
-        "UsePropertyAccessSyntax",
     ) // RecentTaskInfo.id is used on API 23.
     private fun trackTaskForRecents(
         activity: MainActivity,
@@ -591,7 +590,7 @@ class Android6KioskLifecycleTest {
 
     private fun awaitOwnerPreparation(activity: MainActivity) {
         awaitMainThreadCondition {
-            ReflectionHelpers.getField<Boolean>(activity, "ownerReadyForLock") &&
+            ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
                 ReflectionHelpers.getField<Job?>(activity, "launchLockJob")
                     ?.isActive != true
         }

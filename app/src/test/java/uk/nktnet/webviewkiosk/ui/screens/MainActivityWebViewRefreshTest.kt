@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.ui.screens
 
 import android.app.ActivityManager
@@ -99,7 +97,6 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
 import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 
 /** Exercises the real MainActivity -> SetupNavHost -> WebviewScreen refresh path. */
-@Suppress("UsePropertyAccessSyntax")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
 @LooperMode(LooperMode.Mode.PAUSED)

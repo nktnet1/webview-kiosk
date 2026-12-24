@@ -38,11 +38,13 @@ internal class ManagedRestrictions private constructor(private val app: Context)
         val values: Map<String, Any?>,
     )
 
+    private class ChangeListener(val onChanged: () -> Unit)
+
     private val current = MutableStateFlow<Snapshot?>(null)
     private val requests = Channel<Unit>(Channel.CONFLATED)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
-    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+    private val listeners = CopyOnWriteArrayList<ChangeListener>()
     // This lock only protects revision publication. Never hold it across Binder
     // calls or while invoking a consumer.
     private val revisionLock = Any()
@@ -128,13 +130,34 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                     }
                     val previous = current.value
                     val changed = previous != null && previous.values != values
-                    synchronized(revisionLock) {
-                        if (requested == revision) {
-                            current.value = Snapshot(revision, bundle, values)
+                    val notify =
+                        synchronized(revisionLock) {
+                            if (requested != revision) {
+                                emptyList()
+                            } else {
+                                // Capture subscribers before publishing the
+                                // snapshot.
+                                // awaitCurrent can wake a caller that subscribes
+                                // after
+                                // this revision has already been committed.
+                                val subscribers =
+                                    if (changed) {
+                                        listeners.toList()
+                                    } else {
+                                        emptyList()
+                                    }
+                                current.value = Snapshot(revision, bundle, values)
+                                subscribers
+                            }
                         }
-                    }
-                    if (current.value?.revision == revision && changed) {
-                        main.post { listeners.forEach { it() } }
+                    if (notify.isNotEmpty()) {
+                        main.post {
+                            notify.forEach {
+                                if (listeners.contains(it)) {
+                                    it.onChanged()
+                                }
+                            }
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -173,8 +196,11 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     fun observeChanges(listener: () -> Unit): AutoCloseable {
-        listeners.add(listener)
-        return AutoCloseable { listeners.remove(listener) }
+        val subscription = ChangeListener(listener)
+        synchronized(revisionLock) {
+            listeners.add(subscription)
+        }
+        return AutoCloseable { listeners.remove(subscription) }
     }
 
     @Suppress("DEPRECATION")

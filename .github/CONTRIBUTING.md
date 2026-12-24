@@ -114,12 +114,16 @@ inspections enabled.
 
 The shared profile treats the Kotlin inspections for multi-dollar strings,
 unused declarations, protected members in final classes, destructuring name
-mismatches, legacy `Long` time overloads and Java property access as errors.
+mismatches, legacy `Long` time overloads, redundant conditional statements,
+redundant suppressions and unnecessary type arguments as errors.
 Use square brackets for positional destructuring, multi-dollar interpolation
 for literal dollar signs, typed `Duration` values for coroutine timeouts and
 delays, and Kotlin property access when Java getters and setters expose a
-matching Kotlin property. If the SDK types prevent a writable property, retain
-the explicit setter and document a narrowly scoped inspection exception. Keep
+matching Kotlin property. The Java property-access inspection is an error in
+production code but disabled in the IDE's Tests scope so explicit Robolectric
+shadow setters do not need individual suppressions. If SDK types prevent a
+writable property in production, retain the explicit setter and document a
+narrowly scoped inspection exception. Keep
 Robolectric `@Implementation` methods public in final shadows and document
 a narrowly scoped `@Suppress("unused")` when they are invoked only by reflection.
 

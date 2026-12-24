@@ -131,7 +131,12 @@ object RemoteInboundHandler {
                     if (!canDispatch()) {
                         return@withPolicy
                     }
-                    if (DeviceOwnerManager.getCapabilities(context).lockDevice) {
+                    val canLock =
+                        DeviceOwnerManager.getCapabilities(context).lockDevice
+                    if (!canDispatch()) {
+                        return@withPolicy
+                    }
+                    if (canLock) {
                         try {
                             DeviceOwnerManager.DPM.lockNow()
                         } catch (e: Exception) {
