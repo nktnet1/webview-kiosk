@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,11 +35,17 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.rosan.dhizuku.shared.DhizukuVariables
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
+import uk.nktnet.webviewkiosk.config.data.ManagementCapabilities
+import uk.nktnet.webviewkiosk.config.data.ManagementOwner
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
@@ -67,11 +74,24 @@ import uk.nktnet.webviewkiosk.utils.setupLockTaskPackage
 fun SettingsDeviceOwnerScreen(navController: NavController) {
     val context = LocalContext.current
 
-    var capabilities by remember {
-        mutableStateOf(DeviceOwnerManager.getCapabilities(context))
-    }
-    var hasOwnerPermission by remember {
-        mutableStateOf(DeviceOwnerManager.hasOwnerPermission(context))
+    val scope = rememberCoroutineScope()
+    var capabilities by remember { mutableStateOf(ManagementCapabilities()) }
+    var hasOwnerPermission by remember { mutableStateOf(false) }
+
+    suspend fun refreshCapabilities() {
+        val [permission, updatedCapabilities] =
+            DeviceOwnerManager.withPolicy {
+                val current = DeviceOwnerManager.getCapabilities(context)
+                val granted =
+                    DeviceOwnerManager.status.value.owner in
+                        setOf(
+                            ManagementOwner.DeviceOwner,
+                            ManagementOwner.ProfileOwner,
+                        )
+                granted to current
+            }
+        hasOwnerPermission = permission
+        capabilities = updatedCapabilities
     }
 
     val deviceOwnerStatus by DeviceOwnerManager.status.collectAsState()
@@ -81,12 +101,16 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
     var showLockTaskPackagesDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        DeviceOwnerManager.initWithDhizukuRetry(context)
+        val initialMode = DeviceOwnerManager.init(context)
+        refreshCapabilities()
+        if (initialMode == DeviceOwnerMode.None) {
+            DeviceOwnerManager.initWithDhizukuRetry(context)
+            refreshCapabilities()
+        }
         while (true) {
-            DeviceOwnerManager.init(context)
-            hasOwnerPermission = DeviceOwnerManager.hasOwnerPermission(context)
-            capabilities = DeviceOwnerManager.getCapabilities(context)
             delay(1000.milliseconds)
+            DeviceOwnerManager.init(context)
+            refreshCapabilities()
         }
     }
 
@@ -120,10 +144,10 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                         deviceOwnerStatus.mode == DeviceOwnerMode.Dhizuku &&
                             hasOwnerPermission,
                     onActivated = {
-                        DeviceOwnerManager.init(context)
-                        hasOwnerPermission =
-                            DeviceOwnerManager.hasOwnerPermission(context)
-                        capabilities = DeviceOwnerManager.getCapabilities(context)
+                        scope.launch {
+                            DeviceOwnerManager.init(context)
+                            refreshCapabilities()
+                        }
                     },
                 )
             }
@@ -247,18 +271,23 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                 if (!hasOwnerPermission) {
                     Button(
                         onClick = {
-                            DeviceOwnerManager.requestDhizukuPermission(
-                                context = context,
-                                onGranted = {
-                                    setupLockTaskPackage(context)
-                                    capabilities =
-                                        DeviceOwnerManager.getCapabilities(context)
-                                    hasOwnerPermission =
-                                        DeviceOwnerManager.hasOwnerPermission(
-                                            context,
-                                        )
-                                },
-                            )
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    DeviceOwnerManager.requestDhizukuPermission(
+                                        context = context.applicationContext,
+                                        onGranted = {
+                                            scope.launch {
+                                                DeviceOwnerManager.withPolicy {
+                                                    setupLockTaskPackage(
+                                                        context.applicationContext,
+                                                    )
+                                                }
+                                                refreshCapabilities()
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         },
                         colors =
                             ButtonDefaults.buttonColors(
@@ -322,25 +351,36 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
                             return@TextButton
                         }
                         showDeviceOwnerRemovalDialog = false
-                        try {
-                            DeviceOwnerManager.removeNativeOwner(context)
-                        } catch (e: Exception) {
-                            Log.e(
-                                Constants.APP_SCHEME,
-                                "Failed to remove management owner",
-                                e,
-                            )
-                            ToastManager.show(
-                                context,
-                                context.getString(
-                                    R.string.ui_error_value,
-                                    e.message,
-                                ),
-                            )
+                        scope.launch {
+                            try {
+                                DeviceOwnerManager.withPolicy {
+                                    if (
+                                        AuthenticationManager
+                                            .hasSettingsWritePermission(
+                                                UserSettings(context),
+                                            )
+                                    ) {
+                                        DeviceOwnerManager.removeNativeOwner(context)
+                                    }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.e(
+                                    Constants.APP_SCHEME,
+                                    "Failed to remove management owner",
+                                    e,
+                                )
+                                ToastManager.show(
+                                    context,
+                                    context.getString(
+                                        R.string.ui_error_value,
+                                        e.message,
+                                    ),
+                                )
+                            }
+                            refreshCapabilities()
                         }
-                        hasOwnerPermission =
-                            DeviceOwnerManager.hasOwnerPermission(context)
-                        capabilities = DeviceOwnerManager.getCapabilities(context)
                     },
                 ) {
                     Text(

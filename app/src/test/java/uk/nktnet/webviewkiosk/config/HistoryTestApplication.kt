@@ -3,7 +3,9 @@ package uk.nktnet.webviewkiosk.config
 import android.app.Application
 import androidx.room.Room
 import java.util.concurrent.Executor
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryRepository
@@ -24,6 +26,13 @@ class HistoryTestApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Ordinary fixtures start with a loaded managed configuration. Cold
+        // startup tests explicitly retire the cache and control its first read.
+        runBlocking {
+            withTimeout(15.seconds) {
+                ManagedRestrictions.get(this@HistoryTestApplication).awaitReady()
+            }
+        }
         HistoryRepository.testFactory = { context ->
             HistoryRepository(
                 context = context,
@@ -48,6 +57,7 @@ class HistoryTestApplication : Application() {
                 WebviewKioskDatabase.closeForTest(this)
             } finally {
                 HistoryRepository.testFactory = null
+                ManagedRestrictions.closeForTest(this)
                 super.onTerminate()
             }
         }

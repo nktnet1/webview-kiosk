@@ -55,7 +55,7 @@ class ManagementVersionCompatibilityTest {
             admin,
             arrayOf("existing.player", "uninstalled.package"),
         )
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertTrue(setupLockTaskPackage(app))
         assertEquals(
             setOf("existing.player", "uninstalled.package", app.packageName),
@@ -76,7 +76,7 @@ class ManagementVersionCompatibilityTest {
         policy.setLockTaskPackages(admin, arrayOf("existing.player"))
         LockTaskAuthorityShadow.packageWrites = 0
         LockTaskAuthorityShadow.packagesAllowed = false
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertFalse(setupLockTaskPackage(app))
         assertEquals(0, LockTaskAuthorityShadow.packageWrites)
         LockTaskAuthorityShadow.packagesAllowed = true
@@ -94,7 +94,7 @@ class ManagementVersionCompatibilityTest {
         LockTaskAuthorityShadow.managedProfile = true
         LockTaskAuthorityShadow.packagesAllowed = false
         LockTaskAuthorityShadow.featuresAllowed = false
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
         assertEquals(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -116,7 +116,7 @@ class ManagementVersionCompatibilityTest {
         shadowOf(dpm).setProfileOwner(admin)
         shadowOf(app.getSystemService(UserManager::class.java)).setIsSystemUser(true)
         LockTaskAuthorityShadow.packagesAllowed = false
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertEquals(
             DeviceOwnerMode.ProfileOwner,
             DeviceOwnerManager.status.value.mode,
@@ -133,7 +133,7 @@ class ManagementVersionCompatibilityTest {
     @Config(sdk = [Build.VERSION_CODES.O, Build.VERSION_CODES.O_MR1])
     fun affiliatedProfileOwnerCanUsePackagePolicyBeforeFeaturesWereIntroduced() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertTrue(DeviceOwnerManager.getCapabilities(app).lockTaskPackages)
         assertFalse(DeviceOwnerManager.getCapabilities(app).lockTaskFeatures)
         assertTrue(setupLockTaskPackage(app))

@@ -1,42 +1,78 @@
 package uk.nktnet.webviewkiosk.services
 
+import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
-import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 
 class UnifiedPushService : PushService() {
-    override fun onCreate() {
-        super.onCreate()
-        try {
-            // A push message can start the process before any activity or MQTT
-            // service.
-            DeviceOwnerManager.init(applicationContext)
-        } catch (e: Exception) {
-            Log.e(javaClass.simpleName, "Failed to initialise device owner state", e)
+    private data class PendingCallback(
+        val app: Context,
+        val action: (Context) -> Unit,
+    )
+
+    companion object {
+        // The connector can unbind immediately after delivering a callback.
+        // Keep accepted callbacks ordered across short-lived service instances.
+        private val pendingCallbacks = Channel<PendingCallback>(Channel.UNLIMITED)
+        private val callbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        init {
+            callbackScope.launch {
+                for (callback in pendingCallbacks) {
+                    try {
+                        ManagedRestrictions.get(callback.app).awaitReady()
+                        callback.action(callback.app)
+                    } catch (e: Exception) {
+                        Log.e(
+                            UnifiedPushService::class.java.simpleName,
+                            "Failed to handle push callback",
+                            e,
+                        )
+                    }
+                }
+            }
         }
     }
 
+    private fun afterSettingsLoaded(action: (Context) -> Unit) {
+        pendingCallbacks.trySend(PendingCallback(applicationContext, action))
+    }
+
     override fun onMessage(message: PushMessage, instance: String) {
-        UnifiedPushManager.handleMessage(this, message, instance)
+        afterSettingsLoaded {
+            UnifiedPushManager.handleMessage(it, message, instance)
+        }
     }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
-        UnifiedPushManager.handleNewEndpoint(this, endpoint, instance)
+        afterSettingsLoaded {
+            UnifiedPushManager.handleNewEndpoint(it, endpoint, instance)
+        }
     }
 
     override fun onUnregistered(instance: String) {
-        UnifiedPushManager.handleUnregistered(this, instance)
+        afterSettingsLoaded { UnifiedPushManager.handleUnregistered(it, instance) }
     }
 
     override fun onTempUnavailable(instance: String) {
-        UnifiedPushManager.handleTempUnavailable(this, instance)
+        afterSettingsLoaded {
+            UnifiedPushManager.handleTempUnavailable(it, instance)
+        }
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
-        UnifiedPushManager.handleRegistrationFailed(this, reason, instance)
+        afterSettingsLoaded {
+            UnifiedPushManager.handleRegistrationFailed(it, reason, instance)
+        }
     }
 }

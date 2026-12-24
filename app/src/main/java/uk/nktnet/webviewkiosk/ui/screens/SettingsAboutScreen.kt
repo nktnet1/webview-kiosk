@@ -20,7 +20,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
@@ -34,7 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.data.SystemInfo
+import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
+import uk.nktnet.webviewkiosk.ui.components.common.LoadingIndicator
 import uk.nktnet.webviewkiosk.ui.components.setting.SettingDivider
 import uk.nktnet.webviewkiosk.ui.components.setting.SettingLabel
 import uk.nktnet.webviewkiosk.ui.components.setting.bringSearchSettingIntoView
@@ -98,7 +102,10 @@ fun InfoItem(@StringRes labelRes: Int, value: String) {
 @Composable
 fun SettingsAboutScreen(navController: NavController) {
     val context = LocalContext.current
-    val systemInfo = remember { getSystemInfo(context) }
+    val loadedInfo by
+        produceState<SystemInfo?>(null, context) {
+            value = DeviceOwnerManager.withPolicy { getSystemInfo(context) }
+        }
 
     Column(
         modifier =
@@ -112,6 +119,16 @@ fun SettingsAboutScreen(navController: NavController) {
             label = stringResource(R.string.settings_about_title),
         )
         SettingDivider()
+        val systemInfo = loadedInfo
+        if (systemInfo == null) {
+            LoadingIndicator(
+                stringResource(
+                    R.string.ui_loading_value,
+                    stringResource(R.string.settings_about_title),
+                ),
+            )
+            return@Column
+        }
 
         Column(
             modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxSize(),

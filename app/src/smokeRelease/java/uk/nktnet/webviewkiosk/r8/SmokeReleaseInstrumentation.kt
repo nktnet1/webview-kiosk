@@ -23,8 +23,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.json.JSONTokener
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
@@ -48,6 +50,9 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
 
     override fun onStart() {
         super.onStart()
+        // Instrumentation onStart runs on its worker, not the application's UI
+        // thread. Respect the same initial managed-settings gate as normal hosts.
+        runBlocking { ManagedRestrictions.get(targetContext).awaitReady() }
         // Probe code is compiled into smokeRelease and shrunk with the app,
         // not independently with the test APK.
         val probes =

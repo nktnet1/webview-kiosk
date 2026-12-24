@@ -535,7 +535,7 @@ fun KioskControlPanel(
                             enabled = enableInteraction,
                             onClick = {
                                 showDialog = isSticky
-                                tryLockTask(activity)
+                                scope.launch { tryLockTask(activity) }
                             },
                             iconRes = R.drawable.baseline_lock_24,
                         )

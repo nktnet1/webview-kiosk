@@ -37,6 +37,7 @@ import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.data.ManagementOwner
 import uk.nktnet.webviewkiosk.config.data.ManagementUserType
@@ -44,7 +45,7 @@ import uk.nktnet.webviewkiosk.config.option.LockStateType
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.utils.applyLockTaskFeatures
 import uk.nktnet.webviewkiosk.utils.getAppInfo
-import uk.nktnet.webviewkiosk.utils.openPackage
+import uk.nktnet.webviewkiosk.utils.openPackageAsync
 import uk.nktnet.webviewkiosk.utils.requireAuthForUnlock
 import uk.nktnet.webviewkiosk.utils.setupLockTaskPackage
 import uk.nktnet.webviewkiosk.utils.tryLockTask
@@ -90,7 +91,7 @@ class ProfileOwnerManagementTest {
         bridge = FakeSharedOwnerBridge(dpm)
         DeviceOwnerManager.sharedOwnerBridge = bridge
         LockTaskAuthorityShadow.resetPolicy()
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         bridge.initCalled = false
     }
 
@@ -108,7 +109,7 @@ class ProfileOwnerManagementTest {
     @Test
     fun nativeFullUserProfileOwnerGetsLockTaskButNotDeviceOwnerIdentity() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
 
         assertEquals(
             DeviceOwnerMode.ProfileOwner,
@@ -144,7 +145,7 @@ class ProfileOwnerManagementTest {
             admin,
             arrayOf("existing.player", "uninstalled.package"),
         )
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
 
         assertEquals(
             DeviceOwnerMode.DeviceOwner,
@@ -202,7 +203,7 @@ class ProfileOwnerManagementTest {
     fun ordinaryNativeWorkProfileCannotEditLockTaskOrLockWholeDevice() {
         shadowOf(dpm).setProfileOwner(admin)
         setWorkProfile()
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
         assertEquals(
             ManagementUserType.ManagedProfile,
@@ -232,7 +233,7 @@ class ProfileOwnerManagementTest {
     @Test
     fun fullUserWithoutAffiliationCanBeDeniedEvenThoughItIsProfileOwner() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         LockTaskAuthorityShadow.packagesAllowed = false
         LockTaskAuthorityShadow.featuresAllowed = false
         assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
@@ -251,7 +252,7 @@ class ProfileOwnerManagementTest {
         LockTaskAuthorityShadow.managedProfile = true
         shadowOf(app.getSystemService(UserManager::class.java))
             .setManagedProfile(true)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertTrue(DeviceOwnerManager.getCapabilities(app).lockTaskPackages)
         assertTrue(DeviceOwnerManager.getCapabilities(app).lockTaskFeatures)
         assertFalse(DeviceOwnerManager.getCapabilities(app).lockDevice)
@@ -281,7 +282,7 @@ class ProfileOwnerManagementTest {
             "flags",
             ReflectionHelpers.getField<Int>(info, "flags") or profileFlag,
         )
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertEquals(
             ManagementUserType.Profile,
             DeviceOwnerManager.status.value.userType,
@@ -311,7 +312,7 @@ class ProfileOwnerManagementTest {
         bridge.onInit = {
             bridge.listener!!.onRequestPermission(PackageManager.PERMISSION_GRANTED)
         }
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertEquals(1, callbacks)
         assertEquals(
             ManagementOwner.ProfileOwner,
@@ -328,7 +329,7 @@ class ProfileOwnerManagementTest {
         assertEquals(1, denied)
         assertFalse(DeviceOwnerManager.getCapabilities(app).lockTaskPackages)
         bridge.available = false
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertEquals(DeviceOwnerMode.None, DeviceOwnerManager.status.value.mode)
     }
 
@@ -351,7 +352,7 @@ class ProfileOwnerManagementTest {
     @Test
     fun packageEditsUseTheFreshCompleteAllowlistRatherThanVisibleApps() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         dpm.setLockTaskPackages(admin, arrayOf("not.installed", "original.app"))
         assertTrue(DeviceOwnerManager.editLockTaskPackage(app, "new.app", true))
         // Simulate another policy change while the UI dialog was open.
@@ -368,12 +369,12 @@ class ProfileOwnerManagementTest {
     @Test
     fun writeRejectionDoesNotTurnAKioskLockRequestIntoScreenPinning() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         LockTaskAuthorityShadow.rejectWrites = true
         val controller =
             Robolectric.buildActivity(RecordingLockActivity::class.java).setup()
         try {
-            assertFalse(tryLockTask(controller.get()))
+            assertFalse(awaitMainThreadResult { tryLockTask(controller.get()) })
             assertEquals(0, controller.get().starts)
         } finally {
             controller.pause().stop().destroy()
@@ -392,14 +393,14 @@ class ProfileOwnerManagementTest {
             Robolectric.buildActivity(RecordingLockActivity::class.java).setup()
         try {
             assertFalse(DeviceOwnerManager.hasOwnerPermission(app))
-            assertTrue(tryLockTask(controller.get()))
+            assertTrue(awaitMainThreadResult { tryLockTask(controller.get()) })
             assertEquals(
                 LockStateType.LOCK_TASK,
                 LockStateType.fromActivityManager(
                     app.getSystemService(ActivityManager::class.java),
                 ),
             )
-            assertTrue(tryUnlockTask(controller.get()))
+            assertTrue(awaitMainThreadResult { tryUnlockTask(controller.get()) })
             assertEquals(0, LockTaskAuthorityShadow.packageWrites)
             assertEquals(0, LockTaskAuthorityShadow.featureWrites)
             assertEquals(
@@ -420,11 +421,13 @@ class ProfileOwnerManagementTest {
             .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
         LockTaskAuthorityShadow.packageWrites = 0
 
-        openPackage(
-            app,
-            app.packageName,
-            intent = Intent(app, MainActivity::class.java),
-        )
+        awaitMainThreadResult {
+            openPackageAsync(
+                app,
+                app.packageName,
+                intent = Intent(app, MainActivity::class.java),
+            )
+        }
 
         assertNotNull(shadowOf(app).nextStartedActivity)
         assertEquals(0, LockTaskAuthorityShadow.packageWrites)
@@ -438,11 +441,13 @@ class ProfileOwnerManagementTest {
         shadowOf(app.getSystemService(ActivityManager::class.java))
             .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_PINNED)
 
-        openPackage(
-            app,
-            app.packageName,
-            intent = Intent(app, MainActivity::class.java),
-        )
+        awaitMainThreadResult {
+            openPackageAsync(
+                app,
+                app.packageName,
+                intent = Intent(app, MainActivity::class.java),
+            )
+        }
 
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(0, LockTaskAuthorityShadow.featureWrites)
@@ -469,7 +474,7 @@ class ProfileOwnerManagementTest {
     @Test
     fun nativeProfileOwnerRemovalUsesTheProfileOwnerApi() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         DeviceOwnerManager.removeNativeOwner(app)
         assertFalse(dpm.isProfileOwnerApp(app.packageName))
         assertEquals(DeviceOwnerMode.None, DeviceOwnerManager.status.value.mode)
@@ -479,14 +484,14 @@ class ProfileOwnerManagementTest {
     fun nonAllowlistedWorkProfileUsesPinningAndReportsItSeparately() {
         shadowOf(dpm).setProfileOwner(admin)
         setWorkProfile()
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         val controller =
             Robolectric.buildActivity(RecordingLockActivity::class.java).setup()
         try {
-            assertTrue(tryLockTask(controller.get()))
+            assertTrue(awaitMainThreadResult { tryLockTask(controller.get()) })
             assertEquals(LockStateType.SCREEN_PINNING, getAppInfo(app).lockState)
             assertFalse(getAppInfo(app).isLockTaskPermitted)
-            assertTrue(tryUnlockTask(controller.get()))
+            assertTrue(awaitMainThreadResult { tryUnlockTask(controller.get()) })
             assertEquals(LockStateType.NONE, getAppInfo(app).lockState)
         } finally {
             controller.pause().stop().destroy()
@@ -496,14 +501,14 @@ class ProfileOwnerManagementTest {
     @Test
     fun unlockRestoresPackagesAndFeaturesForEligibleProfileOwner() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         val packages = arrayOf(app.packageName, "other.app", "not.installed")
         dpm.setLockTaskPackages(admin, packages)
         dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_HOME)
         val controller =
             Robolectric.buildActivity(RecordingLockActivity::class.java).setup()
         try {
-            assertTrue(tryUnlockTask(controller.get()))
+            assertTrue(awaitMainThreadResult { tryUnlockTask(controller.get()) })
             assertEquals(packages.toSet(), dpm.getLockTaskPackages(admin).toSet())
             assertEquals(
                 DevicePolicyManager.LOCK_TASK_FEATURE_HOME,
@@ -517,14 +522,14 @@ class ProfileOwnerManagementTest {
     @Test
     fun unlockRestoresTheAllowlistAfterAPartiallyAppliedWriteFails() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         val packages = arrayOf(app.packageName, "external.player", "not.installed")
         dpm.setLockTaskPackages(admin, packages)
         LockTaskAuthorityShadow.failAfterNextPackageWrite = true
         val controller =
             Robolectric.buildActivity(RecordingLockActivity::class.java).setup()
         try {
-            assertTrue(tryUnlockTask(controller.get()))
+            assertTrue(awaitMainThreadResult { tryUnlockTask(controller.get()) })
             assertEquals(packages.toSet(), dpm.getLockTaskPackages(admin).toSet())
         } finally {
             controller.pause().stop().destroy()
@@ -534,7 +539,7 @@ class ProfileOwnerManagementTest {
     @Test
     fun packagePolicyUnlockDoesNotRequireFeaturePolicyPermission() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         val packages = arrayOf(app.packageName, "external.player")
         dpm.setLockTaskPackages(admin, packages)
         LockTaskAuthorityShadow.featuresAllowed = false
@@ -542,7 +547,7 @@ class ProfileOwnerManagementTest {
         val controller =
             Robolectric.buildActivity(RecordingLockActivity::class.java).setup()
         try {
-            assertTrue(tryUnlockTask(controller.get()))
+            assertTrue(awaitMainThreadResult { tryUnlockTask(controller.get()) })
             assertEquals(2, LockTaskAuthorityShadow.packageWrites)
             assertEquals(0, LockTaskAuthorityShadow.featureWrites)
             assertEquals(packages.toSet(), dpm.getLockTaskPackages(admin).toSet())
@@ -554,7 +559,7 @@ class ProfileOwnerManagementTest {
     @Test
     fun featureDependenciesAndApi30FlagAreKeptForProfileOwners() {
         shadowOf(dpm).setProfileOwner(admin)
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         UserSettings(app).apply {
             lockTaskFeatureHome = false
             lockTaskFeatureOverview = true
@@ -594,7 +599,7 @@ class ProfileOwnerManagementTest {
                 "SDK_INT",
                 sdk,
             )
-            DeviceOwnerManager.init(app)
+            DeviceOwnerManager.initBlocking(app)
             assertTrue(setupLockTaskPackage(app))
             assertTrue("existing.app" in DeviceOwnerManager.getLockTaskPackages(app))
             assertFalse(DeviceOwnerManager.getCapabilities(app).lockTaskFeatures)
@@ -611,9 +616,9 @@ class ProfileOwnerManagementTest {
         bridge.available = true
         bridge.granted = granted
         ShadowSystemClock.advanceBy(Duration.ofMillis(1))
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         ShadowSystemClock.advanceBy(Duration.ofMillis(1100))
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
     }
 
     private fun setWorkProfile() {

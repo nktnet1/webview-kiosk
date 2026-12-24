@@ -16,6 +16,7 @@ import androidx.core.app.ServiceCompat
 import com.hivemq.client.mqtt.MqttClientState
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
@@ -45,6 +47,7 @@ class MqttForegroundService : Service() {
     @Volatile private var isServiceActive = false
     @Volatile private var notificationGeneration = 0L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var startupJob: Job? = null
     private var pollLockTaskModeJob: Job? = null
     private var unregisterCommandHost: (() -> Unit)? = null
     private var mqttSettingsJob: Job? = null
@@ -161,6 +164,29 @@ class MqttForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val restrictions = ManagedRestrictions.get(applicationContext)
+        startupJob?.cancel()
+        if (!restrictions.isReady) {
+            // A sticky restart can be the first component in a cold process.
+            // Meet Android's foreground-service deadline, but do not restore the
+            // connection or claim messages until managed settings are available.
+            try {
+                promoteToForeground()
+            } catch (e: Exception) {
+                Log.e(javaClass.simpleName, "Unable to promote MQTT service", e)
+                return stopAfterRejectedStart(startId)
+            }
+            startupJob =
+                scope.launch(Dispatchers.Main.immediate) {
+                    restrictions.awaitReady()
+                    startReady(startId)
+                }
+            return START_STICKY
+        }
+        return startReady(startId)
+    }
+
+    private fun startReady(startId: Int): Int {
         val userSettings = UserSettings(this)
         if (!userSettings.mqttEnabled || !userSettings.mqttUseForegroundService) {
             return stopAfterRejectedStart(startId)
@@ -168,29 +194,7 @@ class MqttForegroundService : Service() {
 
         notificationGeneration++
         try {
-            val contentIntent =
-                PendingIntent.getActivity(
-                    this,
-                    0,
-                    Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_IMMUTABLE,
-                )
-            // A sticky restart may be the first entry point in a fresh process.
-            CustomNotificationManager.init(applicationContext)
-            ServiceCompat.startForeground(
-                this,
-                CustomNotificationType.MQTT_SERVICE,
-                CustomNotificationManager.buildMqttServiceNotification(
-                    this,
-                    contentIntent,
-                    "Status: ${MqttManager.getState().name}",
-                ),
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
-                } else {
-                    0
-                },
-            )
+            promoteToForeground()
             startProcessing()
         } catch (e: Exception) {
             Log.e(
@@ -205,7 +209,21 @@ class MqttForegroundService : Service() {
         // Preserve a live connect/reconnect, but restore a stopped connection.
         if (MqttManager.getState() == MqttClientState.DISCONNECTED) {
             try {
-                DeviceOwnerManager.init(applicationContext)
+                // Remote owner actions perform their own live verification.
+                // Discovery here must not block foreground-service startup.
+                scope.launch {
+                    try {
+                        DeviceOwnerManager.init(applicationContext)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(
+                            javaClass.simpleName,
+                            "Unable to refresh device owner state",
+                            e,
+                        )
+                    }
+                }
                 MqttManager.connect(applicationContext)
             } catch (e: Exception) {
                 Log.e(
@@ -253,6 +271,32 @@ class MqttForegroundService : Service() {
         return START_STICKY
     }
 
+    private fun promoteToForeground() {
+        val contentIntent =
+            PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        // A sticky restart may be the first entry point in a fresh process.
+        CustomNotificationManager.init(applicationContext)
+        ServiceCompat.startForeground(
+            this,
+            CustomNotificationType.MQTT_SERVICE,
+            CustomNotificationManager.buildMqttServiceNotification(
+                this,
+                contentIntent,
+                "Status: ${MqttManager.getState().name}",
+            ),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+            } else {
+                0
+            },
+        )
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
@@ -270,6 +314,8 @@ class MqttForegroundService : Service() {
 
     private fun stopProcessing() {
         isServiceActive = false
+        startupJob?.cancel()
+        startupJob = null
         // A late cleanup must not revoke a replacement service's ownership.
         messageHost.compareAndSet(this, null)
         notificationGeneration++

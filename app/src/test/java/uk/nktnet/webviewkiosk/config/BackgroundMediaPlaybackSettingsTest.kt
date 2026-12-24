@@ -36,7 +36,7 @@ class BackgroundMediaPlaybackSettingsTest {
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         settings = UserSettings(context)
     }
 
@@ -67,13 +67,13 @@ class BackgroundMediaPlaybackSettingsTest {
     fun managedValuesOverridePreferencesAndCannotBeChangedLocally() {
         settings.backgroundMediaPlayback = true
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putBoolean(key, false) })
+            .publishRestrictions(Bundle().apply { putBoolean(key, false) })
         assertTrue(settings.isRestricted(key))
         assertFalse(settings.backgroundMediaPlayback)
         settings.backgroundMediaPlayback = true
         assertTrue(settings.importJson(JSONObject().put(key, true).toString()))
         assertFalse(settings.exportJson().getBoolean(key))
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         assertFalse(settings.isRestricted(key))
         assertTrue(settings.backgroundMediaPlayback)
     }

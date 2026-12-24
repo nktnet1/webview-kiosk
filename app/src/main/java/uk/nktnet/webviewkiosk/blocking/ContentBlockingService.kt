@@ -1,13 +1,9 @@
 package uk.nktnet.webviewkiosk.blocking
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
-import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -21,6 +17,7 @@ import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.NetworkFilterEngine
 import uk.nktnet.webviewkiosk.adblock.RuleLoadStage
 import uk.nktnet.webviewkiosk.adblock.ScriptletInjection
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 
@@ -99,23 +96,15 @@ internal class ContentBlockingService(
                 setEnabled(settings.enableContentBlocking)
             }
         }
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    setEnabled(settings.enableContentBlocking)
-                }
-            }
         preferences.registerOnSharedPreferenceChangeListener(listener)
-        ContextCompat.registerReceiver(
-            application,
-            receiver,
-            IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
-            ContextCompat.RECEIVER_EXPORTED,
-        )
+        val restrictionBinding =
+            ManagedRestrictions.get(application).observeChanges {
+                setEnabled(settings.enableContentBlocking)
+            }
         setEnabled(settings.enableContentBlocking)
         val binding = AutoCloseable {
             preferences.unregisterOnSharedPreferenceChangeListener(listener)
-            application.unregisterReceiver(receiver)
+            restrictionBinding.close()
             settingsBinding = null
         }
         settingsBinding = binding

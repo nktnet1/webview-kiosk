@@ -137,11 +137,14 @@ object AuthenticationManager {
         }
     }
 
+    // Read-only and safe to use from a policy worker just before a mutation.
+    // Expiring UI state remains the responsibility of the lifecycle thread.
+    internal fun hasSettingsWritePermission(userSettings: UserSettings): Boolean =
+        userSettings.settingsAuthRequirement !=
+            SettingsAuthRequirementOption.REQUIRE || hasValidSession()
+
     internal fun canSaveSettings(userSettings: UserSettings): Boolean {
-        if (
-            userSettings.settingsAuthRequirement !=
-                SettingsAuthRequirementOption.REQUIRE || hasValidSession()
-        ) {
+        if (hasSettingsWritePermission(userSettings)) {
             return true
         }
         expireSettingsSessionIfNeeded()

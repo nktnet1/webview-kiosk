@@ -8,6 +8,9 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.annotation.WorkerThread
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -48,6 +51,7 @@ private fun tryLockAction(
     }
 }
 
+@WorkerThread
 fun applyLockTaskFeatures(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
         return
@@ -170,39 +174,42 @@ private fun logAndroid6LockAction(activity: Activity, action: String) {
 }
 
 @RequiresApi(Build.VERSION_CODES.M)
-private fun prepareAndroid6LockTask(
+private suspend fun prepareAndroid6LockTask(
     activity: Activity,
 ): Android6LockTaskPreparation {
-    val isDeviceOwner =
-        try {
-            DeviceOwnerManager.DPM.isDeviceOwnerApp(activity.packageName)
-        } catch (e: Exception) {
-            Log.w(
-                Constants.APP_SCHEME,
-                "Failed to check Android 6 device owner state",
-                e,
-            )
-            false
-        }
-
-    if (!isDeviceOwner) {
-        return Android6LockTaskPreparation.CONTINUE
-    }
-
     val lockTaskPermitted =
-        try {
-            if (!DeviceOwnerManager.DPM.isLockTaskPermitted(activity.packageName)) {
-                setupLockTaskPackage(activity)
+        DeviceOwnerManager.withPolicy {
+            val isDeviceOwner =
+                try {
+                    DeviceOwnerManager.DPM.isDeviceOwnerApp(activity.packageName)
+                } catch (e: Exception) {
+                    Log.w(
+                        Constants.APP_SCHEME,
+                        "Failed to check Android 6 device owner state",
+                        e,
+                    )
+                    false
+                }
+
+            if (!isDeviceOwner) {
+                return@withPolicy null
             }
-            DeviceOwnerManager.DPM.isLockTaskPermitted(activity.packageName)
-        } catch (e: Exception) {
-            Log.e(
-                Constants.APP_SCHEME,
-                "Failed to verify Android 6 lock task permission",
-                e,
-            )
-            false
-        }
+            try {
+                if (
+                    !DeviceOwnerManager.DPM.isLockTaskPermitted(activity.packageName)
+                ) {
+                    setupLockTaskPackage(activity)
+                }
+                DeviceOwnerManager.DPM.isLockTaskPermitted(activity.packageName)
+            } catch (e: Exception) {
+                Log.e(
+                    Constants.APP_SCHEME,
+                    "Failed to verify Android 6 lock task permission",
+                    e,
+                )
+                false
+            }
+        } ?: return Android6LockTaskPreparation.CONTINUE
 
     if (!lockTaskPermitted) {
         ToastManager.show(
@@ -245,31 +252,34 @@ private fun prepareAndroid6LockTask(
     }
 }
 
-fun tryLockTask(activity: Activity?): Boolean {
+suspend fun tryLockTask(activity: Activity?): Boolean {
     if (activity == null) {
         return false
     }
 
     // External DPC allowlisting works without shared owner permission. If this
     // app manages the policy, do not silently pin after an allowlisting failure.
-    val capabilities = DeviceOwnerManager.getCapabilities(activity)
-    val platformDpm =
-        activity.getSystemService(Context.DEVICE_POLICY_SERVICE)
-            as DevicePolicyManager
-    if (
-        capabilities.lockTaskPackages &&
-            !platformDpm.isLockTaskPermitted(activity.packageName)
-    ) {
-        if (!setupLockTaskPackage(activity)) {
-            ToastManager.show(
-                activity,
-                activity.getString(
-                    R.string
-                        .ui_failed_to_lock_app_is_not_permitted_for_lock_task_mode,
-                ),
-            )
-            return false
-        }
+    val permitted = DeviceOwnerManager.withPolicy {
+        DeviceOwnerManager.initBlocking(activity.applicationContext)
+        val capabilities = DeviceOwnerManager.getCapabilities(activity)
+        val platformDpm =
+            activity.getSystemService(Context.DEVICE_POLICY_SERVICE)
+                as DevicePolicyManager
+        return@withPolicy !capabilities.lockTaskPackages ||
+            platformDpm.isLockTaskPermitted(activity.packageName) ||
+            setupLockTaskPackage(activity)
+    }
+    if (!permitted) {
+        ToastManager.show(
+            activity,
+            activity.getString(
+                R.string.ui_failed_to_lock_app_is_not_permitted_for_lock_task_mode,
+            ),
+        )
+        return false
+    }
+    if (activity.isFinishing || activity.isDestroyed) {
+        return false
     }
 
     if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
@@ -301,7 +311,10 @@ fun tryLockTask(activity: Activity?): Boolean {
         }
     }
 
-    applyLockTaskFeatures(activity)
+    DeviceOwnerManager.withPolicy { applyLockTaskFeatures(activity) }
+    if (activity.isFinishing || activity.isDestroyed) {
+        return false
+    }
     logAndroid6LockAction(activity, "startLockTask")
     return tryLockAction(
         activity,
@@ -319,71 +332,77 @@ fun tryLockTask(activity: Activity?): Boolean {
     )
 }
 
-fun tryUnlockTask(activity: Activity?): Boolean {
+suspend fun tryUnlockTask(activity: Activity?): Boolean {
     if (activity == null) {
         return false
     }
     logAndroid6LockAction(activity, "stopLockTask")
-    val capabilities = DeviceOwnerManager.getCapabilities(activity)
+    DeviceOwnerManager.withPolicy {
+        DeviceOwnerManager.initBlocking(activity.applicationContext)
+        val capabilities = DeviceOwnerManager.getCapabilities(activity)
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                capabilities.lockTaskPackages
+        ) {
+            try {
+                val savedPackages =
+                    DeviceOwnerManager.DPM.getLockTaskPackages(
+                        DeviceOwnerManager.DAR,
+                    )
+                val savedFeatures =
+                    if (
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                            capabilities.lockTaskFeatures
+                    ) {
+                        DeviceOwnerManager.DPM.getLockTaskFeatures(
+                            DeviceOwnerManager.DAR,
+                        )
+                    } else {
+                        null
+                    }
+                try {
+                    DeviceOwnerManager.DPM.setLockTaskPackages(
+                        DeviceOwnerManager.DAR,
+                        arrayOf(activity.packageName),
+                    )
+                } finally {
+                    DeviceOwnerManager.DPM.setLockTaskPackages(
+                        DeviceOwnerManager.DAR,
+                        savedPackages,
+                    )
+                    if (
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                            savedFeatures != null
+                    ) {
+                        DeviceOwnerManager.DPM.setLockTaskFeatures(
+                            DeviceOwnerManager.DAR,
+                            savedFeatures,
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(
+                    Constants.APP_SCHEME,
+                    "Lock task packages or features operation failed",
+                    e,
+                )
+                ToastManager.show(
+                    activity,
+                    activity.getString(
+                        R.string.ui_dpm_value_error_value,
+                        DeviceOwnerManager.status.value.mode,
+                        e.message,
+                    ),
+                )
+            }
+        }
+    }
+    if (activity.isFinishing || activity.isDestroyed) {
+        return false
+    }
     return tryLockAction(
         activity,
         lockAction = {
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    capabilities.lockTaskPackages
-            ) {
-                try {
-                    val savedPackages =
-                        DeviceOwnerManager.DPM.getLockTaskPackages(
-                            DeviceOwnerManager.DAR,
-                        )
-                    val savedFeatures =
-                        if (
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                                capabilities.lockTaskFeatures
-                        ) {
-                            DeviceOwnerManager.DPM.getLockTaskFeatures(
-                                DeviceOwnerManager.DAR,
-                            )
-                        } else {
-                            null
-                        }
-                    try {
-                        DeviceOwnerManager.DPM.setLockTaskPackages(
-                            DeviceOwnerManager.DAR,
-                            arrayOf(activity.packageName),
-                        )
-                    } finally {
-                        DeviceOwnerManager.DPM.setLockTaskPackages(
-                            DeviceOwnerManager.DAR,
-                            savedPackages,
-                        )
-                        if (
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                                savedFeatures != null
-                        ) {
-                            DeviceOwnerManager.DPM.setLockTaskFeatures(
-                                DeviceOwnerManager.DAR,
-                                savedFeatures,
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.w(
-                        Constants.APP_SCHEME,
-                        "Lock task packages or features operation failed",
-                        e,
-                    )
-                    ToastManager.show(
-                        activity,
-                        activity.getString(
-                            R.string.ui_dpm_value_error_value,
-                            DeviceOwnerManager.status.value.mode,
-                            e.message,
-                        ),
-                    )
-                }
-            }
             activity.stopLockTask()
         },
         onSuccess = {
@@ -398,6 +417,7 @@ fun tryUnlockTask(activity: Activity?): Boolean {
     )
 }
 
+@WorkerThread
 fun setupLockTaskPackage(context: Context): Boolean {
     try {
         val dpm =
@@ -453,9 +473,20 @@ fun requireAuthForUnlock(context: Context, userSettings: UserSettings): Boolean 
 }
 
 fun unlockWithAuthIfRequired(activity: Activity) {
+    val scope =
+        (activity as? LifecycleOwner)?.lifecycleScope
+            ?: CoroutineScope(Dispatchers.Main)
+    scope.launch { unlockWithAuthIfRequiredAsync(activity) }
+}
+
+internal suspend fun unlockWithAuthIfRequiredAsync(activity: Activity) {
     val userSettings = UserSettings(activity)
 
-    if (requireAuthForUnlock(activity, userSettings)) {
+    if (
+        DeviceOwnerManager.withPolicy {
+            requireAuthForUnlock(activity, userSettings)
+        }
+    ) {
         WaitingForUnlockStateSingleton.startWaiting()
         AuthenticationManager.showAuthenticationPrompt(
             title = activity.getString(R.string.ui_authentication_required),
@@ -468,8 +499,6 @@ fun unlockWithAuthIfRequired(activity: Activity) {
     } else if (tryUnlockTask(activity)) {
         // A rejected stopLockTask must not dismiss the controls as if the kiosk
         // unlocked.
-        CoroutineScope(Dispatchers.Main).launch {
-            WaitingForUnlockStateSingleton.emitUnlockSuccess()
-        }
+        WaitingForUnlockStateSingleton.emitUnlockSuccess()
     }
 }

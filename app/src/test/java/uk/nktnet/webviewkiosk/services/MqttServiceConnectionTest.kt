@@ -64,6 +64,7 @@ import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantSetting
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundStatusRequest
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundScreenOffEvent
@@ -565,7 +566,7 @@ class MqttServiceConnectionTest {
             assertFalse(settings.mqttEnabled)
         } finally {
             @Suppress("UsePropertyAccessSyntax")
-            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictions(Bundle())
         }
     }
 
@@ -1213,7 +1214,7 @@ class MqttServiceConnectionTest {
                 as RestrictionsManager
         @Suppress("UsePropertyAccessSyntax")
         shadowOf(restrictions)
-            .setApplicationRestrictions(
+            .publishRestrictions(
                 Bundle().apply { putInt("device.brightness", 19) },
             )
         try {
@@ -1238,7 +1239,7 @@ class MqttServiceConnectionTest {
             assertEquals(19, settings.brightness)
         } finally {
             @Suppress("UsePropertyAccessSyntax")
-            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictions(Bundle())
         }
     }
 

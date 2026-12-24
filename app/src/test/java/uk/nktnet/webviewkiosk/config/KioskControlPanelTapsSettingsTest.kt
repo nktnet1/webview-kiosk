@@ -42,7 +42,7 @@ class KioskControlPanelTapsSettingsTest {
     // The shadow exposes a public setter and a protected getter.
     @Suppress("UsePropertyAccessSyntax")
     private fun setManagedRestrictions(bundle: Bundle) {
-        shadowOf(restrictions).setApplicationRestrictions(bundle)
+        shadowOf(restrictions).publishRestrictions(bundle)
     }
 
     @Test

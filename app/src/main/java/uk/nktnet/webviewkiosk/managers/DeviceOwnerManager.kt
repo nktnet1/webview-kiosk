@@ -13,12 +13,18 @@ import android.os.RemoteException
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
+import androidx.annotation.WorkerThread
 import com.rosan.dhizuku.api.Dhizuku
 import com.rosan.dhizuku.api.DhizukuBinderWrapper
 import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
@@ -39,6 +45,7 @@ object DeviceOwnerManager {
 
     private var dhizukuBinderAvailableSince = 0L
     private val pendingPermissionRequests = PendingDhizukuPermissionRequests()
+    private val policyMutex = Mutex()
 
     internal interface SharedOwnerBridge {
         fun init(context: Context): Boolean
@@ -90,8 +97,30 @@ object DeviceOwnerManager {
 
     val status = MutableStateFlow(Status())
 
+    /**
+     * Serialise policy discovery and mutations on a worker. In particular, a UI
+     * caller must never wait on the monitor held during a slow Binder call.
+     */
+    internal suspend fun <T> withPolicy(action: () -> T): T =
+        withContext(Dispatchers.IO) {
+            // Release the policy lock on the worker before delivering the result
+            // to the caller's dispatcher. A busy UI cannot stall other workers.
+            policyMutex.withLock {
+                synchronized(this@DeviceOwnerManager) {
+                    ensureActive()
+                    action()
+                }
+            }
+        }
+
+    suspend fun init(context: Context): DeviceOwnerMode = withPolicy {
+        initBlocking(context.applicationContext)
+        status.value.mode
+    }
+
+    @WorkerThread
     @Synchronized
-    fun init(context: Context) {
+    internal fun initBlocking(context: Context) {
         // Rechecking a live shared owner must not briefly publish None: a
         // concurrent permission callback would otherwise be discarded.
         resetToPlatformDpm(context, publishStatus = false)
@@ -107,8 +136,13 @@ object DeviceOwnerManager {
         if (nativeMode != DeviceOwnerMode.None) {
             pendingPermissionRequests.invalidate()
             dhizukuBinderAvailableSince = 0L
-            updateStatus(nativeMode)
-            hasOwnerPermission(context)
+            val owner =
+                if (nativeMode == DeviceOwnerMode.DeviceOwner) {
+                    ManagementOwner.DeviceOwner
+                } else {
+                    ManagementOwner.ProfileOwner
+                }
+            status.value = Status(nativeMode, owner, getUserType(context, owner))
             return
         }
 
@@ -153,23 +187,22 @@ object DeviceOwnerManager {
     }
 
     suspend fun initWithDhizukuRetry(context: Context): DeviceOwnerMode {
-        init(context)
+        var mode = init(context)
         if (
-            status.value.mode != DeviceOwnerMode.None ||
-                Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK
+            mode != DeviceOwnerMode.None || Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK
         ) {
-            return status.value.mode
+            return mode
         }
 
         for (retryDelay in DHIZUKU_RETRY_DELAYS_MS) {
             delay(retryDelay.milliseconds)
-            init(context)
-            if (status.value.mode != DeviceOwnerMode.None) {
+            mode = init(context)
+            if (mode != DeviceOwnerMode.None) {
                 break
             }
         }
 
-        return status.value.mode
+        return mode
     }
 
     private fun resetToPlatformDpm(context: Context, publishStatus: Boolean = true) {
@@ -186,14 +219,16 @@ object DeviceOwnerManager {
         }
     }
 
+    @Synchronized
     private fun invalidateDhizuku(context: Context) {
         pendingPermissionRequests.invalidate()
         dhizukuBinderAvailableSince = 0L
         resetToPlatformDpm(context)
     }
 
+    @WorkerThread
     @Synchronized
-    fun hasOwnerPermission(context: Context): Boolean {
+    internal fun hasOwnerPermission(context: Context): Boolean {
         return try {
             val mode = status.value.mode
             val granted =
@@ -230,6 +265,10 @@ object DeviceOwnerManager {
         } catch (e: Exception) {
             if (status.value.mode == DeviceOwnerMode.Dhizuku) {
                 invalidateDhizuku(context)
+            } else {
+                // Do not leave a previously granted authority visible on a
+                // failed live check.
+                updateStatus(status.value.mode)
             }
             Log.w(javaClass.simpleName, "Failed to check owner permission", e)
             false
@@ -271,8 +310,9 @@ object DeviceOwnerManager {
         }
     }
 
+    @WorkerThread
     @Synchronized
-    fun getCapabilities(context: Context): ManagementCapabilities {
+    internal fun getCapabilities(context: Context): ManagementCapabilities {
         if (!hasOwnerPermission(context)) {
             return ManagementCapabilities()
         }
@@ -341,8 +381,9 @@ object DeviceOwnerManager {
             .invoke(DPM, DAR) as Array<String>
     }
 
+    @WorkerThread
     @Synchronized
-    fun getLockTaskPackages(context: Context): List<String> {
+    internal fun getLockTaskPackages(context: Context): List<String> {
         if (!hasOwnerPermission(context)) {
             return emptyList()
         }
@@ -353,8 +394,9 @@ object DeviceOwnerManager {
         }
     }
 
+    @WorkerThread
     @Synchronized
-    fun editLockTaskPackage(
+    internal fun editLockTaskPackage(
         context: Context,
         packageName: String,
         allowed: Boolean,
@@ -379,8 +421,9 @@ object DeviceOwnerManager {
             }
     }
 
+    @WorkerThread
     @Synchronized
-    fun removeNativeOwner(context: Context) {
+    internal fun removeNativeOwner(context: Context) {
         check(getCapabilities(context).removeOwner) {
             "Owner removal is unavailable"
         }
@@ -395,10 +438,11 @@ object DeviceOwnerManager {
             }
             else -> error("Cannot remove a shared owner")
         }
-        init(context)
+        initBlocking(context)
     }
 
-    fun requestDhizukuPermission(
+    @WorkerThread
+    internal fun requestDhizukuPermission(
         context: Context,
         onGranted: () -> Unit = {},
         onDenied: () -> Unit = {},
@@ -486,7 +530,7 @@ object DeviceOwnerManager {
         try {
             if (granted) {
                 // Refresh the real owner type after the user grants shared access.
-                init(context)
+                initBlocking(context)
             }
             if (granted && hasOwnerPermission(context)) {
                 onGranted()

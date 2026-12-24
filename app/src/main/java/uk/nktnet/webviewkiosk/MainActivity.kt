@@ -52,13 +52,16 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -85,6 +88,7 @@ import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 import uk.nktnet.webviewkiosk.ui.screens.SetupNavHost
 import uk.nktnet.webviewkiosk.ui.theme.WebviewKioskTheme
 import uk.nktnet.webviewkiosk.utils.ImmersiveModeRecovery
+import uk.nktnet.webviewkiosk.utils.applyLockTaskFeatures
 import uk.nktnet.webviewkiosk.utils.enterImmersiveMode
 import uk.nktnet.webviewkiosk.utils.getBooleanExtraSafely
 import uk.nktnet.webviewkiosk.utils.getLocalFileLink
@@ -101,6 +105,7 @@ import uk.nktnet.webviewkiosk.utils.shouldBeImmersed
 import uk.nktnet.webviewkiosk.utils.tryLockTask
 import uk.nktnet.webviewkiosk.utils.tryUnlockTask
 import uk.nktnet.webviewkiosk.utils.updateDeviceSettings
+import uk.nktnet.webviewkiosk.utils.updateLocalDeviceSettings
 import uk.nktnet.webviewkiosk.utils.webview.NfcBridgeManager
 import uk.nktnet.webviewkiosk.utils.webview.NfcForegroundDispatch
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
@@ -117,13 +122,16 @@ open class MainActivity : AppCompatActivity() {
     private var pendingWebViewLaunch = false
     private var pendingHomeNavigation = false
     private var pendingAndroid6HomeRedirect = false
-    private var pendingAndroid6LockRequest = false
-    private var pendingLockOnLaunch = false
+    private var pendingAndroid6LockRequest by mutableStateOf(false)
+    private var pendingLockOnLaunch by mutableStateOf(false)
     private var resumedForLockTask = false
     private var hasFocusedWindow = false
     private var activityCreatedAtMillis = 0L
     private var pendingDhizukuPermissionRequest = false
     private var deviceOwnerInitJob: Job? = null
+    private var launchLockJob: Job? = null
+    private var ownerReadyForLock = false
+    private var restrictionBinding: AutoCloseable? = null
     private var unregisterMqttCommandHost: (() -> Unit)? = null
     private val nfcForegroundDispatch by lazy {
         NfcForegroundDispatch(this, isAllowed = { userSettings.allowNfc })
@@ -149,17 +157,6 @@ open class MainActivity : AppCompatActivity() {
                     return
                 }
                 when (intent.action) {
-                    Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED -> {
-                        // The controller can exist before the NavHost installs its
-                        // graph (or while the NavHost is temporarily absent).
-                        // Deliver the notice after a destination becomes active.
-                        pendingAdminRestrictionsNavigation = true
-                        updateDeviceSettings(context)
-                        userSettings.refreshMutualTlsState()
-                        AuthenticationManager.resetAuthentication()
-                        AuthenticationManager.hideCustomAuthPrompt()
-                        MqttManager.publishApplicationRestrictionsChangedEvent()
-                    }
                     Intent.ACTION_POWER_CONNECTED -> {
                         MqttManager.publishPowerPluggedEvent()
                     }
@@ -212,7 +209,6 @@ open class MainActivity : AppCompatActivity() {
                 activityResultRegistry = activityResultRegistry,
                 activityScope = lifecycleScope,
             )
-        WebViewStartup.start(applicationContext)
         createdHosts.add(this)
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.M..Build.VERSION_CODES.Q) {
             // On API 23-29, edge-to-edge uses legacy layout flags. AppCompat may
@@ -220,6 +216,56 @@ open class MainActivity : AppCompatActivity() {
             // system-bar insets, or the bars will be padded twice.
             WindowCompat.setDecorFitsSystemWindows(window, false)
         }
+        pendingWebViewLaunch =
+            savedInstanceState?.getBoolean(PENDING_WEBVIEW_LAUNCH) ?: true
+        pendingHomeNavigation =
+            savedInstanceState?.getBoolean(PENDING_HOME_NAVIGATION) == true
+
+        val restrictions = ManagedRestrictions.get(applicationContext)
+        if (restrictions.isReady) {
+            initializeActivity(savedInstanceState)
+        } else {
+            // Do not navigate, authenticate, or handle remote commands using
+            // unmanaged defaults while the first managed configuration is loading.
+            setAssistSafeContent {
+                WebviewKioskTheme(darkTheme = isSystemInDarkTheme()) {
+                    Box(
+                        Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                stringResource(
+                                    R.string.ui_loading_value,
+                                    stringResource(R.string.ui_settings),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            lifecycleScope.launch {
+                restrictions.awaitReady()
+                if (isFinishing || isDestroyed) {
+                    return@launch
+                }
+                initializeActivity(savedInstanceState)
+                if (this@MainActivity in startedHosts) {
+                    startReadyHost(startedHosts.size == 1)
+                }
+                if (resumedForLockTask) {
+                    resumeReadyHost()
+                }
+            }
+        }
+    }
+
+    private fun initializeActivity(savedInstanceState: Bundle?) {
+        WebViewStartup.start(applicationContext)
         CustomNotificationManager.init(applicationContext)
         userSettings = UserSettings(this)
         systemSettings = SystemSettings(this)
@@ -229,15 +275,10 @@ open class MainActivity : AppCompatActivity() {
                 canRecover = ::canRecoverImmersiveMode,
                 recover = { enterImmersiveMode(this) },
             )
-        DeviceOwnerManager.init(this)
         pendingDhizukuPermissionRequest =
             userSettings.dhizukuRequestPermissionOnLaunch
         // https://github.com/nktnet1/webview-kiosk/pull/195
         getExternalFilesDir(null)
-
-        if (DeviceOwnerManager.hasOwnerPermission(this)) {
-            setupLockTaskPackage(this)
-        }
 
         LockStateSingleton.startMonitoring(application)
 
@@ -250,13 +291,26 @@ open class MainActivity : AppCompatActivity() {
         registerReceiver(
             broadcastReceiver,
             IntentFilter().apply {
-                addAction(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
             },
         )
+
+        restrictionBinding =
+            ManagedRestrictions.get(applicationContext).observeChanges {
+                if (isApplicationEventHost()) {
+                    // The store publishes the new snapshot before notifying
+                    // consumers. Never apply the old configuration on broadcast.
+                    pendingAdminRestrictionsNavigation = true
+                    userSettings.refreshMutualTlsState()
+                    AuthenticationManager.resetAuthentication()
+                    AuthenticationManager.hideCustomAuthPrompt()
+                    MqttManager.publishApplicationRestrictionsChangedEvent()
+                    lifecycleScope.launch { updateDeviceSettings(this@MainActivity) }
+                }
+            }
 
         if (!MqttManager.isInitialized()) {
             MqttManager.updateConfig(applicationContext)
@@ -265,12 +319,9 @@ open class MainActivity : AppCompatActivity() {
 
         val webContentDir = getWebContentFilesDir(this)
 
-        AuthenticationManager.init(this)
-
-        pendingWebViewLaunch =
-            savedInstanceState?.getBoolean(PENDING_WEBVIEW_LAUNCH) ?: true
-        pendingHomeNavigation =
-            savedInstanceState?.getBoolean(PENDING_HOME_NAVIGATION) == true
+        if (isApplicationEventHost() || startedHosts.isEmpty()) {
+            AuthenticationManager.init(this)
+        }
 
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
             // API 23 must enter lock task only after the activity is resumed. Keep
@@ -318,13 +369,19 @@ open class MainActivity : AppCompatActivity() {
             navController = rememberNavController()
             val providerReady by WebViewStartup.ready.collectAsState()
             val historyReady by systemSettings.history.ready.collectAsState()
-            val webViewReady = providerReady && historyReady
+            val launchLockReady = !pendingLockOnLaunch && !pendingAndroid6LockRequest
+            val webViewReady = providerReady && historyReady && launchLockReady
             val blocker = remember { ContentBlockingService.get(applicationContext) }
             val ruleLoadStage by blocker.loadStage.collectAsState()
             val rulesReady by blocker.initialLoadComplete.collectAsState()
             val startupMessage =
                 if (webViewReady) {
                     null
+                } else if (!launchLockReady) {
+                    stringResource(
+                        R.string.ui_loading_value,
+                        stringResource(R.string.settings_device_owner_title),
+                    )
                 } else if (!historyReady) {
                     stringResource(
                         R.string.ui_loading_value,
@@ -691,32 +748,70 @@ open class MainActivity : AppCompatActivity() {
         startedHosts.add(this)
         activeEventHost = this
         super.onStart()
-        AuthenticationManager.init(this)
-        DeviceOwnerManager.init(this)
-        updateDeviceSettings(this)
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                DeviceOwnerManager.status.value.mode !in
-                    setOf(DeviceOwnerMode.DeviceOwner, DeviceOwnerMode.ProfileOwner)
-        ) {
-            deviceOwnerInitJob?.cancel()
-            deviceOwnerInitJob = lifecycleScope.launch {
-                val mode = DeviceOwnerManager.initWithDhizukuRetry(this@MainActivity)
+        if (this::userSettings.isInitialized) {
+            startReadyHost(isFirstStartedHost)
+        }
+    }
+
+    private fun startReadyHost(isFirstStartedHost: Boolean) {
+        if (isApplicationEventHost()) {
+            AuthenticationManager.init(this)
+        }
+        updateLocalDeviceSettings(this)
+        ownerReadyForLock = false
+        deviceOwnerInitJob?.cancel()
+        deviceOwnerInitJob = lifecycleScope.launch {
+            try {
+                val initialMode = DeviceOwnerManager.init(applicationContext)
+                DeviceOwnerManager.withPolicy {
+                    if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
+                        setupLockTaskPackage(applicationContext)
+                    } else {
+                        applyLockTaskFeatures(applicationContext)
+                    }
+                }
+                ownerReadyForLock = true
+                startPendingLaunchLockIfFocused()
+                val mode =
+                    if (
+                        initialMode == DeviceOwnerMode.None &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ) {
+                        DeviceOwnerManager.initWithDhizukuRetry(applicationContext)
+                    } else {
+                        initialMode
+                    }
                 if (mode == DeviceOwnerMode.Dhizuku) {
-                    setupLockTaskPackage(this@MainActivity)
+                    DeviceOwnerManager.withPolicy {
+                        setupLockTaskPackage(applicationContext)
+                    }
                     updateDeviceSettings(this@MainActivity)
                     if (
                         pendingDhizukuPermissionRequest && isApplicationEventHost()
                     ) {
                         pendingDhizukuPermissionRequest = false
-                        DeviceOwnerManager.requestDhizukuPermission(
-                            context = this@MainActivity,
-                            onGranted = {
-                                setupLockTaskPackage(this@MainActivity)
-                            },
-                        )
+                        withContext(Dispatchers.IO) {
+                            DeviceOwnerManager.requestDhizukuPermission(
+                                context = applicationContext,
+                                onGranted = {
+                                    lifecycleScope.launch {
+                                        DeviceOwnerManager.withPolicy {
+                                            setupLockTaskPackage(applicationContext)
+                                        }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(
+                    javaClass.simpleName,
+                    "Unable to refresh device owner state",
+                    e,
+                )
             }
         }
         if (userSettings.mqttEnabled) {
@@ -735,17 +830,30 @@ open class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumedForLockTask = true
-        if (
-            this in startedHosts &&
-                !pendingAndroid6HomeRedirect &&
-                !isApplicationEventHost()
-        ) {
-            // A started task can resume without another onStart (e.g. when
-            // switching between visible tasks). Keep UI and auth ownership on
-            // the foreground activity, not the last activity that started.
+        val ready = this::userSettings.isInitialized
+        val routingHome =
+            if (ready) {
+                pendingAndroid6HomeRedirect
+            } else {
+                Build.VERSION.SDK_INT == Build.VERSION_CODES.M &&
+                    javaClass == HomeActivity::class.java &&
+                    isAndroidHomeIntent(intent)
+            }
+        if (this in startedHosts && !routingHome && !isApplicationEventHost()) {
+            // Reclaim foreground ownership on a real resume, never when a
+            // delayed managed-configuration load happens to complete.
             activeEventHost = this
-            AuthenticationManager.init(this)
+            if (ready) {
+                AuthenticationManager.init(this)
+            }
         }
+        if (ready) {
+            ManagedRestrictions.get(applicationContext).requestRefresh()
+            resumeReadyHost()
+        }
+    }
+
+    private fun resumeReadyHost() {
         backButtonService.onBackPressedCallback.isEnabled = true
         nfcForegroundDispatch.onResume()
         if (userSettings.allowNfc) {
@@ -758,33 +866,39 @@ open class MainActivity : AppCompatActivity() {
                 launchAndroid6KioskTask(this, fromHome = true)
                 return
             }
-
-            if (pendingAndroid6LockRequest) {
-                pendingAndroid6LockRequest = false
-                tryLockTask(this)
-            }
-        } else {
-            startPendingLaunchLockIfFocused()
         }
+        startPendingLaunchLockIfFocused()
         immersiveModeRecovery?.resume()
         logWindowLifecycle("onResume completed")
     }
 
     private fun startPendingLaunchLockIfFocused() {
+        val android6 = Build.VERSION.SDK_INT == Build.VERSION_CODES.M
+        val pendingLock =
+            if (android6) {
+                pendingAndroid6LockRequest
+            } else {
+                pendingLockOnLaunch
+            }
         if (
-            !pendingLockOnLaunch ||
+            !ownerReadyForLock ||
+                !pendingLock ||
                 !resumedForLockTask ||
-                !hasFocusedWindow ||
+                (!android6 && !hasFocusedWindow) ||
                 !isApplicationEventHost() ||
                 isFinishing ||
-                isDestroyed
+                isDestroyed ||
+                launchLockJob?.isActive == true
         ) {
             return
         }
-        // Consume once: focus may toggle repeatedly and unlocking must not
-        // immediately relock this task.
-        pendingLockOnLaunch = false
-        tryLockTask(this)
+        // Consume only once the activity can perform the lock. If it stops during
+        // worker preparation, leave the request pending for the next resume.
+        launchLockJob = lifecycleScope.launch {
+            tryLockTask(this@MainActivity)
+            pendingLockOnLaunch = false
+            pendingAndroid6LockRequest = false
+        }
     }
 
     private fun logWindowLifecycle(event: String) {
@@ -802,10 +916,14 @@ open class MainActivity : AppCompatActivity() {
         logWindowLifecycle("windowFocus=$hasFocus")
         if (hasFocus) {
             startPendingLaunchLockIfFocused()
+        } else if (Build.VERSION.SDK_INT != Build.VERSION_CODES.M) {
+            launchLockJob?.cancel()
         }
         // Focus can return without onResume (e.g. after the notification shade).
         immersiveModeRecovery?.onWindowFocusChanged(hasFocus)
-        if (hasFocus && isApplicationEventHost()) {
+        if (
+            hasFocus && isApplicationEventHost() && this::userSettings.isInitialized
+        ) {
             nfcForegroundDispatch.onWindowFocusGained()
             if (userSettings.allowNfc) {
                 NfcBridgeManager.rearmActiveReaders()
@@ -817,7 +935,10 @@ open class MainActivity : AppCompatActivity() {
         resumedForLockTask = false
         hasFocusedWindow = false
         immersiveModeRecovery?.pause()
-        nfcForegroundDispatch.onPause()
+        launchLockJob?.cancel()
+        if (this::userSettings.isInitialized) {
+            nfcForegroundDispatch.onPause()
+        }
         super.onPause()
     }
 
@@ -835,15 +956,23 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        deviceOwnerInitJob?.cancel()
+        ownerReadyForLock = false
         startedHosts.remove(this)
         if (activeEventHost === this && startedHosts.isNotEmpty()) {
             // When another task is still started, transfer ownership rather than
             // stranding process-wide events or authentication on the stopped host.
             val nextHost = startedHosts.last()
             activeEventHost = nextHost
-            AuthenticationManager.init(nextHost)
+            if (nextHost::userSettings.isInitialized) {
+                AuthenticationManager.init(nextHost)
+            }
         }
-        if (!isChangingConfigurations && startedHosts.isEmpty()) {
+        if (
+            this::userSettings.isInitialized &&
+                !isChangingConfigurations &&
+                startedHosts.isEmpty()
+        ) {
             AuthenticationManager.resetAuthentication(
                 preserveExternalActivitySession = true,
             )
@@ -863,6 +992,10 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!this::userSettings.isInitialized) {
+            setIntent(intent)
+            return
+        }
 
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
             setIntent(intent)
@@ -944,7 +1077,8 @@ open class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        return handleKeyEvent(this, event) || super.dispatchKeyEvent(event)
+        return (this::userSettings.isInitialized && handleKeyEvent(this, event)) ||
+            super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {
@@ -957,12 +1091,22 @@ open class MainActivity : AppCompatActivity() {
         if (activeEventHost === this) {
             val nextStartedHost = startedHosts.lastOrNull()
             activeEventHost = nextStartedHost ?: createdHosts.lastOrNull()
-            if (nextStartedHost != null) {
+            if (
+                nextStartedHost != null &&
+                    nextStartedHost::userSettings.isInitialized
+            ) {
                 AuthenticationManager.init(nextStartedHost)
             }
         }
-        unregisterReceiver(broadcastReceiver)
-        if (!isChangingConfigurations && createdHosts.isEmpty()) {
+        restrictionBinding?.close()
+        if (this::userSettings.isInitialized) {
+            unregisterReceiver(broadcastReceiver)
+        }
+        if (
+            this::userSettings.isInitialized &&
+                !isChangingConfigurations &&
+                createdHosts.isEmpty()
+        ) {
             if (!MqttForegroundService.isHandlingMessages()) {
                 MqttManager.disconnect(
                     cause =
@@ -994,6 +1138,9 @@ open class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (!this::userSettings.isInitialized) {
+            return super.onKeyDown(keyCode, event)
+        }
         if (handleKeyEvent(this, event)) {
             return true
         }
@@ -1007,14 +1154,15 @@ open class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        return (handleKeyEvent(this, event) ||
-            backButtonService.onKeyUp(keyCode) ||
-            super.onKeyUp(keyCode, event))
+        return (this::userSettings.isInitialized &&
+            (handleKeyEvent(this, event) || backButtonService.onKeyUp(keyCode))) ||
+            super.onKeyUp(keyCode, event)
     }
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
-        return (backButtonService.onKeyLongPress(keyCode) ||
-            super.onKeyLongPress(keyCode, event))
+        return (this::userSettings.isInitialized &&
+            backButtonService.onKeyLongPress(keyCode)) ||
+            super.onKeyLongPress(keyCode, event)
     }
 
     private fun handleNfcIntent(intent: Intent): Boolean {

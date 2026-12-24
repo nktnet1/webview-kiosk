@@ -38,7 +38,7 @@ import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.utils.getMediaVolumePercentage
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.getSystemInfo
-import uk.nktnet.webviewkiosk.utils.openPackage
+import uk.nktnet.webviewkiosk.utils.openPackageAsync
 import uk.nktnet.webviewkiosk.utils.setMediaVolumePercentage
 import uk.nktnet.webviewkiosk.utils.wakeScreen
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
@@ -58,7 +58,9 @@ object RemoteInboundHandler {
 
         if (
             command is InboundLockDeviceCommand &&
-                !DeviceOwnerManager.hasOwnerPermission(context)
+                !DeviceOwnerManager.withPolicy {
+                    DeviceOwnerManager.hasOwnerPermission(context)
+                }
         ) {
             DeviceOwnerManager.initWithDhizukuRetry(context.applicationContext)
             if (!canDispatch()) {
@@ -66,6 +68,9 @@ object RemoteInboundHandler {
             }
         }
 
+        if (!canDispatch()) {
+            return
+        }
         if (command.interact) {
             UserInteractionStateSingleton.onUserInteraction()
         }
@@ -121,30 +126,34 @@ object RemoteInboundHandler {
                     ToastManager.show(context, command.data.message)
                 }
             }
-            is InboundLockDeviceCommand -> {
-                if (DeviceOwnerManager.getCapabilities(context).lockDevice) {
-                    try {
-                        DeviceOwnerManager.DPM.lockNow()
-                    } catch (e: Exception) {
-                        Log.e(javaClass.simpleName, "Failed to lock device", e)
+            is InboundLockDeviceCommand ->
+                DeviceOwnerManager.withPolicy {
+                    if (!canDispatch()) {
+                        return@withPolicy
+                    }
+                    if (DeviceOwnerManager.getCapabilities(context).lockDevice) {
+                        try {
+                            DeviceOwnerManager.DPM.lockNow()
+                        } catch (e: Exception) {
+                            Log.e(javaClass.simpleName, "Failed to lock device", e)
+                            ToastManager.show(
+                                context,
+                                context.getString(
+                                    R.string.ui_failed_to_lock_device_value,
+                                    e.message,
+                                ),
+                            )
+                        }
+                    } else {
                         ToastManager.show(
                             context,
                             context.getString(
-                                R.string.ui_failed_to_lock_device_value,
-                                e.message,
+                                R.string
+                                    .ui_cannot_lock_device_without_device_owner_privileges,
                             ),
                         )
                     }
-                } else {
-                    ToastManager.show(
-                        context,
-                        context.getString(
-                            R.string
-                                .ui_cannot_lock_device_without_device_owner_privileges,
-                        ),
-                    )
                 }
-            }
             is InboundNotifyCommand -> {
                 if (userSettings.allowNotifications) {
                     CustomNotificationManager.sendInboundNotifyCommandNotification(
@@ -188,13 +197,14 @@ object RemoteInboundHandler {
                 }
             }
             is InboundLaunchPackageCommand -> {
-                openPackage(
+                openPackageAsync(
                     context,
                     command.data.packageName,
                     normaliseActivityName(
                         command.data.packageName,
                         command.data.activityName,
                     ),
+                    canDispatch = canDispatch,
                 )
             }
             // Webview-related commands are handled in WebviewScreen.kt
@@ -287,18 +297,20 @@ object RemoteInboundHandler {
             is InboundSystemInfoRequest -> {
                 MqttManager.publishSystemInfoResponse(
                     request,
-                    getSystemInfo(context),
+                    DeviceOwnerManager.withPolicy { getSystemInfo(context) },
                     session,
                 )
             }
             is InboundLaunchablePackagesRequest -> {
                 MqttManager.publishLaunchablePackagesResponse(
                     request,
-                    AppFlowManager.getLaunchablePackageNames(
-                            context,
-                            request.data.filterLockTaskPermitted,
-                        )
-                        .sorted(),
+                    withContext(Dispatchers.IO) {
+                        AppFlowManager.getLaunchablePackageNames(
+                                context,
+                                request.data.filterLockTaskPermitted,
+                            )
+                            .sorted()
+                    },
                     session,
                 )
             }
@@ -306,7 +318,9 @@ object RemoteInboundHandler {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     MqttManager.publishLockTaskPermittedPackagesResponse(
                         request,
-                        AppFlowManager.getLockTaskPackageNames(context).sorted(),
+                        DeviceOwnerManager.withPolicy {
+                            AppFlowManager.getLockTaskPackageNames(context).sorted()
+                        },
                         session,
                     )
                 }

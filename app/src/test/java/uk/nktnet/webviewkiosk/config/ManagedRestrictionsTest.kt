@@ -1,0 +1,368 @@
+package uk.nktnet.webviewkiosk.config
+
+import android.app.Application
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.RestrictionsManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.UserManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowRestrictionsManager
+import org.robolectric.util.ReflectionHelpers
+import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.HomeActivity
+import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
+import uk.nktnet.webviewkiosk.services.MqttForegroundService
+import uk.nktnet.webviewkiosk.services.UnifiedPushService
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.P], shadows = [BlockingRestrictionsShadow::class])
+@LooperMode(LooperMode.Mode.PAUSED)
+class ManagedRestrictionsTest {
+    private lateinit var app: Application
+    private lateinit var store: ManagedRestrictions
+    private val key =
+        UserSettingsKeys.WebEngine.ALLOW_UNIVERSAL_ACCESS_FROM_FILE_URLS
+
+    @Before
+    fun setUp() {
+        app = RuntimeEnvironment.getApplication()
+        store = ManagedRestrictions.get(app)
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+    }
+
+    @After
+    fun tearDown() {
+        BlockingRestrictionsShadow.onRead = null
+        WebViewStartup.setGateForTests(null)
+    }
+
+    @Test
+    fun slowRefreshDoesNotBlockAnySettingsGetterOrAllowManagedWrites() {
+        val settings = UserSettings(app)
+        settings.allowUniversalAccessFromFileURLs = true
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { store.refresh() }
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        BlockingRestrictionsShadow.onRead = {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            restricted(true)
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+
+            // Multiple delegates and an entire export use the same in-memory
+            // snapshot while Android's restriction service is stalled.
+            repeat(20) {
+                assertTrue(settings.isRestricted(key))
+                assertFalse(settings.allowUniversalAccessFromFileURLs)
+                assertFalse(UserSettings(app).exportJson().getBoolean(key))
+            }
+            settings.allowUniversalAccessFromFileURLs = false
+            val local =
+                app.getSharedPreferences(
+                    UserSettingsKeys.PREFS_NAME,
+                    Context.MODE_PRIVATE,
+                )
+            assertTrue(local.getBoolean(key, false))
+            assertEquals(1, calls.get())
+
+            var processed = false
+            Handler(Looper.getMainLooper()).post { processed = true }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(processed)
+        } finally {
+            release.countDown()
+        }
+        awaitMainThreadCondition { settings.allowUniversalAccessFromFileURLs }
+    }
+
+    @Test
+    fun supersededReadIsNotPublishedBeforeNewerBroadcastConfiguration() {
+        val settings = UserSettings(app)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { store.refresh() }
+        shadowOf(Looper.getMainLooper()).idle()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val notifications = mutableListOf<Boolean>()
+        val binding = store.observeChanges {
+            assertEquals(Looper.getMainLooper(), Looper.myLooper())
+            notifications.add(settings.allowUniversalAccessFromFileURLs)
+        }
+        BlockingRestrictionsShadow.onRead = {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                restricted(true)
+            } else {
+                restricted(false)
+            }
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            app.sendBroadcast(
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+                    .setPackage(app.packageName),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(2, calls.get())
+            assertFalse(settings.allowUniversalAccessFromFileURLs)
+            assertTrue(notifications.isEmpty())
+        } finally {
+            release.countDown()
+            binding.close()
+        }
+    }
+
+    @Test
+    fun failedRefreshRetainsManagedValuesAndRecovers() {
+        val settings = UserSettings(app)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { store.refresh() }
+        val failed = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            failed.countDown()
+            error("Restrictions service unavailable")
+        }
+        store.requestRefresh()
+        assertTrue(failed.await(5, TimeUnit.SECONDS))
+        assertTrue(settings.isRestricted(key))
+        assertFalse(settings.allowUniversalAccessFromFileURLs)
+
+        BlockingRestrictionsShadow.onRead = { Bundle() }
+        runBlocking { store.refresh() }
+        assertFalse(settings.isRestricted(key))
+    }
+
+    @Test
+    fun coldActivityRemainsResponsiveWithoutUsingUnmanagedDefaults() {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            restricted(false)
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(ManagedRestrictions.get(app).isReady)
+            assertNull(
+                ReflectionHelpers.getField<Any?>(controller.get(), "userSettings"),
+            )
+            var processed = false
+            Handler(Looper.getMainLooper()).post { processed = true }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(processed)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+        runBlocking { ManagedRestrictions.get(app).awaitReady() }
+        shadowOf(Looper.getMainLooper()).idle()
+        // A completed load must not initialize a destroyed activity.
+        assertNull(
+            ReflectionHelpers.getField<Any?>(controller.get(), "userSettings"),
+        )
+    }
+
+    @Test
+    fun delayedStartupPreservesTheMostRecentlyResumedHostAndManagedValues() {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            restricted(false)
+        }
+        val first =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val second =
+            Robolectric.buildActivity(HomeActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(second.get().isApplicationEventHost())
+            assertFalse(first.get().isApplicationEventHost())
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Any?>(first.get(), "userSettings") !=
+                    null &&
+                    ReflectionHelpers.getField<Any?>(second.get(), "userSettings") !=
+                        null
+            }
+            assertTrue(second.get().isApplicationEventHost())
+            assertFalse(first.get().isApplicationEventHost())
+            assertEquals(
+                second.get(),
+                ReflectionHelpers.getField<Any?>(AuthenticationManager, "activity"),
+            )
+            assertTrue(UserSettings(app).isRestricted(key))
+            assertFalse(UserSettings(app).allowUniversalAccessFromFileURLs)
+        } finally {
+            release.countDown()
+            second.pause().stop().destroy()
+            first.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun coldMqttRestartWaitsForManagedEnablementBeforeClaimingMessages() {
+        UserSettings(app).apply {
+            mqttEnabled = true
+            mqttUseForegroundService = true
+        }
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) }
+        }
+        val controller =
+            Robolectric.buildService(MqttForegroundService::class.java).create()
+        val service = controller.get()
+        try {
+            assertEquals(Service.START_STICKY, service.onStartCommand(null, 0, 1))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(MqttForegroundService.isHandlingMessages())
+            assertFalse(shadowOf(service).isForegroundStopped)
+            release.countDown()
+            awaitMainThreadCondition { shadowOf(service).isForegroundStopped }
+            assertFalse(MqttForegroundService.isHandlingMessages())
+        } finally {
+            release.countDown()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun coldPushWaitsForManagedSettingsEvenIfTheServiceUnbinds() {
+        UserSettings(app).unifiedPushEnabled = true
+        UnifiedPushManager.clearLogs()
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            }
+        }
+        val controller =
+            Robolectric.buildService(UnifiedPushService::class.java).create()
+        try {
+            controller
+                .get()
+                .onMessage(
+                    PushMessage("{}".toByteArray(Charsets.UTF_8), true),
+                    "default",
+                )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(UnifiedPushManager.debugLogHistory.isEmpty())
+        } finally {
+            try {
+                controller.destroy()
+            } finally {
+                release.countDown()
+            }
+        }
+        awaitMainThreadCondition {
+            UnifiedPushManager.debugLogHistory.isNotEmpty()
+        }
+        val ignored = UnifiedPushManager.debugLogHistory.single()
+        assertEquals("message received (ignored)", ignored.tag)
+        assertTrue(ignored.message.orEmpty().contains("UnifiedPush is not enabled"))
+    }
+
+    @Test
+    fun pendingEnterpriseConfigurationIsNotAnUnrestrictedSnapshot() {
+        ManagedRestrictions.closeForTest(app)
+        val firstRead = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            firstRead.countDown()
+            Bundle().apply { putBoolean(UserManager.KEY_RESTRICTIONS_PENDING, true) }
+        }
+        val cold = ManagedRestrictions.get(app)
+        assertTrue(firstRead.await(5, TimeUnit.SECONDS))
+        assertFalse(cold.isReady)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { cold.refresh() }
+        assertTrue(cold.isReady)
+        assertTrue(UserSettings(app).isRestricted(key))
+        assertFalse(UserSettings(app).allowUniversalAccessFromFileURLs)
+    }
+
+    private fun restricted(value: Boolean) =
+        Bundle().apply { putBoolean(key, value) }
+}
+
+/** Fail immediately if a restriction lookup ever runs on the lifecycle thread. */
+@Implements(RestrictionsManager::class)
+class BlockingRestrictionsShadow : ShadowRestrictionsManager() {
+    companion object {
+        @Volatile var onRead: (() -> Bundle?)? = null
+    }
+
+    @Implementation
+    public override fun getApplicationRestrictions(): Bundle? {
+        assertFalse(
+            "Managed configuration IPC on main",
+            Looper.myLooper() == Looper.getMainLooper(),
+        )
+        return onRead?.invoke() ?: super.getApplicationRestrictions()
+    }
+}

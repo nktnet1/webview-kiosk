@@ -40,7 +40,7 @@ class SettingsAccessAuthSettingsTest {
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         settings = UserSettings(context)
     }
 
@@ -226,7 +226,7 @@ class SettingsAccessAuthSettingsTest {
         val passwordKey = UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD
         settings.customAuthPassword = "original"
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, "REQUIRE") })
+            .publishRestrictions(Bundle().apply { putString(key, "REQUIRE") })
 
         assertTrue(
             settings.manualImportNeedsSettingsReauthentication(
@@ -235,7 +235,7 @@ class SettingsAccessAuthSettingsTest {
         )
 
         shadowOf(restrictions)
-            .setApplicationRestrictions(
+            .publishRestrictions(
                 Bundle().apply {
                     putString(key, "REQUIRE")
                     putString(passwordKey, "managed")
@@ -251,7 +251,7 @@ class SettingsAccessAuthSettingsTest {
     @Test
     fun managedSettingsNeverNeedManualImportVerification() {
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, "REQUIRE") })
+            .publishRestrictions(Bundle().apply { putString(key, "REQUIRE") })
         assertFalse(
             settings.manualImportNeedsSettingsReauthentication(
                 JSONObject().put(key, "OFF").toString(),
@@ -268,7 +268,7 @@ class SettingsAccessAuthSettingsTest {
     fun managedChoiceOffAndRequireOverrideLocalEnumWithoutOverwritingIt() {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, "OFF") })
+            .publishRestrictions(Bundle().apply { putString(key, "OFF") })
         assertTrue(settings.isRestricted(key))
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -278,13 +278,13 @@ class SettingsAccessAuthSettingsTest {
         // Managed settings are read-only, including while a policy is active.
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, "REQUIRE") })
+            .publishRestrictions(Bundle().apply { putString(key, "REQUIRE") })
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             settings.settingsAuthRequirement,
         )
 
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             settings.settingsAuthRequirement,
@@ -296,7 +296,7 @@ class SettingsAccessAuthSettingsTest {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
         for (value in listOf("OFF", "Off", "off", "oFf")) {
             shadowOf(restrictions)
-                .setApplicationRestrictions(Bundle().apply { putString(key, value) })
+                .publishRestrictions(Bundle().apply { putString(key, value) })
             assertEquals(
                 SettingsAuthRequirementOption.OFF,
                 settings.settingsAuthRequirement,
@@ -309,7 +309,7 @@ class SettingsAccessAuthSettingsTest {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
         for (invalidValue in listOf("", "false", "DEFAULT", "UNKNOWN")) {
             shadowOf(restrictions)
-                .setApplicationRestrictions(
+                .publishRestrictions(
                     Bundle().apply { putString(key, invalidValue) },
                 )
             assertEquals(
@@ -321,7 +321,7 @@ class SettingsAccessAuthSettingsTest {
         // Boolean restrictions are not supported: the MDM contract is a choice.
         for (value in listOf(false, true)) {
             shadowOf(restrictions)
-                .setApplicationRestrictions(
+                .publishRestrictions(
                     Bundle().apply { putBoolean(key, value) },
                 )
             assertEquals(
@@ -329,13 +329,12 @@ class SettingsAccessAuthSettingsTest {
                 settings.settingsAuthRequirement,
             )
         }
-        shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putInt(key, 0) })
+        shadowOf(restrictions).publishRestrictions(Bundle().apply { putInt(key, 0) })
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             settings.settingsAuthRequirement,
         )
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             settings.settingsAuthRequirement,
@@ -346,7 +345,7 @@ class SettingsAccessAuthSettingsTest {
     fun managedRestrictionsOverrideButDoNotOverwriteLocalPreference() {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, "OFF") })
+            .publishRestrictions(Bundle().apply { putString(key, "OFF") })
         assertTrue(settings.isRestricted(key))
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -359,7 +358,7 @@ class SettingsAccessAuthSettingsTest {
             settings.settingsAuthRequirement,
         )
 
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             settings.settingsAuthRequirement,
