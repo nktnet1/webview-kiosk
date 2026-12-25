@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1006,6 +1008,139 @@ class DeviceOwnerWorkerTest {
 
         override fun startLockTask() {
             actions.add("lock")
+        }
+    }
+
+    @Test
+    fun unlockedPackageLaunchDoesNotWaitForDeviceOwnerWork() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.getSystemService(ActivityManager::class.java))
+            .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val worker = scope.launch {
+            DeviceOwnerManager.withPolicy {
+                entered.countDown()
+                check(release.await(15, TimeUnit.SECONDS))
+            }
+        }
+        var launch: Job? = null
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            launch = scope.launch {
+                openPackageAsync(
+                    app,
+                    app.packageName,
+                    intent = Intent(app, MainActivity::class.java),
+                )
+            }
+            awaitMainThreadCondition { launch.isCompleted }
+            assertTrue(worker.isActive)
+            assertNotNull(shadowOf(app).nextStartedActivity)
+            assertNull(shadowOf(app).nextStartedService)
+        } finally {
+            release.countDown()
+            launch?.let { awaitMainThreadCondition { it.isCompleted } }
+            awaitMainThreadCondition { worker.isCompleted }
+        }
+    }
+
+    @Test
+    fun unlockingDuringPackagePreparationCannotStartAnotherLockTask() {
+        changeLockStateDuringPackagePreparation(ActivityManager.LOCK_TASK_MODE_NONE)
+    }
+
+    @Test
+    fun pinningDuringPackagePreparationCannotLaunchAnotherTask() {
+        changeLockStateDuringPackagePreparation(
+            ActivityManager.LOCK_TASK_MODE_PINNED,
+        )
+    }
+
+    private fun changeLockStateDuringPackagePreparation(newMode: Int) {
+        changePolicyDuringPackageLaunch { app ->
+            shadowOf(app.getSystemService(ActivityManager::class.java))
+                .setLockTaskModeState(newMode)
+        }
+    }
+
+    @Test
+    fun packageLaunchRechecksLockStateWhenTheWorkerResultReachesMain() {
+        changePolicyDuringPackageLaunch(afterPreparation = true) { app ->
+            shadowOf(app.getSystemService(ActivityManager::class.java))
+                .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        }
+    }
+
+    @Test
+    fun revokedLocalHomePreferencePreventsPreparedPackageLaunch() {
+        changePolicyDuringPackageLaunch(afterPreparation = true) { app ->
+            UserSettings(app).lockTaskFeatureHome = false
+        }
+    }
+
+    @Test
+    fun revokedManagedHomePreferencePreventsPreparedPackageLaunch() {
+        changePolicyDuringPackageLaunch(afterPreparation = true) { app ->
+            shadowOf(app.getSystemService(RestrictionsManager::class.java))
+                .publishRestrictions(
+                    Bundle().apply {
+                        putBoolean(
+                            UserSettingsKeys.Device.Owner.LockTaskFeature.HOME,
+                            false,
+                        )
+                    },
+                )
+        }
+    }
+
+    private fun changePolicyDuringPackageLaunch(
+        afterPreparation: Boolean = false,
+        change: (Context) -> Unit,
+    ) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(admin, arrayOf(app.packageName))
+        UserSettings(app).lockTaskFeatureHome = true
+        val activityManager =
+            shadowOf(app.getSystemService(ActivityManager::class.java))
+        activityManager.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingOwnerShadow.onQuery = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }
+        val launch = scope.launch {
+            openPackageAsync(
+                app,
+                app.packageName,
+                intent = Intent(app, MainActivity::class.java),
+            )
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            if (afterPreparation) {
+                release.countDown()
+                // Policy preparation can finish before the main dispatcher runs.
+                runBlocking {
+                    withTimeout(5.seconds) {
+                        DeviceOwnerManager.withPolicy { Unit }
+                    }
+                }
+                assertTrue(launch.isActive)
+            }
+            change(app)
+            release.countDown()
+            awaitMainThreadCondition { launch.isCompleted }
+            assertNull(shadowOf(app).nextStartedActivity)
+            assertNull(shadowOf(app).nextStartedService)
+        } finally {
+            release.countDown()
+            awaitMainThreadCondition { launch.isCompleted }
+            BlockingOwnerShadow.onQuery = null
         }
     }
 

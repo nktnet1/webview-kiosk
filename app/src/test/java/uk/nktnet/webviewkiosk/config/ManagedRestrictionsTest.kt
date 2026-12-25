@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -44,6 +45,7 @@ import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
@@ -420,6 +422,197 @@ class ManagedRestrictionsTest {
         } finally {
             release.countDown()
             controller.destroy()
+        }
+    }
+
+    @Test
+    fun warmPushSettingsWaitForManagedDisablement() {
+        val settings = UserSettings(app)
+        settings.unifiedPushEnabled = true
+        settings.homeUrl = "https://example.com/original"
+        UnifiedPushManager.clearLogs()
+        val message = replacementHomePushMessage()
+        withPendingPushConfiguration(
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            },
+            deliver = { UnifiedPushManager.handleMessage(app, message, "default") },
+            whilePending = {
+                assertEquals("https://example.com/original", settings.homeUrl)
+            },
+        )
+        assertEquals("https://example.com/original", settings.homeUrl)
+        assertTrue(
+            UnifiedPushManager.debugLogHistory
+                .single()
+                .message
+                .orEmpty()
+                .contains("UnifiedPush is not enabled"),
+        )
+    }
+
+    @Test
+    fun warmPushSettingsAreAppliedAfterAnIdenticalRefresh() {
+        val settings = UserSettings(app)
+        settings.unifiedPushEnabled = true
+        settings.homeUrl = "https://example.com/original"
+        withPendingPushConfiguration(
+            Bundle(),
+            deliver = {
+                UnifiedPushManager.handleMessage(
+                    app,
+                    replacementHomePushMessage(),
+                    "default",
+                )
+            },
+            whilePending = {
+                assertEquals("https://example.com/original", settings.homeUrl)
+            },
+        )
+        assertEquals("https://example.com/replacement", settings.homeUrl)
+    }
+
+    @Test
+    fun unavailableWarmPushConfigurationDoesNotAuthorisePayloads() {
+        val settings = UserSettings(app)
+        settings.unifiedPushEnabled = true
+        settings.homeUrl = "https://example.com/original"
+        UnifiedPushManager.clearLogs()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val callback =
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    UnifiedPushManager.handleMessage(
+                        app,
+                        replacementHomePushMessage(),
+                        "default",
+                    )
+                }
+            shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+            awaitMainThreadCondition { callback.isCompleted }
+            assertEquals("https://example.com/original", settings.homeUrl)
+            assertTrue(
+                UnifiedPushManager.debugLogHistory
+                    .single()
+                    .message
+                    .orEmpty()
+                    .contains("managed settings are unavailable"),
+            )
+        } finally {
+            release.countDown()
+            scope.cancel()
+            runBlocking { store.awaitCurrent() }
+        }
+    }
+
+    private fun replacementHomePushMessage() =
+        PushMessage(
+            """
+            {
+              "type": "settings",
+              "reloadActivity": false,
+              "showToast": false,
+              "data": {
+                "settings": {
+                  "${UserSettingsKeys.WebContent.HOME_URL}": "https://example.com/replacement"
+                }
+              }
+            }
+            """
+                .trimIndent()
+                .toByteArray(Charsets.UTF_8),
+            decrypted = true,
+        )
+
+    @Test
+    fun warmPushEndpointWaitsForManagedCredentialRedaction() {
+        UserSettings(app).unifiedPushStoreEndpointCredentials = true
+        val storage = SystemSettings(app)
+        storage.unifiedpushEndpoint = null
+        val endpoint =
+            PushEndpoint(
+                "https://push.example.com/replacement",
+                PublicKeySet("replacement-key", "replacement-auth"),
+                temporary = true,
+            )
+        withPendingPushConfiguration(
+            Bundle().apply {
+                putBoolean(
+                    UserSettingsKeys.UnifiedPush.STORE_ENDPOINT_CREDENTIALS,
+                    false,
+                )
+            },
+            deliver = {
+                UnifiedPushManager.handleNewEndpoint(app, endpoint, "default")
+            },
+            whilePending = { assertNull(storage.unifiedpushEndpoint) },
+        )
+        assertEquals(
+            UnifiedPushEndpoint.createRedactEndpoint(temporary = true),
+            storage.unifiedpushEndpoint,
+        )
+    }
+
+    @Test
+    fun warmPushUnregistrationDoesNotClearTheNewManagedInstance() {
+        UserSettings(app).unifiedPushInstance = "previous-registration"
+        val storage = SystemSettings(app)
+        val replacementEndpoint =
+            UnifiedPushEndpoint.createRedactEndpoint(temporary = false)
+        storage.unifiedpushEndpoint = replacementEndpoint
+        withPendingPushConfiguration(
+            Bundle().apply {
+                putString(UserSettingsKeys.UnifiedPush.INSTANCE, "new-registration")
+            },
+            deliver = {
+                UnifiedPushManager.handleUnregistered(app, "previous-registration")
+            },
+            whilePending = {
+                assertEquals(replacementEndpoint, storage.unifiedpushEndpoint)
+            },
+        )
+        assertEquals(replacementEndpoint, storage.unifiedpushEndpoint)
+    }
+
+    private fun withPendingPushConfiguration(
+        restrictions: Bundle,
+        deliver: suspend () -> Unit,
+        whilePending: () -> Unit,
+    ) {
+        BlockingRestrictionsShadow.onRead = { Bundle() }
+        runBlocking { store.refresh() }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            restrictions
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val callback =
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    deliver()
+                }
+            whilePending()
+            assertTrue(callback.isActive)
+            release.countDown()
+            awaitMainThreadCondition { callback.isCompleted }
+        } finally {
+            release.countDown()
+            scope.cancel()
+            runBlocking { store.awaitCurrent() }
         }
     }
 

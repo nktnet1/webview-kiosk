@@ -10,6 +10,7 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandJsonParser
@@ -226,7 +227,34 @@ object UnifiedPushManager {
 
     // ===================================================================== //
 
-    fun handleMessage(context: Context, message: PushMessage, instance: String) {
+    suspend fun handleMessage(
+        context: Context,
+        message: PushMessage,
+        instance: String,
+    ) {
+        val restrictions = ManagedRestrictions.get(context)
+        if (!restrictions.awaitCurrentForPolicy()) {
+            addDebugLog(
+                "message received (ignored)",
+                "instance: $instance\nReason:\n- managed settings are unavailable",
+            )
+            return
+        }
+        val configurationApproval = restrictions.captureConfigurationApproval()
+        fun hasCurrentConfiguration(): Boolean {
+            if (configurationApproval()) {
+                return true
+            }
+            addDebugLog(
+                "message received (ignored)",
+                "instance: $instance\nReason:\n- managed settings changed during message handling",
+            )
+            return false
+        }
+
+        if (!hasCurrentConfiguration()) {
+            return
+        }
         val userSettings = UserSettings(context)
         val contentString = message.content.toString(Charsets.UTF_8)
 
@@ -310,7 +338,7 @@ object UnifiedPushManager {
                             !matchesTargets(
                                 commandMessage.targetInstances,
                                 commandMessage.targetUsernames,
-                            )
+                            ) || !hasCurrentConfiguration()
                         ) {
                             return
                         }
@@ -330,7 +358,7 @@ object UnifiedPushManager {
                             !matchesTargets(
                                 settingsMessage.targetInstances,
                                 settingsMessage.targetUsernames,
-                            )
+                            ) || !hasCurrentConfiguration()
                         ) {
                             return
                         }
@@ -428,11 +456,14 @@ object UnifiedPushManager {
         }
     }
 
-    fun handleNewEndpoint(
+    suspend fun handleNewEndpoint(
         context: Context,
         endpoint: PushEndpoint,
         instance: String,
     ) {
+        // Unlike payloads, registration state cannot simply be discarded if
+        // a warm managed configuration read is temporarily unavailable.
+        ManagedRestrictions.get(context).awaitCurrent()
         if (!acceptsInstance(context, instance, "new endpoint")) {
             return
         }
@@ -462,7 +493,8 @@ object UnifiedPushManager {
         )
     }
 
-    fun handleUnregistered(context: Context, instance: String) {
+    suspend fun handleUnregistered(context: Context, instance: String) {
+        ManagedRestrictions.get(context).awaitCurrent()
         if (!acceptsInstance(context, instance, "unregistered")) {
             return
         }

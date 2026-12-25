@@ -1,19 +1,81 @@
 package uk.nktnet.webviewkiosk.utils
 
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
 class IntentUtilsTest {
+    @Test
+    @Config(
+        sdk =
+            [
+                Build.VERSION_CODES.LOLLIPOP,
+                Build.VERSION_CODES.LOLLIPOP_MR1,
+                Build.VERSION_CODES.M,
+                Build.VERSION_CODES.P,
+            ],
+    )
+    fun unlockedPackageLaunchWorksAcrossSupportedAndroidVersions() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager =
+            app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        shadowOf(manager).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        awaitMainThreadResult {
+            openPackageAsync(
+                app,
+                app.packageName,
+                intent = Intent(app, MainActivity::class.java),
+            )
+        }
+        val launched = shadowOf(app).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, requireNotNull(launched).flags)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test
+    @Config(
+        sdk =
+            [
+                Build.VERSION_CODES.LOLLIPOP,
+                Build.VERSION_CODES.LOLLIPOP_MR1,
+                Build.VERSION_CODES.M,
+                Build.VERSION_CODES.O_MR1,
+            ],
+    )
+    fun lockedPackageLaunchStillRequiresAndroid9() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager =
+            app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        shadowOf(manager).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        awaitMainThreadResult {
+            openPackageAsync(
+                app,
+                app.packageName,
+                intent = Intent(app, MainActivity::class.java),
+            )
+        }
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
     @Test
     fun viewAcceptsOnlyTheRegisteredBrowserAndAttachmentSchemes() {
         val webUrl = "https://example.com/path?q=1"

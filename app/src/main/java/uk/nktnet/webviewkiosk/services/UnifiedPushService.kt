@@ -19,7 +19,7 @@ class UnifiedPushService : PushService() {
     private data class PendingCallback(
         val app: Context,
         val registrationInstance: String?,
-        val action: (Context) -> Unit,
+        val action: suspend (Context) -> Unit,
     )
 
     companion object {
@@ -62,7 +62,7 @@ class UnifiedPushService : PushService() {
 
     private fun afterSettingsLoaded(
         registrationInstance: String? = null,
-        action: (Context) -> Unit,
+        action: suspend (Context) -> Unit,
     ) {
         val callback =
             PendingCallback(applicationContext, registrationInstance, action)

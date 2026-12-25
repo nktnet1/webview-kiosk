@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
@@ -120,7 +121,146 @@ private data class PackageLaunchPolicy(
     val isLocked: Boolean,
     val options: ActivityOptions?,
     val intentFlags: Int,
+    val canDispatch: () -> Boolean,
 )
+
+private enum class PackageLockMode {
+    UNLOCKED,
+    PINNED,
+    LOCKED,
+}
+
+private fun getPackageLaunchLockMode(
+    activityManager: ActivityManager,
+): PackageLockMode =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        when (activityManager.lockTaskModeState) {
+            ActivityManager.LOCK_TASK_MODE_NONE -> PackageLockMode.UNLOCKED
+            ActivityManager.LOCK_TASK_MODE_PINNED -> PackageLockMode.PINNED
+            else -> PackageLockMode.LOCKED
+        }
+    } else if (getIsLocked(activityManager)) {
+        PackageLockMode.LOCKED
+    } else {
+        PackageLockMode.UNLOCKED
+    }
+
+private suspend fun preparePackageLaunch(
+    context: Context,
+    packageName: String,
+    activityManager: ActivityManager,
+    canProceed: () -> Boolean,
+): PackageLaunchPolicy? =
+    withContext(Dispatchers.IO) {
+        if (!canProceed()) {
+            return@withContext null
+        }
+        val lockTaskMode = getPackageLaunchLockMode(activityManager)
+        val canUseLockMode = {
+            getPackageLaunchLockMode(activityManager) == lockTaskMode && canProceed()
+        }
+        if (lockTaskMode == PackageLockMode.UNLOCKED) {
+            // Ordinary launches do not need to wait behind owner policy IPC.
+            return@withContext PackageLaunchPolicy(
+                isLocked = false,
+                options = null,
+                intentFlags = Intent.FLAG_ACTIVITY_NEW_TASK,
+                canDispatch = canUseLockMode,
+            )
+        }
+        if (lockTaskMode == PackageLockMode.PINNED) {
+            ToastManager.show(
+                context,
+                context.getString(
+                    R.string.ui_cannot_launch_apps_while_screen_pinned,
+                ),
+            )
+            return@withContext null
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            ToastManager.show(
+                context,
+                context.getString(
+                    R.string
+                        .ui_error_kiosk_launch_requires_android_api_value_current,
+                    Build.VERSION_CODES.P.toString(),
+                    Build.VERSION.SDK_INT.toString(),
+                ),
+            )
+            return@withContext null
+        }
+        // Wait outside the policy mutex so a managed refresh cannot stall
+        // unrelated device-owner work.
+        val restrictions = ManagedRestrictions.get(context)
+        if (!restrictions.awaitCurrentForPolicy()) {
+            return@withContext null
+        }
+        val configurationApproval = restrictions.captureConfigurationApproval()
+        val canUsePolicy = {
+            canUseLockMode() && configurationApproval()
+        }
+        DeviceOwnerManager.withPolicy {
+            if (!canUsePolicy()) {
+                return@withPolicy null
+            }
+            val dpm =
+                context.getSystemService(Context.DEVICE_POLICY_SERVICE)
+                    as DevicePolicyManager
+            if (!dpm.isLockTaskPermitted(context.packageName)) {
+                ToastManager.show(
+                    context,
+                    context.getString(
+                        R.string
+                            .ui_error_value_must_be_lock_task_permitted_to_launch_apps,
+                        context.packageName,
+                    ),
+                )
+                return@withPolicy null
+            }
+            if (!dpm.isLockTaskPermitted(packageName)) {
+                ToastManager.show(
+                    context,
+                    context.getString(
+                        R.string
+                            .ui_error_value_is_not_lock_task_permitted_in_settings,
+                        packageName,
+                    ),
+                )
+                return@withPolicy null
+            }
+            DeviceOwnerManager.initBlocking(context.applicationContext)
+            val requiresHome =
+                DeviceOwnerManager.getCapabilities(context).lockTaskFeatures
+            val userSettings = UserSettings(context)
+            if (requiresHome && !userSettings.lockTaskFeatureHome) {
+                ToastManager.show(
+                    context,
+                    context.getString(
+                        R.string
+                            .ui_error_lock_task_feature_home_under_device_owner_is_req,
+                    ),
+                )
+                return@withPolicy null
+            }
+            val canLaunch = {
+                canUsePolicy() && (!requiresHome || userSettings.lockTaskFeatureHome)
+            }
+            if (!canLaunch()) {
+                return@withPolicy null
+            }
+            applyLockTaskFeatures(context, canLaunch)
+            if (!canLaunch()) {
+                return@withPolicy null
+            }
+            PackageLaunchPolicy(
+                isLocked = true,
+                options = ActivityOptions.makeBasic().setLockTaskEnabled(true),
+                intentFlags =
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                canDispatch = canLaunch,
+            )
+        }
+    }
 
 internal suspend fun openPackageAsync(
     context: Context,
@@ -137,95 +277,15 @@ internal suspend fun openPackageAsync(
                 (context as? MainActivity)?.isPolicyEventHost() != false
         }
         try {
+            val activityManager =
+                context.getSystemService(ACTIVITY_SERVICE) as ActivityManager
             val policy =
-                DeviceOwnerManager.withPolicy {
-                    if (!canProceed()) {
-                        return@withPolicy null
-                    }
-                    val activityManager =
-                        context.getSystemService(ACTIVITY_SERVICE) as ActivityManager
-                    val userSettings = UserSettings(context)
-                    var options: ActivityOptions? = null
-                    var intentFlags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    val isLocked = getIsLocked(activityManager)
-
-                    if (isLocked) {
-                        if (
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                                activityManager.lockTaskModeState ==
-                                    ActivityManager.LOCK_TASK_MODE_PINNED
-                        ) {
-                            ToastManager.show(
-                                context,
-                                context.getString(
-                                    R.string
-                                        .ui_cannot_launch_apps_while_screen_pinned,
-                                ),
-                            )
-                            return@withPolicy null
-                        }
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-                            ToastManager.show(
-                                context,
-                                context.getString(
-                                    R.string
-                                        .ui_error_kiosk_launch_requires_android_api_value_current,
-                                    Build.VERSION_CODES.P.toString(),
-                                    Build.VERSION.SDK_INT.toString(),
-                                ),
-                            )
-                            return@withPolicy null
-                        }
-                        val dpm =
-                            context.getSystemService(Context.DEVICE_POLICY_SERVICE)
-                                as DevicePolicyManager
-                        if (!dpm.isLockTaskPermitted(context.packageName)) {
-                            ToastManager.show(
-                                context,
-                                context.getString(
-                                    R.string
-                                        .ui_error_value_must_be_lock_task_permitted_to_launch_apps,
-                                    context.packageName,
-                                ),
-                            )
-                            return@withPolicy null
-                        }
-                        if (!dpm.isLockTaskPermitted(packageName)) {
-                            ToastManager.show(
-                                context,
-                                context.getString(
-                                    R.string
-                                        .ui_error_value_is_not_lock_task_permitted_in_settings,
-                                    packageName,
-                                ),
-                            )
-                            return@withPolicy null
-                        }
-                        DeviceOwnerManager.initBlocking(context.applicationContext)
-                        if (
-                            DeviceOwnerManager.getCapabilities(context)
-                                .lockTaskFeatures &&
-                                !userSettings.lockTaskFeatureHome
-                        ) {
-                            ToastManager.show(
-                                context,
-                                context.getString(
-                                    R.string
-                                        .ui_error_lock_task_feature_home_under_device_owner_is_req,
-                                ),
-                            )
-                            return@withPolicy null
-                        }
-                        if (!canProceed()) {
-                            return@withPolicy null
-                        }
-                        applyLockTaskFeatures(context, canProceed)
-                        options =
-                            ActivityOptions.makeBasic().setLockTaskEnabled(true)
-                        intentFlags = intentFlags or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                    }
-                    PackageLaunchPolicy(isLocked, options, intentFlags)
-                } ?: return@withContext
+                preparePackageLaunch(
+                    context,
+                    packageName,
+                    activityManager,
+                    canProceed,
+                ) ?: return@withContext
 
             if (!canProceed()) {
                 return@withContext
@@ -241,7 +301,15 @@ internal suspend fun openPackageAsync(
                     }
 
             if (launchIntent != null) {
+                // Recheck the current mode and approved settings after the
+                // worker returns and immediately before dispatch.
+                if (!policy.canDispatch()) {
+                    return@withContext
+                }
                 if (policy.isLocked) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                        return@withContext
+                    }
                     context.startForegroundService(
                         Intent(
                             context,
