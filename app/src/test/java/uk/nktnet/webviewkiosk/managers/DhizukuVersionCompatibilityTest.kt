@@ -42,7 +42,7 @@ class DhizukuVersionCompatibilityTest {
         original = DeviceOwnerManager.sharedOwnerBridge
         bridge = FakeBridge()
         DeviceOwnerManager.sharedOwnerBridge = bridge
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
     }
 
     @After
@@ -86,7 +86,7 @@ class DhizukuVersionCompatibilityTest {
             )
         bridge.available = true
         bridge.initializations = 0
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         assertEquals(
             DeviceOwnerMode.DeviceOwner,
             DeviceOwnerManager.status.value.mode,
@@ -113,7 +113,7 @@ class DhizukuVersionCompatibilityTest {
             )
             bridge.available = true
             bridge.initializations = 0
-            DeviceOwnerManager.init(app)
+            DeviceOwnerManager.initBlocking(app)
             assertEquals(DeviceOwnerMode.None, DeviceOwnerManager.status.value.mode)
             assertEquals(0, bridge.initializations)
         } finally {
@@ -129,9 +129,9 @@ class DhizukuVersionCompatibilityTest {
         shadowOf(dpm).setDeviceOwner(bridge.admin)
         bridge.available = true
         ShadowSystemClock.advanceBy(Duration.ofMillis(1))
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
         ShadowSystemClock.advanceBy(Duration.ofMillis(1100))
-        DeviceOwnerManager.init(app)
+        DeviceOwnerManager.initBlocking(app)
     }
 
     private inner class FakeBridge : DeviceOwnerManager.SharedOwnerBridge {

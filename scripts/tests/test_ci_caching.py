@@ -68,7 +68,10 @@ class CiWorkflowTest(unittest.TestCase):
         self.assertNotIn("continue-on-error: true", android)
 
     def test_android_and_docs_checks_have_separate_change_scopes(self):
-        for pattern in ("app/**", "adblock/**", "gradle/**", "scripts/**"):
+        for pattern in (
+            "app/**", "adblock/**", "gradle/**", "scripts/**",
+            ".idea/inspectionProfiles/**",
+        ):
             self.assertIn(f"- '{pattern}'", TESTS)
         self.assertNotIn("- 'docs/**'", TESTS)
         for pattern in ("docs/**", ".github/workflows/docs-ci.yaml"):

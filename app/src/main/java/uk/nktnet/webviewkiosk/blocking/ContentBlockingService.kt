@@ -1,13 +1,9 @@
 package uk.nktnet.webviewkiosk.blocking
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
-import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -21,6 +17,7 @@ import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.NetworkFilterEngine
 import uk.nktnet.webviewkiosk.adblock.RuleLoadStage
 import uk.nktnet.webviewkiosk.adblock.ScriptletInjection
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 
@@ -39,6 +36,7 @@ private data class RuleLoadCompletion(
 /**
  * Serialises list compilation away from the UI and the WebView request threads. A
  * successful compilation atomically replaces the immutable Kotlin engine snapshot.
+ * The worker must execute tasks serially in submission order.
  */
 internal class ContentBlockingService(
     private val store: FilterListStore,
@@ -47,6 +45,7 @@ internal class ContentBlockingService(
 ) {
     private val generation = AtomicLong(0)
     private var started = false
+    private var clearRequired = false
     private var settingsBinding: AutoCloseable? = null
 
     private val _enabled = MutableStateFlow(true)
@@ -97,23 +96,15 @@ internal class ContentBlockingService(
                 setEnabled(settings.enableContentBlocking)
             }
         }
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    setEnabled(settings.enableContentBlocking)
-                }
-            }
         preferences.registerOnSharedPreferenceChangeListener(listener)
-        ContextCompat.registerReceiver(
-            application,
-            receiver,
-            IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
-            ContextCompat.RECEIVER_EXPORTED,
-        )
+        val restrictionBinding =
+            ManagedRestrictions.get(application).observeChanges {
+                setEnabled(settings.enableContentBlocking)
+            }
         setEnabled(settings.enableContentBlocking)
         val binding = AutoCloseable {
             preferences.unregisterOnSharedPreferenceChangeListener(listener)
-            application.unregisterReceiver(receiver)
+            restrictionBinding.close()
             settingsBinding = null
         }
         settingsBinding = binding
@@ -174,6 +165,7 @@ internal class ContentBlockingService(
         val revision = generation.incrementAndGet()
         if (!_enabled.value) {
             ready = false
+            releaseDisabledSnapshot()
             _scriptletInjection.value = null
             _status.value = BlockingStatus.DISABLED
             _loadStage.value = null
@@ -183,6 +175,7 @@ internal class ContentBlockingService(
             completedLoad.value = RuleLoadCompletion(revision)
             return revision
         }
+        clearRequired = true
         _loadStage.value = RuleLoadStage.READING_LISTS
         _status.value = BlockingStatus.LOADING
         try {
@@ -256,6 +249,37 @@ internal class ContentBlockingService(
             reportError(revision, e)
         }
         return revision
+    }
+
+    /** Called under the service lock, before any subsequent enabled reload. */
+    private fun releaseDisabledSnapshot() {
+        if (!clearRequired) {
+            // Disabled startup and disabled list edits need no loader thread.
+            return
+        }
+        clearRequired = false
+        try {
+            // The previous compilation may still publish an engine snapshot.
+            // Clear after it, but before any compilation queued by re-enabling.
+            // Do not wait for this cleanup before releasing WebView navigation.
+            worker.execute {
+                try {
+                    engine.clear()
+                } catch (error: Exception) {
+                    reportClearFailure(error)
+                } catch (error: LinkageError) {
+                    reportClearFailure(error)
+                }
+            }
+        } catch (error: Exception) {
+            reportClearFailure(error)
+        }
+    }
+
+    @Synchronized
+    private fun reportClearFailure(error: Throwable) {
+        clearRequired = true
+        Log.w(TAG, "Failed to release disabled content-blocking rules", error)
     }
 
     @Synchronized

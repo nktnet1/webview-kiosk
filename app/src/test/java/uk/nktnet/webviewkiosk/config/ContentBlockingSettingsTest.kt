@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.config
 
 import android.content.Context
@@ -50,7 +48,7 @@ class ContentBlockingSettingsTest {
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         settings = UserSettings(context)
         okhttp3.OkHttp.initialize(context)
     }
@@ -81,7 +79,7 @@ class ContentBlockingSettingsTest {
         for (managed in listOf(true, false)) {
             preferences.edit().putBoolean(key, !managed).commit()
             shadowOf(restrictions)
-                .setApplicationRestrictions(
+                .publishRestrictions(
                     Bundle().apply { putBoolean(key, managed) },
                 )
             assertTrue(settings.isRestricted(key))
@@ -94,7 +92,7 @@ class ContentBlockingSettingsTest {
             assertEquals(managed, settings.exportJson().getBoolean(key))
             assertEquals(!managed, preferences.getBoolean(key, managed))
 
-            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictions(Bundle())
             assertFalse(settings.isRestricted(key))
             assertEquals(!managed, settings.enableContentBlocking)
         }
@@ -133,7 +131,7 @@ class ContentBlockingSettingsTest {
             )
 
             settings.enableContentBlocking = false
-            shadowOf(Looper.getMainLooper()).idle()
+            awaitMainThreadCondition { !service.enabled.value }
             assertFalse(service.enabled.value)
             assertEquals(BlockingStatus.DISABLED, service.status.value)
             assertFalse(service.hasActiveRules)
@@ -169,7 +167,12 @@ class ContentBlockingSettingsTest {
             context.sendBroadcast(
                 Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
             )
-            shadowOf(Looper.getMainLooper()).idle()
+            // The broadcast schedules the managed-configuration read on IO.
+            // Wait for the new policy to reach the running blocker.
+            awaitMainThreadCondition {
+                !service.enabled.value &&
+                    service.status.value == BlockingStatus.DISABLED
+            }
             assertFalse(service.enabled.value)
             assertEquals(BlockingStatus.DISABLED, service.status.value)
             assertFalse(service.hasActiveRules)
@@ -178,7 +181,10 @@ class ContentBlockingSettingsTest {
             context.sendBroadcast(
                 Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
             )
-            shadowOf(Looper.getMainLooper()).idle()
+            awaitMainThreadCondition {
+                service.enabled.value &&
+                    service.status.value == BlockingStatus.ACTIVE
+            }
             assertTrue(service.enabled.value)
             assertEquals(BlockingStatus.ACTIVE, service.status.value)
             assertTrue(service.hasActiveRules)

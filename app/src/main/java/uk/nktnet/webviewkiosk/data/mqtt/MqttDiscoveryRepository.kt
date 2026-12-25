@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.data.mqtt
 
 import android.annotation.SuppressLint
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,6 +19,7 @@ internal class MqttDiscoveryRepository(
     databaseFactory: () -> WebviewKioskDatabase,
 ) {
     private val mutex = Mutex()
+    private var acceptingOperations = true
     private val storage by lazy {
         MqttDiscoveryStorage(databaseFactory()).apply {
             initialise(
@@ -35,7 +37,7 @@ internal class MqttDiscoveryRepository(
     ): T? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                if (!isActive()) {
+                if (!acceptingOperations || !isActive()) {
                     null
                 } else {
                     val store = storage
@@ -69,6 +71,15 @@ internal class MqttDiscoveryRepository(
 
     suspend fun remove(brokerKey: String, topic: String, isActive: () -> Boolean) {
         execute(isActive) { remove(brokerKey, topic) }
+    }
+
+    // Wait for an in-flight transaction and reject late callbacks before the
+    // Robolectric application closes its database.
+    @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+    suspend fun retireForTest() {
+        mutex.withLock {
+            acceptingOperations = false
+        }
     }
 
     companion object {

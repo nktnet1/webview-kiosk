@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.ui.components.auth
 
 import android.app.KeyguardManager
@@ -65,7 +63,9 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.AuthenticationSession
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
@@ -330,7 +330,7 @@ class RequireAuthWrapperTest {
                 as RestrictionsManager
         val key = UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, "OFF") })
+            .publishRestrictions(Bundle().apply { putString(key, "OFF") })
         owner.registry.currentState = Lifecycle.State.RESUMED
         composeWrapper()
         assertEquals(1, protectedMounts)
@@ -341,9 +341,10 @@ class RequireAuthWrapperTest {
         activity.sendBroadcast(
             Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
         )
-        shadowOf(Looper.getMainLooper()).idle()
-        pumpFrames()
-
+        awaitMainThreadCondition {
+            pumpFrames()
+            prompts.isNotEmpty()
+        }
         assertLoading()
         assertEquals(1, protectedDisposals)
         assertEquals(1, prompts.size)

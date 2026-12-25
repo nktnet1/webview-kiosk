@@ -1,6 +1,7 @@
 package uk.nktnet.webviewkiosk.managers
 
 import android.os.Looper
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -12,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,7 +34,7 @@ class RemoteMessageDispatchTest {
         val unregister =
             RemoteMessageManager.registerWebViewCommandHandler(
                 canHandle = { true },
-                handle = { command ->
+                handle = { command, _ ->
                     if (command.messageId == "first") {
                         firstStarted.complete(Unit)
                         finishFirst.await()
@@ -83,7 +85,7 @@ class RemoteMessageDispatchTest {
         val unregister =
             RemoteMessageManager.registerWebViewCommandHandler(
                 canHandle = { true },
-                handle = { command ->
+                handle = { command, _ ->
                     if (command.messageId == "broken") {
                         throw IllegalStateException("simulated failure")
                     }
@@ -131,15 +133,17 @@ class RemoteMessageDispatchTest {
         val unregisterFirst =
             RemoteMessageManager.registerWebViewCommandHandler(
                 canHandle = { firstIsActive },
-                handle = {
-                    handledBy.add("first:${it.messageId}")
+                handle = { command, _ ->
+                    handledBy.add("first:${command.messageId}")
                     firstIsActive = false
                 },
             )
         val unregisterSecond =
             RemoteMessageManager.registerWebViewCommandHandler(
                 canHandle = { true },
-                handle = { handledBy.add("second:${it.messageId}") },
+                handle = { command, _ ->
+                    handledBy.add("second:${command.messageId}")
+                },
             )
         val collector =
             launch(Dispatchers.Unconfined) {
@@ -173,12 +177,12 @@ class RemoteMessageDispatchTest {
                 canHandle = {
                     throw IllegalStateException("old screen unavailable")
                 },
-                handle = { events.add("stale:${it.messageId}") },
+                handle = { command, _ -> events.add("stale:${command.messageId}") },
             )
         val unregisterActive =
             RemoteMessageManager.registerWebViewCommandHandler(
                 canHandle = { true },
-                handle = { events.add("active:${it.messageId}") },
+                handle = { command, _ -> events.add("active:${command.messageId}") },
             )
         val collector =
             launch(Dispatchers.Unconfined) {
@@ -220,12 +224,16 @@ class RemoteMessageDispatchTest {
                         unregisterOld?.invoke()
                         true
                     },
-                    handle = { events.add("retired:${it.messageId}") },
+                    handle = { command, _ ->
+                        events.add("retired:${command.messageId}")
+                    },
                 )
             val unregisterActive =
                 RemoteMessageManager.registerWebViewCommandHandler(
                     canHandle = { true },
-                    handle = { events.add("active:${it.messageId}") },
+                    handle = { command, _ ->
+                        events.add("active:${command.messageId}")
+                    },
                 )
             val collector =
                 launch(Dispatchers.Unconfined) {
@@ -337,7 +345,7 @@ class RemoteMessageDispatchTest {
             val unregister =
                 RemoteMessageManager.registerWebViewCommandHandler(
                     canHandle = { true },
-                    handle = { command ->
+                    handle = { command, _ ->
                         if (command.messageId == "broken") {
                             throw IllegalStateException("screen crashed")
                         }
@@ -386,11 +394,13 @@ class RemoteMessageDispatchTest {
             var mqttAllowed = true
             val unregister =
                 RemoteMessageManager.registerWebViewCommandHandler({ true }) {
-                    if (it.messageId == "blocker") {
+                    command,
+                    _ ->
+                    if (command.messageId == "blocker") {
                         started.complete(Unit)
                         finish.await()
                     }
-                    handled.add(it.messageId)
+                    handled.add(command.messageId)
                 }
             val observed = mutableListOf<String?>()
             val collector =
@@ -425,6 +435,42 @@ class RemoteMessageDispatchTest {
                 collector.cancel()
             }
         }
+
+    @Test
+    fun dispatchApprovalRechecksSourceAndHandlerAfterSuspension() = runBlocking {
+        val sourceAllowed = AtomicBoolean(true)
+        val started = CompletableDeferred<() -> Boolean>()
+        val finish = CompletableDeferred<Unit>()
+        val completed = CompletableDeferred<Boolean>()
+        val unregister =
+            RemoteMessageManager.registerWebViewCommandHandler({ true }) {
+                _,
+                canDispatch ->
+                started.complete(canDispatch)
+                finish.await()
+                completed.complete(canDispatch())
+            }
+        try {
+            RemoteMessageManager.emitCommand(
+                InboundGoBackCommand(messageId = "suspending", interact = false),
+                Source.MQTT,
+                canDispatch = sourceAllowed::get,
+            )
+            awaitDispatch(started)
+            val approval = started.await()
+            sourceAllowed.set(false)
+            assertFalse(approval())
+            sourceAllowed.set(true)
+            unregister()
+            assertFalse(approval())
+            finish.complete(Unit)
+            awaitDispatch(completed)
+            assertFalse(completed.await())
+        } finally {
+            finish.complete(Unit)
+            unregister()
+        }
+    }
 
     private suspend fun awaitDispatch(collector: Job) {
         withTimeout(5.seconds) {

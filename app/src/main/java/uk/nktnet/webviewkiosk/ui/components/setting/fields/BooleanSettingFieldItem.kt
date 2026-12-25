@@ -17,6 +17,7 @@ fun BooleanSettingFieldItem(
     itemText: (@Composable (Boolean) -> String)? = null,
     extraContent: (@Composable ((setValue: (Boolean) -> Unit) -> Unit))? = null,
     extraContentForValue: (@Composable (Boolean) -> Unit)? = null,
+    requestSaveApproval: ((Boolean, () -> Unit) -> Unit)? = null,
 ) {
     val resolvedItemText: @Composable (Boolean) -> String =
         itemText
@@ -38,6 +39,7 @@ fun BooleanSettingFieldItem(
         restricted = restricted,
         disabledReason = disabledReason,
         onSave = onSave,
+        requestSaveApproval = requestSaveApproval,
         itemText = resolvedItemText,
         extraContent = extraContent,
         extraContentForValue = extraContentForValue,

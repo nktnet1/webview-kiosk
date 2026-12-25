@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +49,11 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeDialog as Dialog
-import uk.nktnet.webviewkiosk.utils.updateDeviceSettings
+import uk.nktnet.webviewkiosk.utils.applyLockTaskFeatures
+import uk.nktnet.webviewkiosk.utils.updateLocalDeviceSettings
 
 private const val MAX_IMPORT_FILE_BYTES = 1024 * 1024
 
@@ -95,6 +99,7 @@ fun ImportSettingsDialog(
     val userSettings = remember { UserSettings(context) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+    val activityScope = LocalLifecycleOwner.current.lifecycleScope
 
     var importError by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
@@ -122,7 +127,10 @@ fun ImportSettingsDialog(
                 userSettings.importJson(text)
             }
         if (success) {
-            updateDeviceSettings(context)
+            updateLocalDeviceSettings(context)
+            activityScope.launch {
+                DeviceOwnerManager.withPolicy { applyLockTaskFeatures(context) }
+            }
             ToastManager.show(
                 context,
                 context.getString(R.string.ui_imported_settings_successfully),

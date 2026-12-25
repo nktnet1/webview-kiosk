@@ -2,13 +2,7 @@ package uk.nktnet.webviewkiosk.managers
 
 import android.content.Context
 import android.util.Log
-import java.util.ArrayDeque
 import java.util.Date
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
@@ -16,6 +10,7 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandJsonParser
@@ -36,31 +31,18 @@ data class UnifiedPushLogEntry(
 )
 
 object UnifiedPushManager {
-    private val scope = CoroutineScope(Dispatchers.Default)
-    private val logHistory = ArrayDeque<UnifiedPushLogEntry>(100)
-    val debugLog: SharedFlow<UnifiedPushLogEntry>
-        field = MutableSharedFlow<UnifiedPushLogEntry>(extraBufferCapacity = 100)
+    private val logHistory = DebugLogBuffer<UnifiedPushLogEntry>()
+    val debugLogs = logHistory.entries
 
     fun addDebugLog(tag: String, message: String? = null) {
-        val logEntry = UnifiedPushLogEntry(Date(), tag, message)
-        synchronized(logHistory) {
-            if (logHistory.size >= 100) {
-                logHistory.removeFirst()
-            }
-            logHistory.addLast(logEntry)
-        }
-        scope.launch {
-            debugLog.emit(logEntry)
-        }
+        logHistory.append(UnifiedPushLogEntry(Date(), tag, message))
     }
 
     val debugLogHistory: List<UnifiedPushLogEntry>
-        get() = synchronized(logHistory) { logHistory.toList() }
+        get() = debugLogs.value
 
     fun clearLogs() {
-        synchronized(logHistory) {
-            logHistory.clear()
-        }
+        logHistory.clear()
     }
 
     fun getSavedDistributor(context: Context): String? {
@@ -197,13 +179,18 @@ object UnifiedPushManager {
         }
     }
 
-    fun getInstance(context: Context): String {
-        val userSettings = UserSettings(context)
-        val systemSettings = SystemSettings(context)
+    fun getInstance(context: Context): String =
+        getInstance(UserSettings(context), SystemSettings(context))
+
+    private fun getInstance(
+        userSettings: UserSettings,
+        systemSettings: SystemSettings,
+    ): String {
+        val configuredInstance = userSettings.unifiedPushInstance
         val instance =
-            if (userSettings.unifiedPushInstance.isNotEmpty()) {
+            if (configuredInstance.isNotEmpty()) {
                 replaceVariables(
-                    userSettings.unifiedPushInstance,
+                    configuredInstance,
                     mapOf(
                         UnifiedPushVariableName.APP_INSTANCE_ID.name to
                             systemSettings.appInstanceId,
@@ -240,7 +227,34 @@ object UnifiedPushManager {
 
     // ===================================================================== //
 
-    fun handleMessage(context: Context, message: PushMessage, instance: String) {
+    suspend fun handleMessage(
+        context: Context,
+        message: PushMessage,
+        instance: String,
+    ) {
+        val restrictions = ManagedRestrictions.get(context)
+        if (!restrictions.awaitCurrentForPolicy()) {
+            addDebugLog(
+                "message received (ignored)",
+                "instance: $instance\nReason:\n- managed settings are unavailable",
+            )
+            return
+        }
+        val configurationApproval = restrictions.captureConfigurationApproval()
+        fun hasCurrentConfiguration(): Boolean {
+            if (configurationApproval()) {
+                return true
+            }
+            addDebugLog(
+                "message received (ignored)",
+                "instance: $instance\nReason:\n- managed settings changed during message handling",
+            )
+            return false
+        }
+
+        if (!hasCurrentConfiguration()) {
+            return
+        }
         val userSettings = UserSettings(context)
         val contentString = message.content.toString(Charsets.UTF_8)
 
@@ -324,11 +338,16 @@ object UnifiedPushManager {
                             !matchesTargets(
                                 commandMessage.targetInstances,
                                 commandMessage.targetUsernames,
-                            )
+                            ) || !hasCurrentConfiguration()
                         ) {
                             return
                         }
-                        handleCommand(context, commandMessage, instance)
+                        handleCommand(
+                            context,
+                            commandMessage,
+                            instance,
+                            message.decrypted,
+                        )
                     }
                     "settings" -> {
                         val settingsMessage =
@@ -339,7 +358,7 @@ object UnifiedPushManager {
                             !matchesTargets(
                                 settingsMessage.targetInstances,
                                 settingsMessage.targetUsernames,
-                            )
+                            ) || !hasCurrentConfiguration()
                         ) {
                             return
                         }
@@ -402,12 +421,29 @@ object UnifiedPushManager {
         context: Context,
         command: InboundCommandMessage,
         instance: String,
+        decrypted: Boolean,
     ) {
         val appContext = context.applicationContext
+        val userSettings = UserSettings(appContext)
+        val systemSettings = SystemSettings(appContext)
+        val targetInstances = command.targetInstances
+        val targetUsernames = command.targetUsernames
+        val canDispatch = {
+            userSettings.unifiedPushEnabled &&
+                instance == getInstance(userSettings, systemSettings) &&
+                (decrypted || userSettings.unifiedPushProcessUnencryptedMessages) &&
+                (targetInstances.isNullOrEmpty() ||
+                    systemSettings.appInstanceId in targetInstances) &&
+                (targetUsernames.isNullOrEmpty() ||
+                    userSettings.mqttUsername in targetUsernames)
+        }
+        // Native policy work and WebView dispatch may finish after the registration
+        // or its acceptance rules have changed.
         RemoteMessageManager.emitCommand(
             command,
             RemoteMessageManager.RemoteMessage.Source.UNIFIEDPUSH,
             appContext,
+            canDispatch = canDispatch,
         ) { e ->
             addDebugLog(
                 "command handler error",
@@ -420,11 +456,14 @@ object UnifiedPushManager {
         }
     }
 
-    fun handleNewEndpoint(
+    suspend fun handleNewEndpoint(
         context: Context,
         endpoint: PushEndpoint,
         instance: String,
     ) {
+        // Unlike payloads, registration state cannot simply be discarded if
+        // a warm managed configuration read is temporarily unavailable.
+        ManagedRestrictions.get(context).awaitCurrent()
         if (!acceptsInstance(context, instance, "new endpoint")) {
             return
         }
@@ -454,7 +493,8 @@ object UnifiedPushManager {
         )
     }
 
-    fun handleUnregistered(context: Context, instance: String) {
+    suspend fun handleUnregistered(context: Context, instance: String) {
+        ManagedRestrictions.get(context).awaitCurrent()
         if (!acceptsInstance(context, instance, "unregistered")) {
             return
         }

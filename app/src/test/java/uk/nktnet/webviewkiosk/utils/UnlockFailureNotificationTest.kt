@@ -25,6 +25,7 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.states.WaitingForUnlockStateSingleton
@@ -66,7 +67,7 @@ class UnlockFailureNotificationTest {
         activity = controller.get()
         UserSettings(activity).unlockAuthRequirement =
             UnlockAuthRequirementOption.OFF
-        DeviceOwnerManager.init(activity)
+        DeviceOwnerManager.initBlocking(activity)
         observationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             WaitingForUnlockStateSingleton.unlockSuccess.collect {
                 unlockNotifications++
@@ -84,7 +85,7 @@ class UnlockFailureNotificationTest {
     fun rejectedUnlockDoesNotPublishSuccess() {
         activity.denyUnlock = true
 
-        unlockWithAuthIfRequired(activity)
+        awaitMainThreadResult { unlockWithAuthIfRequiredAsync(activity) }
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(1, activity.stopAttempts)
@@ -101,7 +102,7 @@ class UnlockFailureNotificationTest {
         )
         try {
             activity.denyUnlock = true
-            unlockWithAuthIfRequired(activity)
+            awaitMainThreadResult { unlockWithAuthIfRequiredAsync(activity) }
             shadowOf(Looper.getMainLooper()).idle()
 
             assertEquals(1, activity.stopAttempts)
@@ -117,7 +118,7 @@ class UnlockFailureNotificationTest {
 
     @Test
     fun successfulUnlockPublishesExactlyOneSuccess() {
-        unlockWithAuthIfRequired(activity)
+        awaitMainThreadResult { unlockWithAuthIfRequiredAsync(activity) }
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(1, activity.stopAttempts)
@@ -127,12 +128,12 @@ class UnlockFailureNotificationTest {
     @Test
     fun deniedAttemptCanBeRetriedWithoutAnObsoleteSuccess() {
         activity.denyUnlock = true
-        unlockWithAuthIfRequired(activity)
+        awaitMainThreadResult { unlockWithAuthIfRequiredAsync(activity) }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0, unlockNotifications)
 
         activity.denyUnlock = false
-        unlockWithAuthIfRequired(activity)
+        awaitMainThreadResult { unlockWithAuthIfRequiredAsync(activity) }
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(2, activity.stopAttempts)

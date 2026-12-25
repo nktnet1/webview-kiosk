@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.ui.screens
 
 import android.app.ActivityManager
@@ -43,6 +41,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
+import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.utils.BaseJson
 import uk.nktnet.webviewkiosk.utils.getSystemInfo
@@ -81,10 +80,11 @@ class SettingsAboutScreenTest {
         view.setContent {
             MaterialTheme { SettingsAboutScreen(NavController(activity)) }
         }
-        repeat(8) { frame ->
+        var frame = 0L
+        awaitMainThreadCondition {
             Snapshot.sendApplyNotifications()
             shadowOf(Looper.getMainLooper()).idle()
-            clock.sendFrame((frame + 1) * 16_000_000L)
+            clock.sendFrame(++frame * 16_000_000L)
             shadowOf(Looper.getMainLooper()).idle()
             view.measure(
                 View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
@@ -94,6 +94,7 @@ class SettingsAboutScreenTest {
             roots
                 .filter { it.view.isAttachedToWindow }
                 .forEach { it.measureAndLayoutForTest() }
+            nodes().any { message(R.string.about_section_management) in text(it) }
         }
     }
 

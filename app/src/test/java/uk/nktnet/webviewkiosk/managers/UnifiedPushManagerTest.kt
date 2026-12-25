@@ -161,6 +161,47 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    fun queuedCommandCannotExecuteAfterUnifiedPushIsDisabled() {
+        val observed = dispatchCommands {
+            send(commandPayload())
+            userSettings.unifiedPushEnabled = false
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedCommandCannotExecuteForAReplacedRegistration() {
+        val observed = dispatchCommands {
+            send(commandPayload())
+            userSettings.unifiedPushInstance = "replacement-registration"
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedPlaintextCommandCannotExecuteAfterOptInIsRevoked() {
+        userSettings.unifiedPushProcessUnencryptedMessages = true
+        val observed = dispatchCommands {
+            send(commandPayload(), decrypted = false)
+            userSettings.unifiedPushProcessUnencryptedMessages = false
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedCommandCannotExecuteForAChangedTargetUsername() {
+        val observed = dispatchCommands {
+            send(commandPayload(usernames = listOf("operator")))
+            userSettings.mqttUsername = "replacement-operator"
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
     fun staleCommandCannotExecuteEvenWhenPayloadTargetsMatch() {
         val observed = dispatchCommands {
             send(
@@ -412,14 +453,14 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun staleEndpointCannotReplaceCurrentEndpointCredentials() {
+    fun staleEndpointCannotReplaceCurrentEndpointCredentials() = runBlocking {
         UnifiedPushManager.handleNewEndpoint(context, endpoint(), "old-registration")
 
         assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
     }
 
     @Test
-    fun staleUnregistrationCannotEraseCurrentEndpointCredentials() {
+    fun staleUnregistrationCannotEraseCurrentEndpointCredentials() = runBlocking {
         UnifiedPushManager.handleUnregistered(context, "old-registration")
 
         assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
@@ -473,22 +514,27 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun currentEndpointStoresCredentialsAndTemporaryStatusWhenAllowed() {
-        UnifiedPushManager.handleNewEndpoint(context, endpoint(), currentInstance)
+    fun currentEndpointStoresCredentialsAndTemporaryStatusWhenAllowed() =
+        runBlocking {
+            UnifiedPushManager.handleNewEndpoint(
+                context,
+                endpoint(),
+                currentInstance,
+            )
 
-        assertEquals(
-            UnifiedPushEndpoint(
-                UnifiedPushPublicKeySet("new-auth", "new-public-key"),
-                "https://push.example.com/new",
-                temporary = true,
-                redacted = false,
-            ),
-            settings.unifiedpushEndpoint,
-        )
-    }
+            assertEquals(
+                UnifiedPushEndpoint(
+                    UnifiedPushPublicKeySet("new-auth", "new-public-key"),
+                    "https://push.example.com/new",
+                    temporary = true,
+                    redacted = false,
+                ),
+                settings.unifiedpushEndpoint,
+            )
+        }
 
     @Test
-    fun currentEndpointRedactsCredentialsWhenStorageIsDisabled() {
+    fun currentEndpointRedactsCredentialsWhenStorageIsDisabled() = runBlocking {
         userSettings.unifiedPushStoreEndpointCredentials = false
         UnifiedPushManager.handleNewEndpoint(context, endpoint(), currentInstance)
 
@@ -504,12 +550,13 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun currentUnregistrationClearsCredentialsEvenAfterMessagesAreDisabled() {
-        userSettings.unifiedPushEnabled = false
-        UnifiedPushManager.handleUnregistered(context, currentInstance)
+    fun currentUnregistrationClearsCredentialsEvenAfterMessagesAreDisabled() =
+        runBlocking {
+            userSettings.unifiedPushEnabled = false
+            UnifiedPushManager.handleUnregistered(context, currentInstance)
 
-        assertNull(settings.unifiedpushEndpoint)
-    }
+            assertNull(settings.unifiedpushEndpoint)
+        }
 
     @Test
     fun emptyConfiguredInstanceUsesTheConnectorDefault() {
@@ -553,12 +600,13 @@ class UnifiedPushManagerTest {
         payload: String,
         decrypted: Boolean = true,
         instance: String = currentInstance,
-    ) =
+    ) = runBlocking {
         UnifiedPushManager.handleMessage(
             context,
             PushMessage(payload.toByteArray(Charsets.UTF_8), decrypted),
             instance,
         )
+    }
 
     private fun commandPayload(
         instances: List<String>? = null,

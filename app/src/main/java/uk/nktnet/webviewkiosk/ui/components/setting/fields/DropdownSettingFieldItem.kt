@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +48,7 @@ fun <T> DropdownSettingFieldItem(
     var value by remember { mutableStateOf(initialValue) }
     var draftValue by remember { mutableStateOf(initialValue) }
     var draftError by remember { mutableStateOf(false) }
+    var approvalGeneration by remember { mutableLongStateOf(0L) }
 
     GenericSettingFieldItem(
         settingKey = settingKey,
@@ -57,6 +59,7 @@ fun <T> DropdownSettingFieldItem(
         onClick = {
             draftValue = value
             draftError = !validator(value)
+            approvalGeneration++
             showDialog = true
         },
     ) {
@@ -73,6 +76,7 @@ fun <T> DropdownSettingFieldItem(
             title = label,
             infoText = infoText,
             onDismiss = {
+                approvalGeneration++
                 onDialogDismiss()
                 showDialog = false
             },
@@ -82,8 +86,14 @@ fun <T> DropdownSettingFieldItem(
             onSave = {
                 if (canEdit && !draftError) {
                     val requestedValue = draftValue
+                    val generation = ++approvalGeneration
                     val approve = {
-                        if (AuthenticationManager.canSaveSettings(userSettings)) {
+                        if (
+                            showDialog &&
+                                generation == approvalGeneration &&
+                                draftValue == requestedValue &&
+                                AuthenticationManager.canSaveSettings(userSettings)
+                        ) {
                             value = requestedValue
                             onSave(requestedValue)
                             showDialog = false

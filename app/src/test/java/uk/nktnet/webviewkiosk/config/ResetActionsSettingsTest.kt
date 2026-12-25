@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.config
 
 import android.content.Context
@@ -39,7 +37,7 @@ class ResetActionsSettingsTest {
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         settings = UserSettings(context)
     }
 
@@ -123,7 +121,7 @@ class ResetActionsSettingsTest {
     fun managedSelectionOverridesLocalAndRejectsWrites() {
         settings.resetActions = listOf(ResetActionOption.CACHE)
         shadowOf(restrictions)
-            .setApplicationRestrictions(
+            .publishRestrictions(
                 Bundle().apply {
                     putStringArray(key, arrayOf("HISTORY", "COOKIES"))
                 },
@@ -139,7 +137,7 @@ class ResetActionsSettingsTest {
         )
         assertEquals(2, settings.exportJson().getJSONArray(key).length())
 
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         assertFalse(settings.isRestricted(key))
         assertEquals(listOf(ResetActionOption.CACHE), settings.resetActions)
     }

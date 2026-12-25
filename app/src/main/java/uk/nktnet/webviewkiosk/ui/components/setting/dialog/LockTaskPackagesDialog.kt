@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.AppInfo
@@ -147,6 +150,8 @@ fun RemoveLockTaskAppDialog(
     }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -188,52 +193,50 @@ fun RemoveLockTaskAppDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !editing,
                 onClick = {
-                    if (
-                        !AuthenticationManager.canSaveSettings(UserSettings(context))
-                    ) {
+                    if (editing) {
                         return@TextButton
                     }
-                    if (
-                        !DeviceOwnerManager.getCapabilities(context).lockTaskPackages
-                    ) {
-                        ToastManager.show(
-                            context,
-                            context.getString(
-                                R.string.ui_error_owner_permission_is_not_granted,
-                            ),
-                        )
-                        return@TextButton
-                    }
-
-                    try {
-                        check(
-                            DeviceOwnerManager.editLockTaskPackage(
+                    val approval =
+                        AuthenticationManager.captureSettingsWriteApproval(
+                            UserSettings(context),
+                        ) ?: return@TextButton
+                    editing = true
+                    scope.launch {
+                        try {
+                            val removed =
+                                DeviceOwnerManager.changeLockTaskPackage(
+                                    context,
+                                    removeApp.packageName,
+                                    allowed = false,
+                                    approval = approval,
+                                )
+                            if (removed) {
+                                ToastManager.show(
+                                    context,
+                                    context.getString(
+                                        R.string
+                                            .ui_value_has_been_removed_from_lock_task_packages,
+                                        removeApp.name,
+                                    ),
+                                )
+                                onConfirm(removeApp)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ToastManager.show(
                                 context,
-                                removeApp.packageName,
-                                false,
-                            ),
-                        ) {
-                            context.getString(
-                                R.string.ui_lock_task_policy_update_failed,
+                                context.getString(
+                                    R.string.ui_error_value,
+                                    e.message,
+                                ),
                             )
+                        } finally {
+                            editing = false
+                            onDismiss()
                         }
-                        ToastManager.show(
-                            context,
-                            context.getString(
-                                R.string
-                                    .ui_value_has_been_removed_from_lock_task_packages,
-                                removeApp.name,
-                            ),
-                        )
-                        onConfirm(removeApp)
-                    } catch (e: Exception) {
-                        ToastManager.show(
-                            context,
-                            context.getString(R.string.ui_error_value, e.message),
-                        )
-                    } finally {
-                        onDismiss()
                     }
                 },
             ) {
@@ -263,6 +266,8 @@ fun AddLockTaskPackagesDialog(
     }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
 
     var apps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -294,44 +299,45 @@ fun AddLockTaskPackagesDialog(
         },
         progress = progress,
         onSelectApp = { newApp ->
-            if (!AuthenticationManager.canSaveSettings(UserSettings(context))) {
+            if (editing) {
                 return@BaseAppListDialog
             }
-            if (!DeviceOwnerManager.getCapabilities(context).lockTaskPackages) {
-                ToastManager.show(
-                    context,
-                    context.getString(
-                        R.string.ui_error_owner_permission_is_not_granted,
-                    ),
-                )
-                return@BaseAppListDialog
-            }
-
-            try {
-                check(
-                    DeviceOwnerManager.editLockTaskPackage(
+            val approval =
+                AuthenticationManager.captureSettingsWriteApproval(
+                    UserSettings(context),
+                ) ?: return@BaseAppListDialog
+            editing = true
+            scope.launch {
+                try {
+                    val added =
+                        DeviceOwnerManager.changeLockTaskPackage(
+                            context,
+                            newApp.packageName,
+                            allowed = true,
+                            approval = approval,
+                        )
+                    if (added) {
+                        ToastManager.show(
+                            context,
+                            context.getString(
+                                R.string
+                                    .ui_value_has_been_added_to_lock_task_packages,
+                                newApp.name,
+                            ),
+                        )
+                        onConfirm(newApp)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ToastManager.show(
                         context,
-                        newApp.packageName,
-                        true,
-                    ),
-                ) {
-                    context.getString(R.string.ui_lock_task_policy_update_failed)
+                        context.getString(R.string.ui_error_value, e.message),
+                    )
+                } finally {
+                    editing = false
+                    onDismiss()
                 }
-                ToastManager.show(
-                    context,
-                    context.getString(
-                        R.string.ui_value_has_been_added_to_lock_task_packages,
-                        newApp.name,
-                    ),
-                )
-                onConfirm(newApp)
-            } catch (e: Exception) {
-                ToastManager.show(
-                    context,
-                    context.getString(R.string.ui_error_value, e.message),
-                )
-            } finally {
-                onDismiss()
             }
         },
         extraFilters = {

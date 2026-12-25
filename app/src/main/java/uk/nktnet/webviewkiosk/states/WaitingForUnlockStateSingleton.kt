@@ -16,9 +16,9 @@ object WaitingForUnlockStateSingleton {
         _waitingForUnlock.value = true
     }
 
-    fun stopWaiting() {
-        _waitingForUnlock.value = false
-    }
+    /** Only one activity may consume the terminal authentication result. */
+    fun consumeWaiting(): Boolean =
+        _waitingForUnlock.compareAndSet(expect = true, update = false)
 
     suspend fun emitUnlockSuccess() {
         _unlockSuccess.emit(Unit)

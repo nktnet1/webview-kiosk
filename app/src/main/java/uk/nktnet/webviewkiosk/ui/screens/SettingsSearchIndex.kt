@@ -4,6 +4,12 @@ import android.content.Context
 import androidx.annotation.StringRes
 import java.text.Normalizer
 import java.util.Locale
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.config.Screen
 
 /** Break ties in text relevance, preferring editable settings over other results. */
@@ -30,13 +36,44 @@ internal fun settingsItemTargetId(
 ): String =
     "${kind.name.lowercase(Locale.ROOT)}:${context.resources.getResourceEntryName(titleRes)}"
 
+private val combiningMarks = Regex("\\p{M}+")
+private val nonWordCharacters = Regex("[^\\p{L}\\p{N}]+")
+private val formatPlaceholders = Regex("%\\d*\\$?[a-zA-Z]")
+
 /** Treat spaces, dots, underscores, hyphens, and accents consistently. */
 internal fun normaliseSettingsSearch(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFKD)
-        .replace(Regex("\\p{M}+"), "")
+        .replace(combiningMarks, "")
         .lowercase(Locale.ROOT)
-        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .replace(nonWordCharacters, " ")
         .trim()
+
+/**
+ * A screen-scoped search session, recreated when the resource configuration changes.
+ * Build the index at most once and keep all index work off the UI thread. Waiting
+ * for an in-progress build is cancellable.
+ */
+internal class SettingsSearchSession(
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val buildIndex: () -> SettingsSearchIndex,
+) {
+    private val indexMutex = Mutex()
+    private var index: SettingsSearchIndex? = null
+
+    suspend fun search(query: String): List<SettingsSearchResult> =
+        withContext(dispatcher) {
+            val normalised = normaliseSettingsSearch(query)
+            if (normalised.isEmpty()) {
+                return@withContext emptyList()
+            }
+
+            val searchIndex = indexMutex.withLock {
+                index ?: buildIndex().also { index = it }
+            }
+            ensureActive()
+            searchIndex.searchNormalised(normalised) { ensureActive() }
+        }
+}
 
 /**
  * Localised, immutable documents contain only static resources and persisted key
@@ -51,18 +88,18 @@ internal class SettingsSearchIndex(context: Context) {
         val description: String,
         val aliases: List<String>,
         val options: String,
-    )
+    ) {
+        val direct = listOf(label, key, options, description) + aliases
+    }
 
     private val documents = buildList {
         fun text(@StringRes res: Int?): String =
             res?.let {
                     // Help can contain format placeholders. The static template is
-                    // searchable; interpolated device/user data never enters the
+                    // searchable. Interpolated device/user data never enters the
                     // index.
                     normaliseSettingsSearch(
-                        context
-                            .getString(it)
-                            .replace(Regex("%\\d*\\$?[a-zA-Z]"), " "),
+                        context.getString(it).replace(formatPlaceholders, " "),
                     )
                 }
                 .orEmpty()
@@ -143,21 +180,25 @@ internal class SettingsSearchIndex(context: Context) {
         }
     }
 
-    fun search(query: String): List<SettingsSearchResult> {
-        val normalised = normaliseSettingsSearch(query)
+    fun search(query: String): List<SettingsSearchResult> =
+        searchNormalised(normaliseSettingsSearch(query)) {}
+
+    fun searchNormalised(
+        normalised: String,
+        checkCancellation: () -> Unit,
+    ): List<SettingsSearchResult> {
         if (normalised.isEmpty()) {
             return emptyList()
         }
         val words = normalised.split(' ').distinct()
         val matches = documents.mapNotNull { doc ->
-            val direct =
-                listOf(doc.label, doc.key, doc.options, doc.description) +
-                    doc.aliases
+            checkCancellation()
             // Ancestors supply context, but must not return every child for a
             // section-only query. Page descriptions match pages, not unrelated rows.
             if (
-                !words.all { word -> (direct + doc.heading).any { word in it } } ||
-                    !words.any { word -> direct.any { word in it } }
+                !words.all { word ->
+                    word in doc.heading || doc.direct.any { word in it }
+                } || !words.any { word -> doc.direct.any { word in it } }
             ) {
                 return@mapNotNull null
             }
@@ -182,6 +223,7 @@ internal class SettingsSearchIndex(context: Context) {
                 }
             doc.result to score
         }
+        checkCancellation()
         return rankSettingsSearchMatches(matches)
     }
 }

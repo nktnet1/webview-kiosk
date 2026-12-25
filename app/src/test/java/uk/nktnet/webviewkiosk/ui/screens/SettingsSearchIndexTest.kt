@@ -10,6 +10,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.createGraph
 import java.lang.reflect.Modifier
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -29,6 +32,30 @@ import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 @Config(sdk = [Build.VERSION_CODES.P])
 class SettingsSearchIndexTest {
     private val context: Context = RuntimeEnvironment.getApplication()
+
+    @Test
+    fun sessionBuildsLazilyOffThreadAndReusesTheIndex() = runBlocking {
+        val caller = Thread.currentThread()
+        val builds = AtomicInteger()
+        val session = SettingsSearchSession {
+            assertTrue(Thread.currentThread() !== caller)
+            builds.incrementAndGet()
+            SettingsSearchIndex(context)
+        }
+
+        assertTrue(session.search(" ").isEmpty())
+        assertTrue(session.search("---_.").isEmpty())
+        assertEquals(0, builds.get())
+
+        val firstKey = UserSettingsKeys.WebBrowsing.ALLOW_PULL_TO_REFRESH
+        val secondKey = UserSettingsKeys.UnifiedPush.VAPID_PUBLIC_KEY
+        val first = async { session.search(firstKey) }
+        val second = async { session.search(secondKey) }
+
+        assertEquals(searchSettings(context, firstKey), first.await())
+        assertEquals(searchSettings(context, secondKey), second.await())
+        assertEquals(1, builds.get())
+    }
 
     @Test
     fun settingsAuthRequirementUsesOffAndRequireOptionLabels() {

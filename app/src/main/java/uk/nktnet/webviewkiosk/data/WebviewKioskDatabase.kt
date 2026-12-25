@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.data
 
 import android.annotation.SuppressLint
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -97,6 +98,19 @@ internal abstract class WebviewKioskDatabase : RoomDatabase() {
                 owner = app
             }
             return checkNotNull(instance)
+        }
+
+        // The production database remains open for the process lifetime.
+        @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+        @Synchronized
+        internal fun closeForTest(context: Context) {
+            if (owner !== context.applicationContext) {
+                return
+            }
+            val database = instance
+            instance = null
+            owner = null
+            database?.close()
         }
     }
 }

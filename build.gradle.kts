@@ -57,7 +57,8 @@ val kotlinStyleSources =
 val checkKotlinBraces =
     tasks.register<JavaExec>("checkKotlinBraces") {
         group = "verification"
-        description = "Require braces on single-line and multiline if/else branches."
+        description =
+            "Require if/else braces and reject protected members in final classes."
         classpath = kotlinBraces
         mainClass.set("io.gitlab.arturbosch.detekt.cli.Main")
         inputs.files(kotlinStyleSources)
@@ -77,7 +78,7 @@ val checkKotlinBraces =
 val checkFormatting =
     tasks.register("checkFormatting") {
         group = "verification"
-        description = "Check Kotlin formatting and require if/else braces."
+        description = "Check Kotlin formatting and style rules."
         dependsOn("spotlessCheck", checkKotlinBraces)
     }
 

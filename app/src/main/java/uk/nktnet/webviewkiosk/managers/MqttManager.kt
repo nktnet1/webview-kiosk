@@ -1,13 +1,9 @@
 package uk.nktnet.webviewkiosk.managers
 
 import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.util.Log
-import androidx.core.content.ContextCompat
 import com.hivemq.client.mqtt.MqttClient
 import com.hivemq.client.mqtt.MqttClientState
 import com.hivemq.client.mqtt.MqttWebSocketConfig
@@ -32,8 +28,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -43,6 +37,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -121,18 +116,12 @@ object MqttManager {
             }
         }
 
-    private val restrictionsReceiver =
-        object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                disconnectIfDisabled()
-            }
-        }
+    private var restrictionBinding: AutoCloseable? = null
 
     private val scope = CoroutineScope(Dispatchers.Default)
 
-    private val logHistory = ArrayDeque<MqttLogEntry>(100)
-    val debugLog: SharedFlow<MqttLogEntry>
-        field = MutableSharedFlow<MqttLogEntry>(extraBufferCapacity = 100)
+    private val logHistory = DebugLogBuffer<MqttLogEntry>()
+    val debugLogs = logHistory.entries
     private val pendingCancelConnect: AtomicBoolean = AtomicBoolean(false)
     // A reconnect can reuse the same HiveMQ client while replacing its broker
     // session.
@@ -162,20 +151,11 @@ object MqttManager {
         message: String? = null,
         messageId: String? = null,
     ) {
-        val logEntry = MqttLogEntry(Date(), tag, message, messageId)
-        synchronized(logHistory) {
-            if (logHistory.size >= 100) {
-                logHistory.removeFirst()
-            }
-            logHistory.addLast(logEntry)
-        }
-        scope.launch {
-            debugLog.emit(logEntry)
-        }
+        logHistory.append(MqttLogEntry(Date(), tag, message, messageId))
     }
 
     val debugLogHistory: List<MqttLogEntry>
-        get() = synchronized(logHistory) { logHistory.toList() }
+        get() = debugLogs.value
 
     // Keep enforcing managed and local changes when no activity is alive.
     // Called under the manager lock by updateConfig and connect.
@@ -187,12 +167,11 @@ object MqttManager {
                 return it
             }
         val settings = UserSettings(appContext)
-        ContextCompat.registerReceiver(
-            appContext,
-            restrictionsReceiver,
-            IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
-            ContextCompat.RECEIVER_EXPORTED,
-        )
+        restrictionBinding?.close()
+        restrictionBinding =
+            ManagedRestrictions.get(appContext).observeChanges {
+                disconnectIfDisabled()
+            }
         appContext
             .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
             .registerOnSharedPreferenceChangeListener(enabledListener)
@@ -1910,9 +1889,7 @@ object MqttManager {
     }
 
     fun clearLogs() {
-        synchronized(logHistory) {
-            logHistory.clear()
-        }
+        logHistory.clear()
     }
 
     fun mqttVariableReplacement(

@@ -64,6 +64,7 @@ import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantSetting
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundStatusRequest
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundScreenOffEvent
@@ -550,7 +551,6 @@ class MqttServiceConnectionTest {
         val restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        @Suppress("UsePropertyAccessSyntax")
         shadowOf(restrictions)
             .setApplicationRestrictions(
                 Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) },
@@ -564,8 +564,7 @@ class MqttServiceConnectionTest {
             awaitCondition { MqttManager.getState() == MqttClientState.DISCONNECTED }
             assertFalse(settings.mqttEnabled)
         } finally {
-            @Suppress("UsePropertyAccessSyntax")
-            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictions(Bundle())
         }
     }
 
@@ -1211,9 +1210,8 @@ class MqttServiceConnectionTest {
         val restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        @Suppress("UsePropertyAccessSyntax")
         shadowOf(restrictions)
-            .setApplicationRestrictions(
+            .publishRestrictions(
                 Bundle().apply { putInt("device.brightness", 19) },
             )
         try {
@@ -1237,8 +1235,7 @@ class MqttServiceConnectionTest {
             shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
             assertEquals(19, settings.brightness)
         } finally {
-            @Suppress("UsePropertyAccessSyntax")
-            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictions(Bundle())
         }
     }
 

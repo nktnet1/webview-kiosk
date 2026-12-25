@@ -29,6 +29,8 @@ import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.states.LockStateSingleton
 import uk.nktnet.webviewkiosk.utils.tryLockTask
@@ -115,6 +117,7 @@ class Android6KioskLifecycleTest {
         setSdk(Build.VERSION_CODES.P)
         settings.lockOnLaunch = true
         val controller = mainActivity().start()
+        awaitOwnerPreparation(controller.get())
 
         assertFalse(shadowLockTaskStarted(controller.get()))
         controller.get().onWindowFocusChanged(true)
@@ -124,6 +127,7 @@ class Android6KioskLifecycleTest {
         )
 
         controller.resume()
+        awaitMainThreadCondition { shadowLockTaskStarted(controller.get()) }
         assertTrue(shadowLockTaskStarted(controller.get()))
     }
 
@@ -132,12 +136,14 @@ class Android6KioskLifecycleTest {
         setSdk(Build.VERSION_CODES.P)
         settings.lockOnLaunch = true
         val controller = mainActivity().start().resume()
+        awaitOwnerPreparation(controller.get())
 
         assertFalse(
             "must not lock before focus",
             shadowLockTaskStarted(controller.get()),
         )
         controller.get().onWindowFocusChanged(true)
+        awaitMainThreadCondition { shadowLockTaskStarted(controller.get()) }
         assertTrue(shadowLockTaskStarted(controller.get()))
 
         controller.get().onWindowFocusChanged(false)
@@ -157,6 +163,7 @@ class Android6KioskLifecycleTest {
     @Test
     fun launcherDoesNotRedirectWhenLockOnLaunchIsDisabled() {
         val controller = mainActivity(launcherIntent()).start().resume()
+        awaitOwnerPreparation(controller.get())
 
         assertNull(shadowOf(controller.get()).nextStartedActivity)
         assertTrue(controller.get().isApplicationEventHost())
@@ -204,7 +211,7 @@ class Android6KioskLifecycleTest {
     @Test
     fun explicitLockOnRoutingActivityTargetsThePrivateTask() {
         val controller = mainActivity(launcherIntent()).start().resume()
-        assertTrue(tryLockTask(controller.get()))
+        assertTrue(awaitMainThreadResult { tryLockTask(controller.get()) })
 
         assertPrivateTaskIntent(
             controller.get(),
@@ -216,7 +223,7 @@ class Android6KioskLifecycleTest {
     @Test
     fun explicitLockOnHomeActivityUsesThePrivateTaskOnAndroid6() {
         val controller = homeActivity(homeIntent()).start()
-        assertTrue(tryLockTask(controller.get()))
+        assertTrue(awaitMainThreadResult { tryLockTask(controller.get()) })
         assertPrivateTaskIntent(
             controller.get(),
             fromHome = false,
@@ -233,7 +240,7 @@ class Android6KioskLifecycleTest {
 
         val launcher = mainActivity(launcherIntent()).start().resume()
         val launcherTask = trackTaskForRecents(launcher.get())
-        assertTrue(tryLockTask(launcher.get()))
+        assertTrue(awaitMainThreadResult { tryLockTask(launcher.get()) })
         assertPrivateTaskIntent(
             launcher.get(),
             fromHome = false,
@@ -307,6 +314,7 @@ class Android6KioskLifecycleTest {
         )
 
         controller.pause().stop().start().resume()
+        awaitOwnerPreparation(controller.get())
         assertNull(shadowOf(controller.get()).nextStartedActivity)
     }
 
@@ -322,6 +330,7 @@ class Android6KioskLifecycleTest {
         assertFalse(
             controller.get().intent.hasExtra(Constants.INTENT_ANDROID6_LOCK_TASK),
         )
+        awaitMainThreadCondition { shadowLockTaskStarted(controller.get()) }
         assertTrue(shadowLockTaskStarted(controller.get()))
         controller
             .get()
@@ -330,6 +339,7 @@ class Android6KioskLifecycleTest {
         assertFalse(shadowLockTaskStarted(controller.get()))
         assertNull(shadowOf(controller.get()).nextStartedActivity)
         controller.pause().stop().start().resume()
+        awaitOwnerPreparation(controller.get())
         assertFalse(
             "an old lock request must not replay",
             shadowLockTaskStarted(controller.get()),
@@ -529,6 +539,9 @@ class Android6KioskLifecycleTest {
         fromHome: Boolean,
         lockRequested: Boolean,
     ) {
+        awaitMainThreadCondition {
+            shadowOf(activity).peekNextStartedActivity() != null
+        }
         val redirect = shadowOf(activity).nextStartedActivity
         assertNotNull("private kiosk redirect", redirect)
         requireNotNull(redirect)
@@ -553,7 +566,6 @@ class Android6KioskLifecycleTest {
 
     @Suppress(
         "DEPRECATION",
-        "UsePropertyAccessSyntax",
     ) // RecentTaskInfo.id is used on API 23.
     private fun trackTaskForRecents(
         activity: MainActivity,
@@ -575,6 +587,14 @@ class Android6KioskLifecycleTest {
 
     private fun canClaimMqtt(activity: MainActivity): Boolean =
         ReflectionHelpers.callInstanceMethod(activity, "canHandleMqttMessages")
+
+    private fun awaitOwnerPreparation(activity: MainActivity) {
+        awaitMainThreadCondition {
+            ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+                ReflectionHelpers.getField<Job?>(activity, "launchLockJob")
+                    ?.isActive != true
+        }
+    }
 
     @Suppress(
         "DEPRECATION",

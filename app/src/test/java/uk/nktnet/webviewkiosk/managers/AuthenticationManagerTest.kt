@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.managers
 
 import android.app.KeyguardManager
@@ -33,6 +31,7 @@ import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager.AuthenticationResult
+import uk.nktnet.webviewkiosk.states.WaitingForUnlockStateSingleton
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -80,6 +79,45 @@ class AuthenticationManagerTest {
         manager.biometricPromptFactory = originalPromptFactory
         setSdk(originalSdk)
         activityController.pause().stop().destroy()
+    }
+
+    @Test
+    fun abandonedUnlockCannotConsumeALaterSettingsAuthentication() {
+        manager.showUnlockAuthenticationPrompt("Unlock", "Unlock")
+        assertTrue(WaitingForUnlockStateSingleton.waitingForUnlock.value)
+        val abandoned = prompts.single()
+
+        manager.resetAuthentication()
+        assertFalse(WaitingForUnlockStateSingleton.waitingForUnlock.value)
+        showPrompt()
+        abandoned.succeed()
+        assertEquals(AuthenticationResult.Pending, manager.promptResults.value)
+        prompts.last().succeed()
+        assertFalse(WaitingForUnlockStateSingleton.waitingForUnlock.value)
+        assertTrue(manager.hasValidSession())
+    }
+
+    @Test
+    fun unlockDoesNotAttachToAnAlreadyPendingSettingsPrompt() {
+        showPrompt()
+        manager.showUnlockAuthenticationPrompt("Unlock", "Unlock")
+
+        assertFalse(WaitingForUnlockStateSingleton.waitingForUnlock.value)
+        assertEquals(1, prompts.size)
+        prompts.single().succeed()
+        assertFalse(WaitingForUnlockStateSingleton.waitingForUnlock.value)
+    }
+
+    @Test
+    fun aNewSettingsPromptAbandonsAnUnconsumedUnlockResult() {
+        manager.showUnlockAuthenticationPrompt("Unlock", "Unlock")
+        prompts.single().succeed()
+        assertTrue(WaitingForUnlockStateSingleton.waitingForUnlock.value)
+
+        showPrompt()
+        assertFalse(WaitingForUnlockStateSingleton.waitingForUnlock.value)
+        prompts.last().succeed()
+        assertFalse(WaitingForUnlockStateSingleton.waitingForUnlock.value)
     }
 
     @Test

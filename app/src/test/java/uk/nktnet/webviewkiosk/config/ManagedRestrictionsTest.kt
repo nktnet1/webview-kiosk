@@ -1,0 +1,833 @@
+package uk.nktnet.webviewkiosk.config
+
+import android.app.Application
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.RestrictionsManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.UserManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowRestrictionsManager
+import org.robolectric.util.ReflectionHelpers
+import org.unifiedpush.android.connector.data.PublicKeySet
+import org.unifiedpush.android.connector.data.PushEndpoint
+import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.HomeActivity
+import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
+import uk.nktnet.webviewkiosk.services.MqttForegroundService
+import uk.nktnet.webviewkiosk.services.UnifiedPushService
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.P], shadows = [BlockingRestrictionsShadow::class])
+@LooperMode(LooperMode.Mode.PAUSED)
+class ManagedRestrictionsTest {
+    private lateinit var app: Application
+    private lateinit var store: ManagedRestrictions
+    private val key =
+        UserSettingsKeys.WebEngine.ALLOW_UNIVERSAL_ACCESS_FROM_FILE_URLS
+
+    @Before
+    fun setUp() {
+        app = RuntimeEnvironment.getApplication()
+        store = ManagedRestrictions.get(app)
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+    }
+
+    @After
+    fun tearDown() {
+        BlockingRestrictionsShadow.onRead = null
+        WebViewStartup.setGateForTests(null)
+    }
+
+    @Test
+    fun slowRefreshDoesNotBlockAnySettingsGetterOrAllowManagedWrites() {
+        val settings = UserSettings(app)
+        settings.allowUniversalAccessFromFileURLs = true
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { store.refresh() }
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        BlockingRestrictionsShadow.onRead = {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            restricted(true)
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+
+            // Multiple delegates and an entire export use the same in-memory
+            // snapshot while Android's restriction service is stalled.
+            repeat(20) {
+                assertTrue(settings.isRestricted(key))
+                assertFalse(settings.allowUniversalAccessFromFileURLs)
+                assertFalse(UserSettings(app).exportJson().getBoolean(key))
+            }
+            settings.allowUniversalAccessFromFileURLs = false
+            val local =
+                app.getSharedPreferences(
+                    UserSettingsKeys.PREFS_NAME,
+                    Context.MODE_PRIVATE,
+                )
+            assertTrue(local.getBoolean(key, false))
+            assertEquals(1, calls.get())
+
+            var processed = false
+            Handler(Looper.getMainLooper()).post { processed = true }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(processed)
+        } finally {
+            release.countDown()
+        }
+        awaitMainThreadCondition { settings.allowUniversalAccessFromFileURLs }
+    }
+
+    @Test
+    fun supersededReadIsNotPublishedBeforeNewerBroadcastConfiguration() {
+        val settings = UserSettings(app)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { store.refresh() }
+        shadowOf(Looper.getMainLooper()).idle()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val notifications = mutableListOf<Boolean>()
+        val binding = store.observeChanges {
+            assertEquals(Looper.getMainLooper(), Looper.myLooper())
+            notifications.add(settings.allowUniversalAccessFromFileURLs)
+        }
+        BlockingRestrictionsShadow.onRead = {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                restricted(true)
+            } else {
+                restricted(false)
+            }
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            app.sendBroadcast(
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+                    .setPackage(app.packageName),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(2, calls.get())
+            assertFalse(settings.allowUniversalAccessFromFileURLs)
+            assertTrue(notifications.isEmpty())
+        } finally {
+            release.countDown()
+            binding.close()
+        }
+    }
+
+    @Test
+    fun aQueuedNotificationBelongsOnlyToCurrentSubscribersAtPublication() {
+        val settings = UserSettings(app)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        // A second refresh ensures the first notification has been queued before
+        // the main looper drains it.
+        runBlocking {
+            store.refresh()
+            store.refresh()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val activeNotifications = mutableListOf<Boolean>()
+        val closedNotifications = mutableListOf<Boolean>()
+        val lateNotifications = mutableListOf<Boolean>()
+        val active = store.observeChanges {
+            activeNotifications.add(settings.allowUniversalAccessFromFileURLs)
+        }
+        val closed = store.observeChanges {
+            closedNotifications.add(settings.allowUniversalAccessFromFileURLs)
+        }
+        var late: AutoCloseable? = null
+        try {
+            BlockingRestrictionsShadow.onRead = { restricted(true) }
+            runBlocking { store.refresh() }
+            late = store.observeChanges {
+                lateNotifications.add(settings.allowUniversalAccessFromFileURLs)
+            }
+            closed.close()
+
+            // No new changes, but the previous main-thread notification has
+            // definitely been posted before this refresh completes.
+            runBlocking { store.refresh() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(true), activeNotifications)
+            assertTrue(closedNotifications.isEmpty())
+            assertTrue(lateNotifications.isEmpty())
+        } finally {
+            active.close()
+            closed.close()
+            late?.close()
+        }
+    }
+
+    @Test
+    fun failedRefreshRetainsManagedValuesAndRecovers() {
+        val settings = UserSettings(app)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { store.refresh() }
+        val failed = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            failed.countDown()
+            error("Restrictions service unavailable")
+        }
+        store.requestRefresh()
+        assertTrue(failed.await(5, TimeUnit.SECONDS))
+        assertTrue(settings.isRestricted(key))
+        assertFalse(settings.allowUniversalAccessFromFileURLs)
+
+        BlockingRestrictionsShadow.onRead = { Bundle() }
+        runBlocking { store.refresh() }
+        assertFalse(settings.isRestricted(key))
+    }
+
+    @Test
+    fun coldActivityRemainsResponsiveWithoutUsingUnmanagedDefaults() {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            restricted(false)
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(ManagedRestrictions.get(app).isReady)
+            assertNull(
+                ReflectionHelpers.getField<Any?>(controller.get(), "userSettings"),
+            )
+            var processed = false
+            Handler(Looper.getMainLooper()).post { processed = true }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(processed)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+        runBlocking { ManagedRestrictions.get(app).awaitReady() }
+        shadowOf(Looper.getMainLooper()).idle()
+        // A completed load must not initialize a destroyed activity.
+        assertNull(
+            ReflectionHelpers.getField<Any?>(controller.get(), "userSettings"),
+        )
+    }
+
+    @Test
+    fun delayedStartupPreservesTheMostRecentlyResumedHostAndManagedValues() {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            restricted(false)
+        }
+        val first =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val second =
+            Robolectric.buildActivity(HomeActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(second.get().isApplicationEventHost())
+            assertFalse(first.get().isApplicationEventHost())
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Any?>(first.get(), "userSettings") !=
+                    null &&
+                    ReflectionHelpers.getField<Any?>(second.get(), "userSettings") !=
+                        null
+            }
+            assertTrue(second.get().isApplicationEventHost())
+            assertFalse(first.get().isApplicationEventHost())
+            assertEquals(
+                second.get(),
+                ReflectionHelpers.getField<Any?>(AuthenticationManager, "activity"),
+            )
+            assertTrue(UserSettings(app).isRestricted(key))
+            assertFalse(UserSettings(app).allowUniversalAccessFromFileURLs)
+        } finally {
+            release.countDown()
+            second.pause().stop().destroy()
+            first.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun coldMqttRestartWaitsForManagedEnablementBeforeClaimingMessages() {
+        UserSettings(app).apply {
+            mqttEnabled = true
+            mqttUseForegroundService = true
+        }
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) }
+        }
+        val controller =
+            Robolectric.buildService(MqttForegroundService::class.java).create()
+        val service = controller.get()
+        try {
+            assertEquals(Service.START_STICKY, service.onStartCommand(null, 0, 1))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(MqttForegroundService.isHandlingMessages())
+            assertFalse(shadowOf(service).isForegroundStopped)
+            release.countDown()
+            awaitMainThreadCondition { shadowOf(service).isForegroundStopped }
+            assertFalse(MqttForegroundService.isHandlingMessages())
+        } finally {
+            release.countDown()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun coldPushWaitsForManagedSettingsEvenIfTheServiceUnbinds() {
+        UserSettings(app).unifiedPushEnabled = true
+        UnifiedPushManager.clearLogs()
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            }
+        }
+        val controller =
+            Robolectric.buildService(UnifiedPushService::class.java).create()
+        try {
+            controller
+                .get()
+                .onMessage(
+                    PushMessage("{}".toByteArray(Charsets.UTF_8), true),
+                    "default",
+                )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(UnifiedPushManager.debugLogHistory.isEmpty())
+        } finally {
+            try {
+                controller.destroy()
+            } finally {
+                release.countDown()
+            }
+        }
+        awaitMainThreadCondition {
+            UnifiedPushManager.debugLogHistory.isNotEmpty()
+        }
+        val ignored = UnifiedPushManager.debugLogHistory.single()
+        assertEquals("message received (ignored)", ignored.tag)
+        assertTrue(ignored.message.orEmpty().contains("UnifiedPush is not enabled"))
+    }
+
+    @Test
+    fun stalledManagedSettingsCannotGrowThePushCallbackQueueWithoutBound() {
+        UnifiedPushManager.clearLogs()
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            }
+        }
+        val controller =
+            Robolectric.buildService(UnifiedPushService::class.java).create()
+        try {
+            val service = controller.get()
+            val capacity = UnifiedPushService.MAX_PENDING_CALLBACKS
+            val message = PushMessage("{}".toByteArray(Charsets.UTF_8), true)
+            service.onMessage(message, "default")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            repeat(capacity + 5) {
+                service.onMessage(message, "default")
+            }
+            val rejected =
+                ShadowLog.getLogsForTag("UnifiedPushService").count {
+                    it.msg.contains("Push callback rejected")
+                }
+            // The worker has taken the first callback, so exactly five of the
+            // subsequent submissions exceed the bounded queue's capacity.
+            assertEquals(5, rejected)
+            assertTrue(UnifiedPushManager.debugLogHistory.isEmpty())
+            release.countDown()
+            awaitMainThreadCondition {
+                UnifiedPushManager.debugLogHistory.size == capacity + 1
+            }
+        } finally {
+            release.countDown()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun warmPushSettingsWaitForManagedDisablement() {
+        val settings = UserSettings(app)
+        settings.unifiedPushEnabled = true
+        settings.homeUrl = "https://example.com/original"
+        UnifiedPushManager.clearLogs()
+        val message = replacementHomePushMessage()
+        withPendingPushConfiguration(
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            },
+            deliver = { UnifiedPushManager.handleMessage(app, message, "default") },
+            whilePending = {
+                assertEquals("https://example.com/original", settings.homeUrl)
+            },
+        )
+        assertEquals("https://example.com/original", settings.homeUrl)
+        assertTrue(
+            UnifiedPushManager.debugLogHistory
+                .single()
+                .message
+                .orEmpty()
+                .contains("UnifiedPush is not enabled"),
+        )
+    }
+
+    @Test
+    fun warmPushSettingsAreAppliedAfterAnIdenticalRefresh() {
+        val settings = UserSettings(app)
+        settings.unifiedPushEnabled = true
+        settings.homeUrl = "https://example.com/original"
+        withPendingPushConfiguration(
+            Bundle(),
+            deliver = {
+                UnifiedPushManager.handleMessage(
+                    app,
+                    replacementHomePushMessage(),
+                    "default",
+                )
+            },
+            whilePending = {
+                assertEquals("https://example.com/original", settings.homeUrl)
+            },
+        )
+        assertEquals("https://example.com/replacement", settings.homeUrl)
+    }
+
+    @Test
+    fun unavailableWarmPushConfigurationDoesNotAuthorisePayloads() {
+        val settings = UserSettings(app)
+        settings.unifiedPushEnabled = true
+        settings.homeUrl = "https://example.com/original"
+        UnifiedPushManager.clearLogs()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val callback =
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    UnifiedPushManager.handleMessage(
+                        app,
+                        replacementHomePushMessage(),
+                        "default",
+                    )
+                }
+            shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+            awaitMainThreadCondition { callback.isCompleted }
+            assertEquals("https://example.com/original", settings.homeUrl)
+            assertTrue(
+                UnifiedPushManager.debugLogHistory
+                    .single()
+                    .message
+                    .orEmpty()
+                    .contains("managed settings are unavailable"),
+            )
+        } finally {
+            release.countDown()
+            scope.cancel()
+            runBlocking { store.awaitCurrent() }
+        }
+    }
+
+    private fun replacementHomePushMessage() =
+        PushMessage(
+            """
+            {
+              "type": "settings",
+              "reloadActivity": false,
+              "showToast": false,
+              "data": {
+                "settings": {
+                  "${UserSettingsKeys.WebContent.HOME_URL}": "https://example.com/replacement"
+                }
+              }
+            }
+            """
+                .trimIndent()
+                .toByteArray(Charsets.UTF_8),
+            decrypted = true,
+        )
+
+    @Test
+    fun warmPushEndpointWaitsForManagedCredentialRedaction() {
+        UserSettings(app).unifiedPushStoreEndpointCredentials = true
+        val storage = SystemSettings(app)
+        storage.unifiedpushEndpoint = null
+        val endpoint =
+            PushEndpoint(
+                "https://push.example.com/replacement",
+                PublicKeySet("replacement-key", "replacement-auth"),
+                temporary = true,
+            )
+        withPendingPushConfiguration(
+            Bundle().apply {
+                putBoolean(
+                    UserSettingsKeys.UnifiedPush.STORE_ENDPOINT_CREDENTIALS,
+                    false,
+                )
+            },
+            deliver = {
+                UnifiedPushManager.handleNewEndpoint(app, endpoint, "default")
+            },
+            whilePending = { assertNull(storage.unifiedpushEndpoint) },
+        )
+        assertEquals(
+            UnifiedPushEndpoint.createRedactEndpoint(temporary = true),
+            storage.unifiedpushEndpoint,
+        )
+    }
+
+    @Test
+    fun warmPushUnregistrationDoesNotClearTheNewManagedInstance() {
+        UserSettings(app).unifiedPushInstance = "previous-registration"
+        val storage = SystemSettings(app)
+        val replacementEndpoint =
+            UnifiedPushEndpoint.createRedactEndpoint(temporary = false)
+        storage.unifiedpushEndpoint = replacementEndpoint
+        withPendingPushConfiguration(
+            Bundle().apply {
+                putString(UserSettingsKeys.UnifiedPush.INSTANCE, "new-registration")
+            },
+            deliver = {
+                UnifiedPushManager.handleUnregistered(app, "previous-registration")
+            },
+            whilePending = {
+                assertEquals(replacementEndpoint, storage.unifiedpushEndpoint)
+            },
+        )
+        assertEquals(replacementEndpoint, storage.unifiedpushEndpoint)
+    }
+
+    private fun withPendingPushConfiguration(
+        restrictions: Bundle,
+        deliver: suspend () -> Unit,
+        whilePending: () -> Unit,
+    ) {
+        BlockingRestrictionsShadow.onRead = { Bundle() }
+        runBlocking { store.refresh() }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            restrictions
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val callback =
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    deliver()
+                }
+            whilePending()
+            assertTrue(callback.isActive)
+            release.countDown()
+            awaitMainThreadCondition { callback.isCompleted }
+        } finally {
+            release.countDown()
+            scope.cancel()
+            runBlocking { store.awaitCurrent() }
+        }
+    }
+
+    @Test
+    fun configurationApprovalRejectsPendingAndChangedReadsButNotIdenticalRefreshes() {
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { store.refresh() }
+        val approval = store.captureConfigurationApproval()
+        assertTrue(approval())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                restricted(false)
+            }
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(approval())
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            assertTrue(approval())
+            BlockingRestrictionsShadow.onRead = { restricted(true) }
+            runBlocking { store.refresh() }
+            assertFalse(approval())
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun unavailableRefreshDoesNotSuspendPolicyActionsIndefinitely() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            restricted(false)
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            var ready: Boolean? = null
+            val waiting = scope.launch { ready = store.awaitCurrentForPolicy() }
+            shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+            awaitMainThreadCondition { waiting.isCompleted }
+            assertEquals(false, ready)
+            assertTrue(store.isReady)
+        } finally {
+            release.countDown()
+            scope.cancel()
+        }
+        runBlocking { store.awaitCurrent() }
+    }
+
+    @Test
+    fun existingReleasePreferencesAndRegistrationSurviveColdStartup() {
+        // Use the actual 0.26.31 preference names and serialized endpoint rather
+        // than the new version's setters, so a storage rename cannot pass unnoticed.
+        val local = app.getSharedPreferences("user_settings", Context.MODE_PRIVATE)
+        val system =
+            app.getSharedPreferences("system_settings", Context.MODE_PRIVATE)
+        val endpointJson =
+            """{"pubKeySet":{"auth":"existing-auth","pubKey":"existing-key"},"url":"https://push.example.com/existing","temporary":false,"redacted":false}"""
+        local
+            .edit()
+            .putString("web_content.home_url", "https://example.com/existing")
+            .putBoolean("web_lifecycle.lock_on_launch", true)
+            .putString("device.custom_auth_password", "existing-password")
+            .putString("device.unlock_auth_requirement", "REQUIRE")
+            .putBoolean("mqtt.enabled", true)
+            .putString("mqtt.connection.username", "existing-user")
+            .putBoolean("unifiedpush.enabled", true)
+            .putString("unifiedpush.instance", "existing-registration")
+            .commit()
+        system
+            .edit()
+            .putString("app_instance_id", "existing-instance-id")
+            .putString("unifiedpush_endpoint", endpointJson)
+            .putString("intent_url", "https://example.com/pending")
+            .commit()
+        val savedLocal = local.all
+        val savedSystem = system.all
+        ManagedRestrictions.closeForTest(app)
+        BlockingRestrictionsShadow.onRead = {
+            Bundle().apply {
+                putString(
+                    UserSettingsKeys.WebContent.HOME_URL,
+                    "https://example.com/managed",
+                )
+            }
+        }
+        val cold = ManagedRestrictions.get(app)
+        runBlocking { cold.awaitReady() }
+        val user = UserSettings(app)
+        val storage = SystemSettings(app)
+        assertEquals("https://example.com/managed", user.homeUrl)
+        assertTrue(user.lockOnLaunch)
+        assertEquals("existing-password", user.customAuthPassword)
+        assertEquals(UnlockAuthRequirementOption.REQUIRE, user.unlockAuthRequirement)
+        assertTrue(user.mqttEnabled)
+        assertEquals("existing-user", user.mqttUsername)
+        assertTrue(user.unifiedPushEnabled)
+        assertEquals("existing-registration", UnifiedPushManager.getInstance(app))
+        assertEquals("existing-instance-id", storage.appInstanceId)
+        assertEquals(
+            "https://push.example.com/existing",
+            storage.unifiedpushEndpoint?.url,
+        )
+        assertEquals("existing-key", storage.unifiedpushEndpoint?.pubKeySet?.pubKey)
+        assertEquals("https://example.com/pending", storage.intentUrl)
+        BlockingRestrictionsShadow.onRead = { Bundle() }
+        runBlocking { cold.refresh() }
+        assertEquals("https://example.com/existing", user.homeUrl)
+        assertEquals(savedLocal, local.all)
+        assertEquals(savedSystem, system.all)
+    }
+
+    @Test
+    fun queuedMessagesCannotDisplaceTheLatestRegistrationState() {
+        UserSettings(app).apply {
+            unifiedPushEnabled = false
+            unifiedPushStoreEndpointCredentials = true
+        }
+        UnifiedPushManager.clearLogs()
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle()
+        }
+        val controller =
+            Robolectric.buildService(UnifiedPushService::class.java).create()
+        try {
+            val service = controller.get()
+            val capacity = UnifiedPushService.MAX_PENDING_CALLBACKS
+            val message = PushMessage("{}".toByteArray(Charsets.UTF_8), true)
+            service.onMessage(message, "default")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            repeat(capacity) { service.onMessage(message, "default") }
+            service.onUnregistered("default")
+            service.onNewEndpoint(
+                PushEndpoint(
+                    "https://push.example.com/replacement",
+                    PublicKeySet("replacement-key", "replacement-auth"),
+                    false,
+                ),
+                "default",
+            )
+            release.countDown()
+            awaitMainThreadCondition {
+                SystemSettings(app).unifiedpushEndpoint?.url ==
+                    "https://push.example.com/replacement"
+            }
+            awaitMainThreadCondition {
+                UnifiedPushManager.debugLogHistory.lastOrNull()?.tag ==
+                    "new endpoint"
+            }
+            val registrationLogs =
+                UnifiedPushManager.debugLogHistory.filter {
+                    it.tag == "unregistered" || it.tag == "new endpoint"
+                }
+            assertEquals(
+                listOf("unregistered", "new endpoint"),
+                registrationLogs.map { it.tag },
+            )
+            assertEquals(
+                "replacement-key",
+                SystemSettings(app).unifiedpushEndpoint?.pubKeySet?.pubKey,
+            )
+        } finally {
+            release.countDown()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun pendingEnterpriseConfigurationIsNotAnUnrestrictedSnapshot() {
+        ManagedRestrictions.closeForTest(app)
+        val firstRead = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            firstRead.countDown()
+            Bundle().apply { putBoolean(UserManager.KEY_RESTRICTIONS_PENDING, true) }
+        }
+        val cold = ManagedRestrictions.get(app)
+        assertTrue(firstRead.await(5, TimeUnit.SECONDS))
+        assertFalse(cold.isReady)
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        runBlocking { cold.refresh() }
+        assertTrue(cold.isReady)
+        assertTrue(UserSettings(app).isRestricted(key))
+        assertFalse(UserSettings(app).allowUniversalAccessFromFileURLs)
+    }
+
+    private fun restricted(value: Boolean) =
+        Bundle().apply { putBoolean(key, value) }
+}
+
+/** Fail immediately if a restriction lookup ever runs on the lifecycle thread. */
+@Implements(RestrictionsManager::class)
+class BlockingRestrictionsShadow : ShadowRestrictionsManager() {
+    companion object {
+        @Volatile var onRead: (() -> Bundle?)? = null
+    }
+
+    @Implementation
+    public override fun getApplicationRestrictions(): Bundle? {
+        assertFalse(
+            "Managed configuration IPC on main",
+            Looper.myLooper() == Looper.getMainLooper(),
+        )
+        return onRead?.invoke() ?: super.getApplicationRestrictions()
+    }
+}

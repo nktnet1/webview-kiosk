@@ -1,0 +1,3 @@
+<component name="DependencyValidationManager">
+  <scope name="Kotlin Test Sources" pattern="file:src/test*//*||file:src/androidTest*//*||file:*/src/test*//*||file:*/src/androidTest*//*||file[*.unitTest]:*.kt*||file[*.androidTest]:*.kt*||file[*.test]:*.kt*||file[*.testFixtures]:*.kt*" />
+</component>

@@ -135,10 +135,11 @@ internal object ShizukuActivation {
                 val dpm =
                     context.getSystemService(Context.DEVICE_POLICY_SERVICE)
                         as DevicePolicyManager
-                checkActivation(
-                    !dpm.isDeviceOwnerApp(context.packageName) &&
-                        !dpm.isProfileOwnerApp(context.packageName),
-                ) {
+                val alreadyOwned = DeviceOwnerManager.withPolicy {
+                    dpm.isDeviceOwnerApp(context.packageName) ||
+                        dpm.isProfileOwnerApp(context.packageName)
+                }
+                checkActivation(!alreadyOwned) {
                     "This app already has native ownership. Check Device Policies " +
                         "before trying to activate another role."
                 }
@@ -147,12 +148,13 @@ internal object ShizukuActivation {
                 val result = activateService(context, profileOwner, access)
                 // Activation grants native ownership, not a Shizuku policy mode.
                 DeviceOwnerManager.init(context)
-                val verified =
+                val verified = DeviceOwnerManager.withPolicy {
                     if (profileOwner) {
                         dpm.isProfileOwnerApp(context.packageName)
                     } else {
                         dpm.isDeviceOwnerApp(context.packageName)
                     }
+                }
                 if (result.success && !verified) {
                     result.copy(
                         success = false,
@@ -163,7 +165,9 @@ internal object ShizukuActivation {
                     )
                 } else {
                     if (verified) {
-                        setupLockTaskPackage(context)
+                        DeviceOwnerManager.withPolicy {
+                            setupLockTaskPackage(context)
+                        }
                     }
                     result
                 }

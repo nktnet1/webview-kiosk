@@ -482,7 +482,12 @@ fun AddressBar(
                         AddressBarMenuItem(
                             action = WebviewControlActionOption.LOCK,
                             onClick = {
-                                tryLockTask(activity)
+                                scope.launch {
+                                    tryLockTask(
+                                        activity,
+                                        canUseActivity = isCurrentWebView,
+                                    )
+                                }
                                 menuExpanded = false
                             },
                             iconRes = R.drawable.baseline_lock_24,

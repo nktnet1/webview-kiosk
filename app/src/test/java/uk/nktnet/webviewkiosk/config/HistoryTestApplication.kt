@@ -3,33 +3,63 @@ package uk.nktnet.webviewkiosk.config
 import android.app.Application
 import androidx.room.Room
 import java.util.concurrent.Executor
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
+import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryRepository
 
 class HistoryTestApplication : Application() {
-    internal var historyWorker = Executor { it.run() }
+    private val direct = Executor { it.run() }
+    internal var historyWorker = direct
+    internal val historyDatabase = lazy {
+        Room.inMemoryDatabaseBuilder(
+                applicationContext,
+                WebviewKioskDatabase::class.java,
+            )
+            .allowMainThreadQueries()
+            .setQueryExecutor(direct)
+            .setTransactionExecutor(direct)
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
+        // Ordinary fixtures start with a loaded managed configuration. Cold
+        // startup tests explicitly retire the cache and control its first read.
+        runBlocking {
+            withTimeout(15.seconds) {
+                ManagedRestrictions.get(this@HistoryTestApplication).awaitReady()
+            }
+        }
         HistoryRepository.testFactory = { context ->
-            val direct = Executor { it.run() }
             HistoryRepository(
                 context = context,
-                databaseFactory = {
-                    Room.inMemoryDatabaseBuilder(
-                            context,
-                            WebviewKioskDatabase::class.java,
-                        )
-                        .allowMainThreadQueries()
-                        .setQueryExecutor(direct)
-                        .setTransactionExecutor(direct)
-                        .build()
-                },
+                databaseFactory = { historyDatabase.value },
                 worker = { historyWorker.execute(it) },
                 main = direct,
                 reportError = { throw AssertionError("History storage failed", it) },
             )
+        }
+    }
+
+    override fun onTerminate() {
+        // Robolectric invokes this hook when tearing down each test application.
+        try {
+            if (historyDatabase.isInitialized()) {
+                historyDatabase.value.close()
+            }
+        } finally {
+            try {
+                val discovery = MqttDiscoveryRepository.get(this)
+                runBlocking { discovery.retireForTest() }
+                WebviewKioskDatabase.closeForTest(this)
+            } finally {
+                HistoryRepository.testFactory = null
+                ManagedRestrictions.closeForTest(this)
+                super.onTerminate()
+            }
         }
     }
 }

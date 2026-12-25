@@ -3,10 +3,15 @@ pre-commit:
   commands:
     kotlin-format:
       glob: "*.{kt,kts}"
-      run: ./gradlew checkFormatting
+      # The launcher can use JDK 24+ before starting the pinned JDK 21 daemon.
+      run: >-
+        GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }--enable-native-access=ALL-UNNAMED"
+        ./gradlew checkFormatting
     android-lint:
       glob: "*.{kt,kts,java,xml,toml,properties}"
-      run: ./gradlew lint --warning-mode=all
+      run: >-
+        GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }--enable-native-access=ALL-UNNAMED"
+        ./gradlew lint --warning-mode=all
     typecheck:
       root: "docs/"
       glob: "*.{ts,cts,mts}"

@@ -4,6 +4,15 @@ import android.app.admin.DeviceAdminReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.states.LockStateSingleton
@@ -13,9 +22,39 @@ import uk.nktnet.webviewkiosk.utils.webview.parseMutualTlsRules
 
 class WebviewKioskAdminReceiver : DeviceAdminReceiver() {
     override fun onEnabled(context: Context, intent: Intent) {
-        DeviceOwnerManager.init(context)
-        setupLockTaskPackage(context)
         super.onEnabled(context, intent)
+        val app = context.applicationContext
+        // Owner setup is repeated at activity startup. Do not wait for system
+        // services from the broadcast receiver's lifecycle thread.
+        val result = goAsync()
+        val finished = AtomicBoolean(false)
+        fun finish() {
+            if (finished.compareAndSet(false, true)) {
+                result?.finish()
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // A wedged system service must not turn this into a broadcast ANR.
+        // Avoid holding the receiver result indefinitely. Activity startup also
+        // performs this setup if Android kills the process before it completes.
+        val deadline = scope.launch {
+            delay(5.seconds)
+            finish()
+        }
+        scope.launch {
+            try {
+                ManagedRestrictions.get(app).awaitReady()
+                DeviceOwnerManager.withPolicy {
+                    DeviceOwnerManager.initBlocking(app)
+                    setupLockTaskPackage(app)
+                }
+            } catch (e: Exception) {
+                Log.e(javaClass.simpleName, "Unable to set up device owner", e)
+            } finally {
+                deadline.cancel()
+                finish()
+            }
+        }
     }
 
     override fun onLockTaskModeEntering(
@@ -40,6 +79,10 @@ class WebviewKioskAdminReceiver : DeviceAdminReceiver() {
         alias: String?,
     ): String? {
         if (uid != context.applicationInfo.uid || alias.isNullOrBlank()) {
+            return null
+        }
+        if (!ManagedRestrictions.get(context).isReady) {
+            // Never use an alias without a loaded managed configuration.
             return null
         }
         val host = uri?.host ?: return null

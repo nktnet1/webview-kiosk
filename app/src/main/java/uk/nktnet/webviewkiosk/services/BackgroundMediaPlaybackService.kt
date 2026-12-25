@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import java.lang.ref.WeakReference
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.CustomNotificationChannel
 import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
@@ -166,7 +167,8 @@ class BackgroundMediaPlaybackService : Service() {
             return START_NOT_STICKY
         }
         if (
-            !UserSettings(this).backgroundMediaPlayback ||
+            !ManagedRestrictions.get(applicationContext).isReady ||
+                !UserSettings(this).backgroundMediaPlayback ||
                 !BackgroundMediaPlaybackController.isPlaybackRequested()
         ) {
             stopSelfResult(startId)
