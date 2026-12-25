@@ -24,6 +24,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -130,7 +131,11 @@ internal suspend fun openPackageAsync(
 ) =
     withContext(Dispatchers.Main.immediate) {
         val caller = currentCoroutineContext()
-        val canProceed = { caller.isActive && canDispatch() }
+        val canProceed = {
+            caller.isActive &&
+                canDispatch() &&
+                (context as? MainActivity)?.isPolicyEventHost() != false
+        }
         try {
             val policy =
                 DeviceOwnerManager.withPolicy {

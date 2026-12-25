@@ -24,7 +24,10 @@ import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
+import uk.nktnet.webviewkiosk.config.data.ManagementOwner
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
@@ -289,7 +292,11 @@ suspend fun tryLockTask(
     canUseActivity: () -> Boolean = { true },
 ): Boolean {
     val caller = currentCoroutineContext()
-    val canProceed = { caller.isActive && canDispatch() }
+    val canProceed = {
+        caller.isActive &&
+            canDispatch() &&
+            (activity as? MainActivity)?.isPolicyEventHost() != false
+    }
     if (
         activity == null || !canUseLockActivity(activity, canProceed, canUseActivity)
     ) {
@@ -308,10 +315,19 @@ suspend fun tryLockTask(
             val platformDpm =
                 activity.getSystemService(Context.DEVICE_POLICY_SERVICE)
                     as DevicePolicyManager
-            canProceed() &&
-                (!capabilities.lockTaskPackages ||
+            val status = DeviceOwnerManager.status.value
+            when {
+                !canProceed() -> false
+                capabilities.lockTaskPackages ->
                     platformDpm.isLockTaskPermitted(activity.packageName) ||
-                    (canProceed() && setupLockTaskPackage(activity, canProceed)))
+                        (canProceed() && setupLockTaskPackage(activity, canProceed))
+                status.mode == DeviceOwnerMode.DeviceOwner ||
+                    status.owner == ManagementOwner.DeviceOwner ->
+                    // A native or shared device owner with an unreadable policy
+                    // must not fall back to ordinary screen pinning.
+                    platformDpm.isLockTaskPermitted(activity.packageName)
+                else -> true
+            }
         } ?: return false
     if (!canUseLockActivity(activity, canProceed, canUseActivity)) {
         return false
@@ -417,10 +433,27 @@ suspend fun tryUnlockTask(
     canPrepare: () -> Boolean = { true },
 ): Boolean {
     val caller = currentCoroutineContext()
-    val canProceed = { caller.isActive && canDispatch() }
     if (
-        activity == null || !canUseLockActivity(activity, canProceed, canUseActivity)
+        activity == null ||
+            !canUseLockActivity(activity, canDispatch, canUseActivity)
     ) {
+        return false
+    }
+    val restrictions = ManagedRestrictions.get(activity)
+    if (!restrictions.isReady && !restrictions.awaitCurrentForPolicy()) {
+        return false
+    }
+    val configurationApproval = restrictions.captureConfigurationApproval()
+    if (!restrictions.awaitCurrentForPolicy()) {
+        return false
+    }
+    val canProceed = {
+        caller.isActive &&
+            configurationApproval() &&
+            canDispatch() &&
+            (activity as? MainActivity)?.isPolicyEventHost() != false
+    }
+    if (!canUseLockActivity(activity, canProceed, canUseActivity)) {
         return false
     }
     logAndroid6LockAction(activity, "stopLockTask")
@@ -607,6 +640,11 @@ fun unlockWithAuthIfRequired(activity: Activity) {
 }
 
 internal suspend fun unlockWithAuthIfRequiredAsync(activity: Activity) {
+    val restrictions = ManagedRestrictions.get(activity)
+    if (!restrictions.awaitCurrentForPolicy()) {
+        return
+    }
+    val configurationApproval = restrictions.captureConfigurationApproval()
     val userSettings = UserSettings(activity)
     val lifecycleState = (activity as? LifecycleOwner)?.lifecycle?.currentStateFlow
     val isResumed = {
@@ -625,7 +663,10 @@ internal suspend fun unlockWithAuthIfRequiredAsync(activity: Activity) {
             requirement to requireAuthForUnlock(activity, requirement)
         } ?: return
     val canDispatch = {
-        isResumed() && userSettings.unlockAuthRequirement == requirement
+        isResumed() &&
+            (activity as? MainActivity)?.isPolicyEventHost() != false &&
+            configurationApproval() &&
+            userSettings.unlockAuthRequirement == requirement
     }
     if (!canUseLockActivity(activity, canDispatch, canUseActivity)) {
         return

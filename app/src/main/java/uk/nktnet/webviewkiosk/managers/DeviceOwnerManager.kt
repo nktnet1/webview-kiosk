@@ -13,20 +13,26 @@ import android.os.RemoteException
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.annotation.WorkerThread
 import com.rosan.dhizuku.api.Dhizuku
 import com.rosan.dhizuku.api.DhizukuBinderWrapper
 import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.lsposed.hiddenapibypass.HiddenApiBypass
+import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.data.ManagementCapabilities
 import uk.nktnet.webviewkiosk.config.data.ManagementOwner
@@ -112,6 +118,28 @@ object DeviceOwnerManager {
                 }
             }
         }
+
+    /**
+     * A dialog can be dismissed or its authentication replaced while Binder work is
+     * running. Every actual policy write must consult this guard after its
+     * prerequisite reads, not only when the coroutine enters the worker.
+     */
+    internal suspend fun withApprovedPolicy(
+        context: Context,
+        approval: () -> Boolean,
+        action: (canDispatch: () -> Boolean) -> Boolean,
+    ): Boolean {
+        if (!ManagedRestrictions.get(context).awaitCurrentForPolicy()) {
+            return false
+        }
+        val caller = currentCoroutineContext()
+        val canDispatch = {
+            caller.isActive &&
+                approval() &&
+                (context as? MainActivity)?.isPolicyEventHost() != false
+        }
+        return withPolicy { canDispatch() && action(canDispatch) }
+    }
 
     suspend fun init(context: Context): DeviceOwnerMode = withPolicy {
         initBlocking(context.applicationContext)
@@ -441,12 +469,68 @@ object DeviceOwnerManager {
             }
     }
 
+    internal suspend fun changeLockTaskPackage(
+        context: Context,
+        packageName: String,
+        allowed: Boolean,
+        approval: () -> Boolean,
+    ): Boolean =
+        withApprovedPolicy(context, approval) { canDispatch ->
+            val capable = getCapabilities(context).lockTaskPackages
+            if (!canDispatch()) {
+                return@withApprovedPolicy false
+            }
+            check(capable) {
+                context.getString(R.string.ui_error_owner_permission_is_not_granted)
+            }
+            val updated =
+                editLockTaskPackage(context, packageName, allowed, canDispatch)
+            if (!canDispatch()) {
+                return@withApprovedPolicy false
+            }
+            check(updated) {
+                context.getString(R.string.ui_lock_task_policy_update_failed)
+            }
+            true
+        }
+
+    @RequiresApi(Build.VERSION_CODES.P)
     @WorkerThread
     @Synchronized
-    internal fun removeNativeOwner(context: Context) {
-        check(getCapabilities(context).removeOwner) {
-            "Owner removal is unavailable"
+    internal fun transferNativeOwner(
+        context: Context,
+        newOwner: ComponentName,
+        canDispatch: () -> Boolean,
+    ): Boolean {
+        if (!canDispatch()) {
+            return false
         }
+        val capable = getCapabilities(context).transferOwnership
+        if (!canDispatch()) {
+            return false
+        }
+        check(capable) {
+            context.getString(R.string.ui_error_owner_permission_is_not_granted)
+        }
+        DPM.transferOwnership(DAR, newOwner, null)
+        initBlocking(context)
+        return true
+    }
+
+    @WorkerThread
+    @Synchronized
+    internal fun removeNativeOwner(
+        context: Context,
+        canDispatch: () -> Boolean = { true },
+    ): Boolean {
+        if (!canDispatch()) {
+            return false
+        }
+        val capable = getCapabilities(context).removeOwner
+        if (!canDispatch()) {
+            return false
+        }
+        check(capable) { "Owner removal is unavailable" }
         when (status.value.mode) {
             DeviceOwnerMode.DeviceOwner -> {
                 @Suppress("DEPRECATION") DPM.clearDeviceOwnerApp(context.packageName)
@@ -459,6 +543,7 @@ object DeviceOwnerManager {
             else -> error("Cannot remove a shared owner")
         }
         initBlocking(context)
+        return true
     }
 
     @WorkerThread

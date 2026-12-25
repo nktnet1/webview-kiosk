@@ -167,7 +167,12 @@ class ContentBlockingSettingsTest {
             context.sendBroadcast(
                 Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
             )
-            shadowOf(Looper.getMainLooper()).idle()
+            // The broadcast schedules the managed-configuration read on IO.
+            // Wait for the new policy to reach the running blocker.
+            awaitMainThreadCondition {
+                !service.enabled.value &&
+                    service.status.value == BlockingStatus.DISABLED
+            }
             assertFalse(service.enabled.value)
             assertEquals(BlockingStatus.DISABLED, service.status.value)
             assertFalse(service.hasActiveRules)

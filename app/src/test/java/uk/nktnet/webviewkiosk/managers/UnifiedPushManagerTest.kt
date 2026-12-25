@@ -161,6 +161,47 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    fun queuedCommandCannotExecuteAfterUnifiedPushIsDisabled() {
+        val observed = dispatchCommands {
+            send(commandPayload())
+            userSettings.unifiedPushEnabled = false
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedCommandCannotExecuteForAReplacedRegistration() {
+        val observed = dispatchCommands {
+            send(commandPayload())
+            userSettings.unifiedPushInstance = "replacement-registration"
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedPlaintextCommandCannotExecuteAfterOptInIsRevoked() {
+        userSettings.unifiedPushProcessUnencryptedMessages = true
+        val observed = dispatchCommands {
+            send(commandPayload(), decrypted = false)
+            userSettings.unifiedPushProcessUnencryptedMessages = false
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedCommandCannotExecuteForAChangedTargetUsername() {
+        val observed = dispatchCommands {
+            send(commandPayload(usernames = listOf("operator")))
+            userSettings.mqttUsername = "replacement-operator"
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
     fun staleCommandCannotExecuteEvenWhenPayloadTargetsMatch() {
         val observed = dispatchCommands {
             send(

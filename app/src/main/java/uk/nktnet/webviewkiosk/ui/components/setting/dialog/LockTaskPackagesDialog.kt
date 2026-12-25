@@ -195,48 +195,23 @@ fun RemoveLockTaskAppDialog(
             TextButton(
                 enabled = !editing,
                 onClick = {
-                    if (
-                        !AuthenticationManager.canSaveSettings(UserSettings(context))
-                    ) {
-                        return@TextButton
-                    }
                     if (editing) {
                         return@TextButton
                     }
+                    val approval =
+                        AuthenticationManager.captureSettingsWriteApproval(
+                            UserSettings(context),
+                        ) ?: return@TextButton
                     editing = true
                     scope.launch {
                         try {
-                            val removed = DeviceOwnerManager.withPolicy {
-                                if (
-                                    !AuthenticationManager
-                                        .hasSettingsWritePermission(
-                                            UserSettings(context),
-                                        )
-                                ) {
-                                    return@withPolicy false
-                                }
-                                check(
-                                    DeviceOwnerManager.getCapabilities(context)
-                                        .lockTaskPackages,
-                                ) {
-                                    context.getString(
-                                        R.string
-                                            .ui_error_owner_permission_is_not_granted,
-                                    )
-                                }
-                                check(
-                                    DeviceOwnerManager.editLockTaskPackage(
-                                        context,
-                                        removeApp.packageName,
-                                        false,
-                                    ),
-                                ) {
-                                    context.getString(
-                                        R.string.ui_lock_task_policy_update_failed,
-                                    )
-                                }
-                                true
-                            }
+                            val removed =
+                                DeviceOwnerManager.changeLockTaskPackage(
+                                    context,
+                                    removeApp.packageName,
+                                    allowed = false,
+                                    approval = approval,
+                                )
                             if (removed) {
                                 ToastManager.show(
                                     context,
@@ -324,44 +299,23 @@ fun AddLockTaskPackagesDialog(
         },
         progress = progress,
         onSelectApp = { newApp ->
-            if (!AuthenticationManager.canSaveSettings(UserSettings(context))) {
-                return@BaseAppListDialog
-            }
             if (editing) {
                 return@BaseAppListDialog
             }
+            val approval =
+                AuthenticationManager.captureSettingsWriteApproval(
+                    UserSettings(context),
+                ) ?: return@BaseAppListDialog
             editing = true
             scope.launch {
                 try {
-                    val added = DeviceOwnerManager.withPolicy {
-                        if (
-                            !AuthenticationManager.hasSettingsWritePermission(
-                                UserSettings(context),
-                            )
-                        ) {
-                            return@withPolicy false
-                        }
-                        check(
-                            DeviceOwnerManager.getCapabilities(context)
-                                .lockTaskPackages,
-                        ) {
-                            context.getString(
-                                R.string.ui_error_owner_permission_is_not_granted,
-                            )
-                        }
-                        check(
-                            DeviceOwnerManager.editLockTaskPackage(
-                                context,
-                                newApp.packageName,
-                                true,
-                            ),
-                        ) {
-                            context.getString(
-                                R.string.ui_lock_task_policy_update_failed,
-                            )
-                        }
-                        true
-                    }
+                    val added =
+                        DeviceOwnerManager.changeLockTaskPackage(
+                            context,
+                            newApp.packageName,
+                            allowed = true,
+                            approval = approval,
+                        )
                     if (added) {
                         ToastManager.show(
                             context,

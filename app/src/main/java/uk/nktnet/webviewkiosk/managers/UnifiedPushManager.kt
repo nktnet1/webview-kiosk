@@ -178,13 +178,18 @@ object UnifiedPushManager {
         }
     }
 
-    fun getInstance(context: Context): String {
-        val userSettings = UserSettings(context)
-        val systemSettings = SystemSettings(context)
+    fun getInstance(context: Context): String =
+        getInstance(UserSettings(context), SystemSettings(context))
+
+    private fun getInstance(
+        userSettings: UserSettings,
+        systemSettings: SystemSettings,
+    ): String {
+        val configuredInstance = userSettings.unifiedPushInstance
         val instance =
-            if (userSettings.unifiedPushInstance.isNotEmpty()) {
+            if (configuredInstance.isNotEmpty()) {
                 replaceVariables(
-                    userSettings.unifiedPushInstance,
+                    configuredInstance,
                     mapOf(
                         UnifiedPushVariableName.APP_INSTANCE_ID.name to
                             systemSettings.appInstanceId,
@@ -309,7 +314,12 @@ object UnifiedPushManager {
                         ) {
                             return
                         }
-                        handleCommand(context, commandMessage, instance)
+                        handleCommand(
+                            context,
+                            commandMessage,
+                            instance,
+                            message.decrypted,
+                        )
                     }
                     "settings" -> {
                         val settingsMessage =
@@ -383,12 +393,29 @@ object UnifiedPushManager {
         context: Context,
         command: InboundCommandMessage,
         instance: String,
+        decrypted: Boolean,
     ) {
         val appContext = context.applicationContext
+        val userSettings = UserSettings(appContext)
+        val systemSettings = SystemSettings(appContext)
+        val targetInstances = command.targetInstances
+        val targetUsernames = command.targetUsernames
+        val canDispatch = {
+            userSettings.unifiedPushEnabled &&
+                instance == getInstance(userSettings, systemSettings) &&
+                (decrypted || userSettings.unifiedPushProcessUnencryptedMessages) &&
+                (targetInstances.isNullOrEmpty() ||
+                    systemSettings.appInstanceId in targetInstances) &&
+                (targetUsernames.isNullOrEmpty() ||
+                    userSettings.mqttUsername in targetUsernames)
+        }
+        // Native policy work and WebView dispatch may finish after the registration
+        // or its acceptance rules have changed.
         RemoteMessageManager.emitCommand(
             command,
             RemoteMessageManager.RemoteMessage.Source.UNIFIEDPUSH,
             appContext,
+            canDispatch = canDispatch,
         ) { e ->
             addDebugLog(
                 "command handler error",

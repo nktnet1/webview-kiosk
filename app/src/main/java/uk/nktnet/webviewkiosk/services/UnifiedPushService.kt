@@ -18,6 +18,7 @@ import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 class UnifiedPushService : PushService() {
     private data class PendingCallback(
         val app: Context,
+        val registrationInstance: String?,
         val action: (Context) -> Unit,
     )
 
@@ -26,41 +27,89 @@ class UnifiedPushService : PushService() {
         // Keep accepted callbacks ordered across short-lived service instances.
         internal const val MAX_PENDING_CALLBACKS = 64
 
+        private val queueLock = Any()
         private val pendingCallbacks =
-            Channel<PendingCallback>(MAX_PENDING_CALLBACKS)
+            ArrayDeque<PendingCallback>(MAX_PENDING_CALLBACKS)
+        private val callbackReady = Channel<Unit>(Channel.CONFLATED)
         private val callbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         init {
             callbackScope.launch {
-                for (callback in pendingCallbacks) {
-                    try {
-                        ManagedRestrictions.get(callback.app).awaitReady()
-                        callback.action(callback.app)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.e(
-                            UnifiedPushService::class.java.simpleName,
-                            "Failed to handle push callback",
-                            e,
-                        )
+                while (true) {
+                    callbackReady.receive()
+                    while (true) {
+                        val callback =
+                            synchronized(queueLock) {
+                                pendingCallbacks.removeFirstOrNull()
+                            } ?: break
+                        try {
+                            ManagedRestrictions.get(callback.app).awaitReady()
+                            callback.action(callback.app)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(
+                                UnifiedPushService::class.java.simpleName,
+                                "Failed to handle push callback",
+                                e,
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun afterSettingsLoaded(action: (Context) -> Unit) {
-        // Do not let a stalled managed-configuration service accumulate an
-        // unlimited number of payloads or block the connector callback thread.
-        if (
-            pendingCallbacks
-                .trySend(PendingCallback(applicationContext, action))
-                .isFailure
-        ) {
+    private fun afterSettingsLoaded(
+        registrationInstance: String? = null,
+        action: (Context) -> Unit,
+    ) {
+        val callback =
+            PendingCallback(applicationContext, registrationInstance, action)
+        var evicted = false
+        val accepted =
+            synchronized(queueLock) {
+                if (pendingCallbacks.size == MAX_PENDING_CALLBACKS) {
+                    if (registrationInstance == null) {
+                        return@synchronized false
+                    }
+                    // A burst of ordinary payloads must not wedge the stored
+                    // registration state. Preserve the newest endpoint or
+                    // unregistration, evicting a message first and superseded
+                    // state for the same instance only if necessary.
+                    val messageIndex = pendingCallbacks.indexOfFirst {
+                        it.registrationInstance == null
+                    }
+                    val replaceIndex =
+                        if (messageIndex >= 0) {
+                            messageIndex
+                        } else {
+                            pendingCallbacks.indexOfFirst {
+                                it.registrationInstance == registrationInstance &&
+                                    it.app === callback.app
+                            }
+                        }
+                    if (replaceIndex < 0) {
+                        return@synchronized false
+                    }
+                    pendingCallbacks.removeAt(replaceIndex)
+                    evicted = true
+                }
+                pendingCallbacks.addLast(callback)
+                true
+            }
+        if (accepted) {
+            callbackReady.trySend(Unit)
+            if (evicted) {
+                Log.w(
+                    javaClass.simpleName,
+                    "Push callback evicted to retain registration state",
+                )
+            }
+        } else {
             Log.w(
                 javaClass.simpleName,
-                "Push callback rejected because the pending queue is full or closed",
+                "Push callback rejected because the pending queue is full",
             )
         }
     }
@@ -72,13 +121,15 @@ class UnifiedPushService : PushService() {
     }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
-        afterSettingsLoaded {
+        afterSettingsLoaded(registrationInstance = instance) {
             UnifiedPushManager.handleNewEndpoint(it, endpoint, instance)
         }
     }
 
     override fun onUnregistered(instance: String) {
-        afterSettingsLoaded { UnifiedPushManager.handleUnregistered(it, instance) }
+        afterSettingsLoaded(registrationInstance = instance) {
+            UnifiedPushManager.handleUnregistered(it, instance)
+        }
     }
 
     override fun onTempUnavailable(instance: String) {

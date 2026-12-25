@@ -6,7 +6,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.BooleanSettingFieldItem
 
@@ -28,18 +30,28 @@ internal fun LockTaskFeatureSettingField(
         disabledReason = disabledReason,
         onSave = onSave,
         requestSaveApproval = { _, approve ->
-            scope.launch {
-                val permitted = DeviceOwnerManager.withPolicy {
-                    DeviceOwnerManager.getCapabilities(context).lockTaskFeatures
-                }
-                if (
-                    permitted &&
-                        currentDisabledReason == null &&
-                        !UserSettings(context).isRestricted(settingKey)
-                ) {
-                    // Approval rechecks the settings authentication session on
-                    // main, including expiration during a slow policy query.
-                    approve()
+            val approval =
+                AuthenticationManager.captureSettingsWriteApproval(
+                    UserSettings(context),
+                )
+            if (approval != null) {
+                scope.launch {
+                    if (!ManagedRestrictions.get(context).awaitCurrentForPolicy()) {
+                        return@launch
+                    }
+                    val permitted = DeviceOwnerManager.withPolicy {
+                        DeviceOwnerManager.getCapabilities(context).lockTaskFeatures
+                    }
+                    if (
+                        permitted &&
+                            approval() &&
+                            currentDisabledReason == null &&
+                            !UserSettings(context).isRestricted(settingKey)
+                    ) {
+                        // Approval rechecks the settings authentication session on
+                        // main, including expiration during a slow policy query.
+                        approve()
+                    }
                 }
             }
         },

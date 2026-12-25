@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.states.WaitingForUnlockStateSingleton
@@ -156,6 +157,30 @@ object AuthenticationManager {
     internal fun hasSettingsWritePermission(userSettings: UserSettings): Boolean =
         userSettings.settingsAuthRequirement !=
             SettingsAuthRequirementOption.REQUIRE || hasValidSession()
+
+    /** Bind a deferred policy change to the original settings approval. */
+    internal fun captureSettingsWriteApproval(
+        userSettings: UserSettings,
+    ): (() -> Boolean)? {
+        if (!canSaveSettings(userSettings)) {
+            return null
+        }
+        val configurationApproval =
+            ManagedRestrictions.get(userSettings.context)
+                .captureConfigurationApproval()
+        if (
+            userSettings.settingsAuthRequirement ==
+                SettingsAuthRequirementOption.REQUIRE
+        ) {
+            val approval = captureApproval() ?: return null
+            return { configurationApproval() && approval() }
+        }
+        return {
+            configurationApproval() &&
+                userSettings.settingsAuthRequirement !=
+                    SettingsAuthRequirementOption.REQUIRE
+        }
+    }
 
     internal fun canSaveSettings(userSettings: UserSettings): Boolean {
         if (hasSettingsWritePermission(userSettings)) {

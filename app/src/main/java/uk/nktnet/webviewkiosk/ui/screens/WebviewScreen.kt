@@ -897,7 +897,12 @@ fun WebviewScreen(navController: NavController) {
                     },
                     onLockClick = {
                         focusManager.clearFocus()
-                        scope.launch { tryLockTask(activity) }
+                        scope.launch {
+                            tryLockTask(
+                                activity,
+                                canUseActivity = ::isCurrentWebView,
+                            )
+                        }
                     },
                     onUnlockClick = {
                         activity?.let {

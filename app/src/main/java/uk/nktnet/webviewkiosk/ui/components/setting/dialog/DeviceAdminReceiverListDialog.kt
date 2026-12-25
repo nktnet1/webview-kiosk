@@ -1,7 +1,5 @@
 package uk.nktnet.webviewkiosk.ui.components.setting.dialog
 
-import android.app.admin.DevicePolicyManager
-import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
@@ -170,49 +168,27 @@ private fun ConfirmTransferDialog(
             TextButton(
                 enabled = !transferring,
                 onClick = {
-                    if (
-                        !AuthenticationManager.canSaveSettings(UserSettings(context))
-                    ) {
-                        return@TextButton
-                    }
                     if (transferring) {
                         return@TextButton
                     }
+                    val approval =
+                        AuthenticationManager.captureSettingsWriteApproval(
+                            UserSettings(context),
+                        ) ?: return@TextButton
                     transferring = true
                     scope.launch {
                         try {
-                            val transferred = DeviceOwnerManager.withPolicy {
-                                if (
-                                    !AuthenticationManager
-                                        .hasSettingsWritePermission(
-                                            UserSettings(context),
-                                        )
-                                ) {
-                                    return@withPolicy false
-                                }
-                                check(
-                                    DeviceOwnerManager.getCapabilities(context)
-                                        .transferOwnership,
-                                ) {
-                                    context.getString(
-                                        R.string
-                                            .ui_error_owner_permission_is_not_granted,
+                            val transferred =
+                                DeviceOwnerManager.withApprovedPolicy(
+                                    context,
+                                    approval,
+                                ) { canDispatch ->
+                                    DeviceOwnerManager.transferNativeOwner(
+                                        context.applicationContext,
+                                        selectedAdminReceiver.admin,
+                                        canDispatch,
                                     )
                                 }
-                                val dpm =
-                                    context.getSystemService(
-                                        Context.DEVICE_POLICY_SERVICE,
-                                    ) as DevicePolicyManager
-                                dpm.transferOwnership(
-                                    DeviceOwnerManager.DAR,
-                                    selectedAdminReceiver.admin,
-                                    null,
-                                )
-                                DeviceOwnerManager.initBlocking(
-                                    context.applicationContext,
-                                )
-                                true
-                            }
                             if (transferred) {
                                 onConfirm()
                             }

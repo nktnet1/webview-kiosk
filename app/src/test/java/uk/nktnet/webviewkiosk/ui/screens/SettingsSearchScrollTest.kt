@@ -48,6 +48,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.ui.components.setting.LocalSettingsSearchTarget
@@ -222,8 +223,11 @@ class SettingsSearchScrollTest {
             view.setContent {
                 MaterialTheme { page.content(NavController(controller.get())) }
             }
-            repeat(5) { renderFrame(advanceTime = false) }
-            val actual =
+            val expected =
+                page.items.map { (titleRes, kind) ->
+                    settingsItemTargetId(controller.get(), kind, titleRes)
+                }
+            fun actualTargets() =
                 roots
                     .filter { it.view.isAttachedToWindow }
                     .flatMap {
@@ -233,8 +237,16 @@ class SettingsSearchScrollTest {
                     }
                     .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
                     .toSet()
-            for ((titleRes, kind) in page.items) {
-                val id = settingsItemTargetId(controller.get(), kind, titleRes)
+
+            // System information for the About page is loaded on a worker.
+            // Pump frames until every real search target has been composed.
+            awaitMainThreadCondition {
+                renderFrame(advanceTime = false)
+                val actual = actualTargets()
+                expected.all { "settings_target:$it" in actual }
+            }
+            val actual = actualTargets()
+            for (id in expected) {
                 assertTrue(
                     "Missing target $id on ${page.route}",
                     "settings_target:$id" in actual,

@@ -343,25 +343,21 @@ fun SettingsDeviceOwnerScreen(navController: NavController) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (
-                            !AuthenticationManager.canSaveSettings(
+                        val approval =
+                            AuthenticationManager.captureSettingsWriteApproval(
                                 UserSettings(context),
-                            )
-                        ) {
-                            return@TextButton
-                        }
+                            ) ?: return@TextButton
                         showDeviceOwnerRemovalDialog = false
                         scope.launch {
                             try {
-                                DeviceOwnerManager.withPolicy {
-                                    if (
-                                        AuthenticationManager
-                                            .hasSettingsWritePermission(
-                                                UserSettings(context),
-                                            )
-                                    ) {
-                                        DeviceOwnerManager.removeNativeOwner(context)
-                                    }
+                                DeviceOwnerManager.withApprovedPolicy(
+                                    context,
+                                    approval,
+                                ) { canDispatch ->
+                                    DeviceOwnerManager.removeNativeOwner(
+                                        context.applicationContext,
+                                        canDispatch,
+                                    )
                                 }
                             } catch (e: CancellationException) {
                                 throw e

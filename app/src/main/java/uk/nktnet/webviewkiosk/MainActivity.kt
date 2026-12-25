@@ -141,14 +141,30 @@ open class MainActivity : AppCompatActivity() {
     // may also keep the private kiosk task alive). Only one activity should own
     // process-wide MQTT events, authentication and the active WebView UI.
     companion object {
+        private const val LAUNCH_LOCK_ATTEMPTS = 3
         private const val PENDING_WEBVIEW_LAUNCH = "pendingWebViewLaunch"
         private const val PENDING_HOME_NAVIGATION = "pendingHomeNavigation"
         private val createdHosts = mutableSetOf<MainActivity>()
         private val startedHosts = mutableSetOf<MainActivity>()
         private var activeEventHost by mutableStateOf<MainActivity?>(null)
+        @Volatile private var policyEventHost: MainActivity? = null
+
+        private fun activateEventHost(host: MainActivity?) {
+            if (activeEventHost !== host) {
+                // A different task may start before the previous one pauses.
+                // Retire its pending worker before handing off UI ownership.
+                policyEventHost = host
+                activeEventHost?.launchLockJob?.cancel()
+                activeEventHost = host
+            }
+        }
     }
 
     internal fun isApplicationEventHost(): Boolean = activeEventHost === this
+
+    // The policy worker must not depend on a composable snapshot or Android
+    // lifecycle inspection to notice that a different host has taken over.
+    internal fun isPolicyEventHost(): Boolean = policyEventHost === this
 
     val broadcastReceiver =
         object : BroadcastReceiver() {
@@ -332,8 +348,9 @@ open class MainActivity : AppCompatActivity() {
             pendingAndroid6HomeRedirect =
                 javaClass == HomeActivity::class.java && isAndroidHomeIntent(intent)
             pendingAndroid6LockRequest =
-                !pendingAndroid6HomeRedirect &&
-                    (userSettings.lockOnLaunch || lockRequested)
+                !pendingAndroid6HomeRedirect && lockRequested
+            pendingLockOnLaunch =
+                !pendingAndroid6HomeRedirect && userSettings.lockOnLaunch
         } else {
             // startLockTask() requires a foreground activity. Wait for a focused
             // window as well so locking cannot interfere with initial focus.
@@ -733,7 +750,7 @@ open class MainActivity : AppCompatActivity() {
     override fun onStart() {
         val isFirstStartedHost = startedHosts.isEmpty()
         startedHosts.add(this)
-        activeEventHost = this
+        activateEventHost(this)
         super.onStart()
         if (this::userSettings.isInitialized) {
             startReadyHost(isFirstStartedHost)
@@ -845,7 +862,7 @@ open class MainActivity : AppCompatActivity() {
         if (this in startedHosts && !routingHome && !isApplicationEventHost()) {
             // Reclaim foreground ownership on a real resume, never when a
             // delayed managed-configuration load happens to complete.
-            activeEventHost = this
+            activateEventHost(this)
             if (ready) {
                 AuthenticationManager.init(this)
             }
@@ -875,30 +892,59 @@ open class MainActivity : AppCompatActivity() {
         logWindowLifecycle("onResume completed")
     }
 
+    private fun discardDisabledLaunchLock() {
+        if (pendingLockOnLaunch && !userSettings.lockOnLaunch) {
+            pendingLockOnLaunch = false
+        }
+    }
+
+    private fun canStartLaunchLock(): Boolean =
+        ownerReadyForLock &&
+            (pendingLockOnLaunch || pendingAndroid6LockRequest) &&
+            resumedForLockTask &&
+            (Build.VERSION.SDK_INT == Build.VERSION_CODES.M || hasFocusedWindow) &&
+            isApplicationEventHost() &&
+            !isFinishing &&
+            !isDestroyed
+
     private fun startPendingLaunchLockIfFocused() {
-        val android6 = Build.VERSION.SDK_INT == Build.VERSION_CODES.M
-        val pendingLock =
-            if (android6) {
-                pendingAndroid6LockRequest
-            } else {
-                pendingLockOnLaunch
-            }
-        if (
-            !ownerReadyForLock ||
-                !pendingLock ||
-                !resumedForLockTask ||
-                (!android6 && !hasFocusedWindow) ||
-                !isApplicationEventHost() ||
-                isFinishing ||
-                isDestroyed ||
-                launchLockJob?.isActive == true
-        ) {
+        if (!this::userSettings.isInitialized) {
             return
         }
-        // Consume only once the activity can perform the lock. If it stops during
-        // worker preparation, leave the request pending for the next resume.
+        discardDisabledLaunchLock()
+        if (!canStartLaunchLock() || launchLockJob?.isActive == true) {
+            return
+        }
+        // An explicit Android 6 lock request is independent of lock-on-launch.
+        val explicitRequest = pendingAndroid6LockRequest
+        val stillRequested = { explicitRequest || userSettings.lockOnLaunch }
         launchLockJob = lifecycleScope.launch {
-            tryLockTask(this@MainActivity)
+            for (attempt in 1..LAUNCH_LOCK_ATTEMPTS) {
+                if (!canStartLaunchLock() || !stillRequested()) {
+                    discardDisabledLaunchLock()
+                    return@launch
+                }
+                val locked =
+                    tryLockTask(
+                        this@MainActivity,
+                        canDispatch = { resumedForLockTask && stillRequested() },
+                        canUseActivity = ::canStartLaunchLock,
+                    )
+                if (locked) {
+                    // Do not replay a successful request on later focus changes,
+                    // including a screen-pinning confirmation or manual unlock.
+                    break
+                }
+                discardDisabledLaunchLock()
+                if (!canStartLaunchLock() || !stillRequested()) {
+                    return@launch
+                }
+                if (attempt < LAUNCH_LOCK_ATTEMPTS) {
+                    delay(1.seconds)
+                }
+            }
+            // Retry transient failures without trapping devices in an endless
+            // startup spinner when Android permanently rejects the lock.
             pendingLockOnLaunch = false
             pendingAndroid6LockRequest = false
         }
@@ -966,9 +1012,10 @@ open class MainActivity : AppCompatActivity() {
             // When another task is still started, transfer ownership rather than
             // stranding process-wide events or authentication on the stopped host.
             val nextHost = startedHosts.last()
-            activeEventHost = nextHost
+            activateEventHost(nextHost)
             if (nextHost::userSettings.isInitialized) {
                 AuthenticationManager.init(nextHost)
+                nextHost.startPendingLaunchLockIfFocused()
             }
         }
         if (
@@ -1010,6 +1057,7 @@ open class MainActivity : AppCompatActivity() {
                 // request a new lock after the user has deliberately unlocked it.
                 pendingAndroid6HomeRedirect = true
                 pendingAndroid6LockRequest = false
+                pendingLockOnLaunch = false
                 return
             }
             if (consumeAndroid6LockRequest(intent)) {
@@ -1093,12 +1141,13 @@ open class MainActivity : AppCompatActivity() {
         unregisterMqttCommandHost = null
         if (activeEventHost === this) {
             val nextStartedHost = startedHosts.lastOrNull()
-            activeEventHost = nextStartedHost ?: createdHosts.lastOrNull()
+            activateEventHost(nextStartedHost ?: createdHosts.lastOrNull())
             if (
                 nextStartedHost != null &&
                     nextStartedHost::userSettings.isInitialized
             ) {
                 AuthenticationManager.init(nextStartedHost)
+                nextStartedHost.startPendingLaunchLockIfFocused()
             }
         }
         restrictionBinding?.close()

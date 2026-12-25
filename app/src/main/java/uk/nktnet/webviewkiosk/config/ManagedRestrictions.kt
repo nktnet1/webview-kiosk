@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Android managed configuration is a Binder/storage read, not a local preference.
@@ -34,6 +35,7 @@ import kotlinx.coroutines.launch
 internal class ManagedRestrictions private constructor(private val app: Context) {
     private data class Snapshot(
         val revision: Long,
+        val configurationRevision: Long,
         val bundle: Bundle,
         val values: Map<String, Any?>,
     )
@@ -146,7 +148,17 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                                     } else {
                                         emptyList()
                                     }
-                                current.value = Snapshot(revision, bundle, values)
+                                current.value =
+                                    Snapshot(
+                                        revision,
+                                        if (changed || previous == null) {
+                                            revision
+                                        } else {
+                                            previous.configurationRevision
+                                        },
+                                        bundle,
+                                        values,
+                                    )
                                 subscribers
                             }
                         }
@@ -193,6 +205,42 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     suspend fun awaitCurrent() {
         val revision = synchronized(revisionLock) { requested }
         current.first { (it?.revision ?: 0L) >= revision }
+    }
+
+    /**
+     * Do not leave an active command queue or a confirmation dialog waiting
+     * indefinitely when a refresh fails. The initial startup gate is separate.
+     */
+    suspend fun awaitCurrentForPolicy(): Boolean {
+        val loaded =
+            withTimeoutOrNull(5.seconds) {
+                awaitCurrent()
+                true
+            } ?: false
+        if (!loaded) {
+            Log.w(
+                javaClass.simpleName,
+                "Managed settings unavailable for policy action",
+            )
+        }
+        return loaded
+    }
+
+    /**
+     * Approve work against the loaded configuration, not a later one. A refresh with
+     * identical values preserves the approval. While a newer read is pending, policy
+     * mutations must wait or decline rather than use the stale snapshot.
+     */
+    fun captureConfigurationApproval(): () -> Boolean {
+        val approved = checkNotNull(current.value).configurationRevision
+        return {
+            synchronized(revisionLock) {
+                val snapshot = current.value
+                snapshot != null &&
+                    snapshot.revision == requested &&
+                    snapshot.configurationRevision == approved
+            }
+        }
     }
 
     fun observeChanges(listener: () -> Unit): AutoCloseable {
