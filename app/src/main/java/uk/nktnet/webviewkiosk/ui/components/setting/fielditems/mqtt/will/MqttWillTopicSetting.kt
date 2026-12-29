@@ -9,11 +9,10 @@ import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
-import uk.nktnet.webviewkiosk.managers.MqttManager.mqttVariableReplacement
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
-import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
-import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
+import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopicTemplate
+import uk.nktnet.webviewkiosk.utils.resolveMqttTopic
 
 @Composable
 fun MqttWillTopicSetting() {
@@ -32,20 +31,8 @@ fun MqttWillTopicSetting() {
         initialValue = userSettings.mqttWillTopic,
         settingKey = settingKey,
         restricted = userSettings.isRestricted(settingKey),
-        resolveForValidation = {
-            GlobalVariableResolver(context)
-                .replace(
-                    it,
-                    mapOf(
-                        MqttVariableName.USERNAME.name to
-                            UserSettings(context).mqttUsername,
-                    ),
-                )
-        },
-        validator = { it.isEmpty() || isValidMqttPublishTopic(it) },
-        descriptionFormatter = {
-            mqttVariableReplacement(it)
-        },
+        validator = userSettings::isValidMqttPublishTopicTemplate,
+        descriptionFormatter = userSettings::resolveMqttTopic,
         isMultiline = false,
         onSave = { userSettings.mqttWillTopic = it },
     )

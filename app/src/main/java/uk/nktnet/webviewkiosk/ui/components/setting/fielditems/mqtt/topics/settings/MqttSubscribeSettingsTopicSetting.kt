@@ -9,10 +9,10 @@ import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
-import uk.nktnet.webviewkiosk.managers.MqttManager.mqttVariableReplacement
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
-import uk.nktnet.webviewkiosk.utils.isValidMqttSubscribeTopic
+import uk.nktnet.webviewkiosk.utils.isValidMqttSubscribeTopicTemplate
+import uk.nktnet.webviewkiosk.utils.resolveMqttTopic
 
 @Composable
 fun MqttSubscribeSettingsTopicSetting() {
@@ -29,10 +29,8 @@ fun MqttSubscribeSettingsTopicSetting() {
             ),
         placeholder = stringResource(R.string.ui_e_g_wk_settings),
         initialValue = userSettings.mqttSubscribeSettingsTopic,
-        validator = { it.isEmpty() || isValidMqttSubscribeTopic(it) },
-        descriptionFormatter = {
-            mqttVariableReplacement(it)
-        },
+        validator = userSettings::isValidMqttSubscribeTopicTemplate,
+        descriptionFormatter = userSettings::resolveMqttTopic,
         settingKey = settingKey,
         restricted = userSettings.isRestricted(settingKey),
         isMultiline = false,

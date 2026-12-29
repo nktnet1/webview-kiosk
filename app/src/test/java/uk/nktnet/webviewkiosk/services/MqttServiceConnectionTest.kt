@@ -53,6 +53,7 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowPowerManager
+import uk.nktnet.webviewkiosk.BuildConfig
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -784,6 +785,32 @@ class MqttServiceConnectionTest {
         assertEquals(
             savedCatalog,
             discoveryStorage { catalog(brokerKey, ha.configTopic) },
+        )
+    }
+
+    @Test
+    fun onlyConfiguredMqttSubscriptionsExpandVariablesAndOnlyOnce() {
+        settings.mqttHomeAssistantEnabled = true
+        val birthTopic = $$"homeassistant/${APP_VERSION}/${USERNAME}/status"
+        settings.mqttHomeAssistantStatusTopic = birthTopic
+        val username = $$"kiosk-${APP_VERSION}"
+        settings.mqttUsername = username
+        settings.mqttSubscribeCommandTopic = $$"wk/${USERNAME}/commands"
+        settings.mqttSubscribeSettingsTopic = $$"wk/${APP_VERSION}/settings"
+        settings.mqttSubscribeRequestTopic =
+            $$"wk/${USERNAME}/${APP_VERSION}/requests"
+
+        val connection = connect()
+
+        assertEquals(
+            homeAssistant().controlTopics +
+                setOf(
+                    birthTopic,
+                    "wk/$username/commands",
+                    "wk/${BuildConfig.VERSION_NAME}/settings",
+                    "wk/$username/${BuildConfig.VERSION_NAME}/requests",
+                ),
+            connection.subscriptions,
         )
     }
 

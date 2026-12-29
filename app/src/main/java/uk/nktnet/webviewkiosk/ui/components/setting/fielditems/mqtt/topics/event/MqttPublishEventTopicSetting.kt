@@ -7,10 +7,10 @@ import androidx.compose.ui.res.stringResource
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
-import uk.nktnet.webviewkiosk.managers.MqttManager.mqttVariableReplacement
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
-import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
+import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopicTemplate
+import uk.nktnet.webviewkiosk.utils.resolveMqttTopic
 
 @Composable
 fun MqttPublishEventTopicSetting() {
@@ -27,10 +27,8 @@ fun MqttPublishEventTopicSetting() {
             ),
         placeholder = $$"e.g. wk/event/${$${MqttVariableName.EVENT_TYPE.name}}",
         initialValue = userSettings.mqttPublishEventTopic,
-        descriptionFormatter = {
-            mqttVariableReplacement(it)
-        },
-        validator = { it.isEmpty() || isValidMqttPublishTopic(it) },
+        descriptionFormatter = userSettings::resolveMqttTopic,
+        validator = userSettings::isValidMqttPublishTopicTemplate,
         settingKey = settingKey,
         restricted = userSettings.isRestricted(settingKey),
         isMultiline = false,

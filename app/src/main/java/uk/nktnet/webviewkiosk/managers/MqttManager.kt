@@ -85,13 +85,13 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUserPresentEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundVolumeChangedEvent
 import uk.nktnet.webviewkiosk.utils.BaseJson
-import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
 import uk.nktnet.webviewkiosk.utils.boundedTextPreview
 import uk.nktnet.webviewkiosk.utils.filterSettingsJson
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 import uk.nktnet.webviewkiosk.utils.isValidMqttSubscribeTopic
+import uk.nktnet.webviewkiosk.utils.resolveMqttVariables
 
 data class MqttLogEntry(
     val timestamp: Date,
@@ -1312,13 +1312,12 @@ object MqttManager {
         }
         val haControlTopics =
             homeAssistantSession?.discovery?.controlTopics.orEmpty()
-        if (
-            mqttVariableReplacement(config.subscribeCommandTopic) !in haControlTopics
-        ) {
+        val commandTopic = mqttVariableReplacement(config.subscribeCommandTopic)
+        if (commandTopic !in haControlTopics) {
             subscribeTopic(
                 subscribingClient,
                 epoch = epoch,
-                topic = config.subscribeCommandTopic,
+                topic = commandTopic,
                 qos = config.subscribeCommandQos,
                 retainHandling = config.subscribeCommandRetainHandling,
                 retainAsPublished = config.subscribeCommandRetainAsPublished,
@@ -1331,14 +1330,12 @@ object MqttManager {
             }
         }
 
-        if (
-            mqttVariableReplacement(config.subscribeSettingsTopic) !in
-                haControlTopics
-        ) {
+        val settingsTopic = mqttVariableReplacement(config.subscribeSettingsTopic)
+        if (settingsTopic !in haControlTopics) {
             subscribeTopic(
                 subscribingClient,
                 epoch,
-                config.subscribeSettingsTopic,
+                settingsTopic,
                 config.subscribeSettingsQos,
                 config.subscribeSettingsRetainHandling,
                 config.subscribeSettingsRetainAsPublished,
@@ -1348,13 +1345,13 @@ object MqttManager {
                 }
             }
         }
-        if (
-            mqttVariableReplacement(config.subscribeRequestTopic) !in haControlTopics
-        ) {
+
+        val requestTopic = mqttVariableReplacement(config.subscribeRequestTopic)
+        if (requestTopic !in haControlTopics) {
             subscribeTopic(
                 subscribingClient,
                 epoch,
-                config.subscribeRequestTopic,
+                requestTopic,
                 config.subscribeRequestQos,
                 config.subscribeRequestRetainHandling,
                 config.subscribeRequestRetainAsPublished,
@@ -1653,6 +1650,7 @@ object MqttManager {
         }
     }
 
+    // Regular MQTT filters are already resolved. Home Assistant topics are literal.
     private fun subscribeTopic(
         c: Mqtt5AsyncClient,
         epoch: Long,
@@ -1665,18 +1663,17 @@ object MqttManager {
         if (getReadyClient() !== c || subscriptionEpoch.get() != epoch) {
             return
         }
-        val subscribeTopic = mqttVariableReplacement(topic)
-        if (!isValidMqttSubscribeTopic(subscribeTopic)) {
+        if (!isValidMqttSubscribeTopic(topic)) {
             addDebugLog(
                 "subscribe failed",
-                "${mqttLogTopic(subscribeTopic)}\nerror: Invalid topic name",
+                "${mqttLogTopic(topic)}\nerror: Invalid topic name",
             )
             return
         }
         try {
             @SuppressLint("NewApi")
             c.subscribeWith()
-                .topicFilter(subscribeTopic)
+                .topicFilter(topic)
                 .qos(qos.toMqttQos())
                 .retainHandling(retainHandling.toMqttRetainHandling())
                 .retainAsPublished(retainAsPublished)
@@ -1693,16 +1690,16 @@ object MqttManager {
                 }
                 .send()
                 .whenComplete { ack, throwable ->
-                    handleSubscriptionAck(c, epoch, subscribeTopic, ack, throwable)
+                    handleSubscriptionAck(c, epoch, topic, ack, throwable)
                 }
         } catch (e: Exception) {
             addDebugLog(
                 "subscribe failed",
-                "${mqttLogTopic(subscribeTopic)}\nerror: $e",
+                "${mqttLogTopic(topic)}\nerror: $e",
             )
             Log.e(
                 javaClass.simpleName,
-                "Failed to subscribe to topic $subscribeTopic",
+                "Failed to subscribe to topic $topic",
                 e,
             )
         }
@@ -1941,12 +1938,12 @@ object MqttManager {
         additionalReplacementMap: Map<String, String> = emptyMap(),
     ): String {
         val currentConfig = config
-        val context = checkNotNull(effectiveSettings).context
-        return GlobalVariableResolver(context, currentConfig.appInstanceId)
-            .replace(
-                value,
-                mapOf(MqttVariableName.USERNAME.name to currentConfig.username) +
-                    additionalReplacementMap,
-            )
+        return resolveMqttVariables(
+            context = checkNotNull(effectiveSettings).context,
+            value = value,
+            username = currentConfig.username,
+            appInstanceId = currentConfig.appInstanceId,
+            additionalReplacementMap = additionalReplacementMap,
+        )
     }
 }

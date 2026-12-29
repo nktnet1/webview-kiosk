@@ -13,10 +13,42 @@ import kotlinx.serialization.json.buildJsonObject
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.GlobalVariableSettings
+import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
+
+internal fun resolveMqttVariables(
+    context: Context,
+    value: String,
+    username: String,
+    appInstanceId: String? = null,
+    additionalReplacementMap: Map<String, String> = emptyMap(),
+): String =
+    GlobalVariableResolver(context, appInstanceId)
+        .replace(
+            value,
+            mapOf(MqttVariableName.USERNAME.name to username) +
+                additionalReplacementMap,
+        )
+
+// The editor must use the saved username even before the client reconnects.
+internal fun UserSettings.resolveMqttTopic(template: String): String =
+    resolveMqttVariables(context, template, mqttUsername)
+
+// Clearing the field restores its default. A nonblank template must resolve to
+// a valid topic, including when the broker accepts anonymous connections.
+internal fun UserSettings.isValidMqttPublishTopicTemplate(
+    template: String,
+): Boolean =
+    template.isBlank() || isValidMqttPublishTopic(resolveMqttTopic(template))
+
+internal fun UserSettings.isValidMqttSubscribeTopicTemplate(
+    template: String,
+): Boolean =
+    template.isBlank() || isValidMqttSubscribeTopic(resolveMqttTopic(template))
 
 fun isValidMqttPublishTopic(topic: String): Boolean {
     return topic.matches(Regex("^[^\\u0000+#]+$"))
