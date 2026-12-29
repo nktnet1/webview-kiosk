@@ -86,6 +86,7 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUserPresentEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundVolumeChangedEvent
 import uk.nktnet.webviewkiosk.utils.BaseJson
 import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
+import uk.nktnet.webviewkiosk.utils.boundedTextPreview
 import uk.nktnet.webviewkiosk.utils.filterSettingsJson
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
@@ -98,6 +99,9 @@ data class MqttLogEntry(
     val message: String?,
     val messageId: String?,
 )
+
+internal fun mqttLogTopic(topic: String) =
+    "topic: ${boundedTextPreview(topic, 1_024)}"
 
 object MqttManager {
     private const val DISCONNECT_EVENT_TIMEOUT_MS = 5_000L
@@ -120,7 +124,12 @@ object MqttManager {
 
     private val scope = CoroutineScope(Dispatchers.Default)
 
-    private val logHistory = DebugLogBuffer<MqttLogEntry>()
+    private val logHistory =
+        DebugLogBuffer<MqttLogEntry> {
+            it.tag.length +
+                it.message.orEmpty().length +
+                it.messageId.orEmpty().length
+        }
     val debugLogs = logHistory.entries
     private val pendingCancelConnect: AtomicBoolean = AtomicBoolean(false)
     // A reconnect can reuse the same HiveMQ client while replacing its broker
@@ -151,7 +160,14 @@ object MqttManager {
         message: String? = null,
         messageId: String? = null,
     ) {
-        logHistory.append(MqttLogEntry(Date(), tag, message, messageId))
+        logHistory.append(
+            MqttLogEntry(
+                Date(),
+                DebugLogBuffer.boundedTag(tag),
+                DebugLogBuffer.boundedMessage(message),
+                DebugLogBuffer.boundedMessageId(messageId),
+            ),
+        )
     }
 
     val debugLogHistory: List<MqttLogEntry>
@@ -1154,12 +1170,14 @@ object MqttManager {
         messageId: String? = null,
         whenComplete: ((Mqtt5PublishResult?, Throwable?) -> Unit)? = null,
     ) {
+        val logTopic = mqttLogTopic(topic)
+        val logId = DebugLogBuffer.boundedMessageId(messageId)
         if (!isValidMqttPublishTopic(topic)) {
             val error = IllegalArgumentException("Invalid publish topic name.")
             addDebugLog(
                 "publish failed",
-                "topic: $topic\nerror: Invalid publish topic name.",
-                messageId,
+                "$logTopic\nerror: Invalid publish topic name.",
+                logId,
             )
             whenComplete?.invoke(null, error)
             return
@@ -1168,6 +1186,14 @@ object MqttManager {
         // A completion can arrive after this client was replaced, disconnected, or
         // transparently reconnected with a different broker session.
         val publishingEpoch = subscriptionEpoch.get()
+        // Only capture a bounded preview while waiting for the acknowledgement.
+        // The MQTT client still receives the original payload.
+        val prefix = "$logTopic\npayload: "
+        val logPayload =
+            boundedTextPreview(
+                payload,
+                DebugLogBuffer.MAX_MESSAGE_CHARS - prefix.length,
+            )
         try {
             @SuppressLint("NewApi")
             c.publishWith()
@@ -1196,22 +1222,22 @@ object MqttManager {
                     if (throwable == null) {
                         addDebugLog(
                             "publish success",
-                            "topic: $topic\npayload: $payload",
-                            messageId,
+                            prefix + logPayload,
+                            logId,
                         )
                     } else {
                         addDebugLog(
                             "publish error",
-                            "topic: $topic\nerror: $throwable",
-                            messageId,
+                            "$logTopic\nerror: $throwable",
+                            logId,
                         )
                     }
                 }
         } catch (e: Exception) {
             addDebugLog(
                 "publish failed",
-                "topic: $topic\nerror: $e",
-                messageId,
+                "$logTopic\nerror: $e",
+                logId,
             )
             whenComplete?.invoke(null, e)
         }
@@ -1366,7 +1392,7 @@ object MqttManager {
         ) {
             addDebugLog(
                 "settings received",
-                "topic: ${publish.topic}",
+                mqttLogTopic(publish.topic.toString()),
                 messageId = settingsMessage.messageId,
             )
             RemoteMessageManager.emitSettings(
@@ -1377,7 +1403,7 @@ object MqttManager {
         } else {
             addDebugLog(
                 "settings received (ignored)",
-                "topic: ${publish.topic}",
+                mqttLogTopic(publish.topic.toString()),
                 messageId = settingsMessage.messageId,
             )
         }
@@ -1414,6 +1440,15 @@ object MqttManager {
                     payloadStr,
                 )
 
+            // The generated settings request string includes every selector and
+            // the full message ID, even for a request aimed at another device.
+            val requestName =
+                when (request) {
+                    is InboundSettingsRequest -> "get_settings"
+                    is InboundErrorRequest ->
+                        "Request Error: ${DebugLogBuffer.boundedMessage(request.error)}"
+                    else -> request.toString()
+                }
             val targetInstances = request.targetInstances
             val targetUsernames = request.targetUsernames
             if (
@@ -1442,7 +1477,7 @@ object MqttManager {
 
                 addDebugLog(
                     "request received",
-                    "topic: ${publish.topic}\nrequest: $request",
+                    "${mqttLogTopic(publish.topic.toString())}\nrequest: $requestName",
                     request.messageId,
                 )
                 RemoteMessageManager.emitRequest(
@@ -1453,7 +1488,7 @@ object MqttManager {
             } else {
                 addDebugLog(
                     "request received (ignored)",
-                    "topic: ${publish.topic}\nrequest: $request",
+                    "${mqttLogTopic(publish.topic.toString())}\nrequest: $requestName",
                     request.messageId,
                 )
             }
@@ -1521,7 +1556,7 @@ object MqttManager {
             ) {
                 addDebugLog(
                     "command received",
-                    "topic: ${publish.topic}\ncommand: $command",
+                    "${mqttLogTopic(publish.topic.toString())}\ncommand: $command",
                     command.messageId,
                 )
                 RemoteMessageManager.emitCommand(
@@ -1532,7 +1567,7 @@ object MqttManager {
             } else {
                 addDebugLog(
                     "command received (ignored)",
-                    "topic: ${publish.topic}\ncommand: $command",
+                    "${mqttLogTopic(publish.topic.toString())}\ncommand: $command",
                     command.messageId,
                 )
             }
@@ -1594,21 +1629,22 @@ object MqttManager {
         if (getReadyClient() !== c || subscriptionEpoch.get() != epoch) {
             return
         }
+        val logTopic = mqttLogTopic(topic)
         val rejected = ack?.reasonCodes?.filter { it.code >= 0x80 }.orEmpty()
         when {
             failure != null ->
-                addDebugLog("subscribe error", "topic: $topic\nerror: $failure")
+                addDebugLog("subscribe error", "$logTopic\nerror: $failure")
             ack == null ->
                 addDebugLog(
                     "subscribe error",
-                    "topic: $topic\nerror: Missing SUBACK",
+                    "$logTopic\nerror: Missing SUBACK",
                 )
             rejected.isNotEmpty() ->
                 addDebugLog(
                     "subscribe error",
-                    "topic: $topic\nrejected reason codes: ${rejected.joinToString()}",
+                    "$logTopic\nrejected reason codes: ${rejected.joinToString()}",
                 )
-            else -> addDebugLog("subscribe success", "topic: $topic")
+            else -> addDebugLog("subscribe success", logTopic)
         }
     }
 
@@ -1628,7 +1664,7 @@ object MqttManager {
         if (!isValidMqttSubscribeTopic(subscribeTopic)) {
             addDebugLog(
                 "subscribe failed",
-                "topic: $subscribeTopic\nerror: Invalid topic name",
+                "${mqttLogTopic(subscribeTopic)}\nerror: Invalid topic name",
             )
             return
         }
@@ -1655,7 +1691,10 @@ object MqttManager {
                     handleSubscriptionAck(c, epoch, subscribeTopic, ack, throwable)
                 }
         } catch (e: Exception) {
-            addDebugLog("subscribe failed", "topic: $subscribeTopic\nerror: $e")
+            addDebugLog(
+                "subscribe failed",
+                "${mqttLogTopic(subscribeTopic)}\nerror: $e",
+            )
             Log.e(
                 javaClass.simpleName,
                 "Failed to subscribe to topic $subscribeTopic",

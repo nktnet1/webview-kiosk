@@ -16,7 +16,7 @@ import org.junit.Test
 class DebugLogBufferTest {
     @Test
     fun retainsOnlyLatestHundredWithoutChangingPriorSnapshots() {
-        val buffer = DebugLogBuffer<Int>()
+        val buffer = DebugLogBuffer<Int> { 1 }
         repeat(100) { buffer.append(it) }
         val firstSnapshot = buffer.entries.value
 
@@ -28,7 +28,7 @@ class DebugLogBufferTest {
 
     @Test
     fun clearIsImmediatelyVisibleAndLeavesNewMessagesIntact() {
-        val buffer = DebugLogBuffer<String>()
+        val buffer = DebugLogBuffer(String::length)
         buffer.append("old")
         buffer.clear()
         assertTrue(buffer.entries.value.isEmpty())
@@ -39,8 +39,46 @@ class DebugLogBufferTest {
     }
 
     @Test
+    fun textBudgetKeepsTheNewestEntriesAndAllowsAnExactFit() {
+        val buffer = DebugLogBuffer(String::length)
+        val large = "a".repeat(DebugLogBuffer.MAX_HISTORY_CHARS - 3)
+        buffer.append("x")
+        buffer.append("yz")
+        buffer.append(large)
+        val full = buffer.entries.value
+        assertEquals(listOf("x", "yz", large), full)
+
+        buffer.append("new")
+        assertEquals(listOf(large, "new"), buffer.entries.value)
+        assertEquals(listOf("x", "yz", large), full)
+        buffer.append("z".repeat(DebugLogBuffer.MAX_HISTORY_CHARS + 1))
+        assertEquals(listOf(large, "new"), buffer.entries.value)
+        buffer.clear()
+        buffer.append(large)
+        assertEquals(listOf(large), buffer.entries.value)
+    }
+
+    @Test
+    fun concurrentLargeEntriesRespectTheSameTextBudget() = runBlocking {
+        val buffer = DebugLogBuffer(String::length)
+        val size = DebugLogBuffer.MAX_HISTORY_CHARS / 8
+        coroutineScope {
+            repeat(4) { writer ->
+                launch(Dispatchers.Default) {
+                    repeat(20) { buffer.append("$writer-$it".padEnd(size, 'a')) }
+                }
+            }
+        }
+        assertEquals(8, buffer.entries.value.distinct().size)
+        assertEquals(
+            DebugLogBuffer.MAX_HISTORY_CHARS,
+            buffer.entries.value.sumOf { it.length },
+        )
+    }
+
+    @Test
     fun slowCollectorNeverReplaysOldEventsAfterClear() = runBlocking {
-        val buffer = DebugLogBuffer<Int>()
+        val buffer = DebugLogBuffer<Int> { 1 }
         buffer.append(-1)
         val releaseCollector = CompletableDeferred<Unit>()
         val nextSnapshot = CompletableDeferred<List<Int>>()
@@ -75,7 +113,7 @@ class DebugLogBufferTest {
 
     @Test
     fun concurrentWritersDoNotLoseEntriesBelowCapacity() = runBlocking {
-        val buffer = DebugLogBuffer<Int>()
+        val buffer = DebugLogBuffer<Int> { 1 }
         coroutineScope {
             repeat(4) { writer ->
                 launch(Dispatchers.Default) {
