@@ -124,6 +124,30 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    fun debugHistoryBoundsTagsAndMessagesBeforePublishingSnapshots() {
+        val limit = DebugLogBuffer.MAX_MESSAGE_CHARS
+        val exact = "x".repeat(limit)
+        UnifiedPushManager.addDebugLog("normal", exact)
+        assertEquals(exact, UnifiedPushManager.debugLogs.value.single().message)
+
+        val tooLong = "x".repeat(limit - 2) + "😀end"
+        repeat(100) {
+            UnifiedPushManager.addDebugLog("$it".padEnd(200, 'a'), tooLong)
+        }
+        val snapshot = UnifiedPushManager.debugLogHistory
+        assertEquals(7, snapshot.size)
+        assertTrue(snapshot.first().tag.startsWith("93"))
+        assertTrue(snapshot.last().tag.startsWith("99"))
+        for (entry in snapshot) {
+            assertEquals(128, entry.tag.length)
+            assertTrue(entry.tag.endsWith("…"))
+            assertEquals("x".repeat(limit - 2) + "…", entry.message)
+        }
+        UnifiedPushManager.clearLogs()
+        assertTrue(UnifiedPushManager.debugLogs.value.isEmpty())
+    }
+
+    @Test
     fun disabledPushCannotExecuteCommands() {
         userSettings.unifiedPushEnabled = false
         val observed = dispatchCommands { send(commandPayload()) }

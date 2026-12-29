@@ -105,9 +105,17 @@ MQTT settings screens. This includes:
 - messages received or published
 - errors
 
-The latest 100 log entries are kept in memory and displayed in the debug screen.
-Logs do not persist between app restarts. Long messages are displayed as previews.
-Press and hold an entry to copy the full message.
+The debug log keeps up to 100 entries in memory. It drops the oldest entries
+when their combined text would exceed 256 KiB in UTF-16. Restarting the app
+clears the log.
+
+The log shortens long messages, topics and message IDs with an ellipsis (…).
+It keeps up to 16,384 UTF-16 code units per message, including up to 1,024 for
+the topic. The separate message ID field keeps up to 512. These limits apply
+only to logging. MQTT still sends and processes the original data.
+
+Press and hold an entry to copy the stored message, including any text beyond
+the on-screen preview. Search also uses the stored text.
 
 ## 5. Settings [#settings]
 
