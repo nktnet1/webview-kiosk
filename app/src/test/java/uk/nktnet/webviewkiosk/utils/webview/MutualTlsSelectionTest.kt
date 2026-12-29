@@ -9,6 +9,7 @@ import androidx.room.Room
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -189,7 +190,7 @@ class MutualTlsSelectionTest {
             selectOnMain(rule.copy(alias = "configured")) {
                 attempts.add(SystemClock.elapsedRealtime() - startedAt)
                 if (attempts.size == 1) {
-                    delay(5_500L)
+                    delay(5_500.milliseconds)
                     null
                 } else {
                     credentials
