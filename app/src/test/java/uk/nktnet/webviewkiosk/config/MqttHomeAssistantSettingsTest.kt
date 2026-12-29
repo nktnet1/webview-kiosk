@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.config
 
 import android.content.Context
@@ -33,7 +31,7 @@ class MqttHomeAssistantSettingsTest {
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         settings = UserSettings(context)
     }
 
@@ -88,7 +86,7 @@ class MqttHomeAssistantSettingsTest {
         val nameKey = UserSettingsKeys.Mqtt.HomeAssistant.DEVICE_NAME
         val statusKey = UserSettingsKeys.Mqtt.HomeAssistant.STATUS_TOPIC
         shadowOf(restrictions)
-            .setApplicationRestrictions(
+            .publishRestrictions(
                 Bundle().apply {
                     putBoolean(enabledKey, true)
                     putString(prefixKey, "managed/discovery")

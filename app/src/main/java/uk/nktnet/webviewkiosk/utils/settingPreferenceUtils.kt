@@ -16,10 +16,11 @@ fun stringPref(
     default: String,
 ) =
     object : ReadWriteProperty<Any?, String> {
-        override fun getValue(thisRef: Any?, property: KProperty<*>) =
-            if (getRestrictions()?.containsKey(key) == true) {
+        override fun getValue(thisRef: Any?, property: KProperty<*>): String {
+            val restrictions = getRestrictions()
+            return if (restrictions?.containsKey(key) == true) {
                 try {
-                    getRestrictions()?.getString(key)?.takeIf { it.isNotBlank() }
+                    restrictions.getString(key)?.takeIf { it.isNotBlank() }
                         ?: default
                 } catch (_: Exception) {
                     prefs.edit {
@@ -32,6 +33,7 @@ fun stringPref(
                     it.isNotBlank()
                 } ?: default
             }
+        }
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
             if (getRestrictions()?.containsKey(key) != true) {
@@ -48,9 +50,10 @@ fun stringPrefOptional(
     key: String,
 ) =
     object : ReadWriteProperty<Any?, String> {
-        override fun getValue(thisRef: Any?, property: KProperty<*>) =
-            if (getRestrictions()?.containsKey(key) == true) {
-                getRestrictions()?.getString(key) ?: ""
+        override fun getValue(thisRef: Any?, property: KProperty<*>): String {
+            val restrictions = getRestrictions()
+            return if (restrictions?.containsKey(key) == true) {
+                restrictions.getString(key) ?: ""
             } else {
                 try {
                     prefs.getString(key, null) ?: ""
@@ -59,6 +62,7 @@ fun stringPrefOptional(
                     ""
                 }
             }
+        }
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
             if (getRestrictions()?.containsKey(key) != true) {
@@ -76,9 +80,10 @@ fun booleanPref(
     default: Boolean,
 ) =
     object : ReadWriteProperty<Any?, Boolean> {
-        override fun getValue(thisRef: Any?, property: KProperty<*>) =
-            if (getRestrictions()?.containsKey(key) == true) {
-                getRestrictions()?.getBoolean(key) ?: default
+        override fun getValue(thisRef: Any?, property: KProperty<*>): Boolean {
+            val restrictions = getRestrictions()
+            return if (restrictions?.containsKey(key) == true) {
+                restrictions.getBoolean(key)
             } else {
                 try {
                     prefs.getBoolean(key, default)
@@ -89,6 +94,7 @@ fun booleanPref(
                     default
                 }
             }
+        }
 
         override fun setValue(
             thisRef: Any?,
@@ -113,9 +119,10 @@ fun intPref(
 ) =
     object : ReadWriteProperty<Any?, Int> {
         override fun getValue(thisRef: Any?, property: KProperty<*>): Int {
+            val restrictions = getRestrictions()
             val raw =
-                if (getRestrictions()?.containsKey(key) == true) {
-                    getRestrictions()?.getInt(key) ?: default
+                if (restrictions?.containsKey(key) == true) {
+                    restrictions.getInt(key)
                 } else {
                     try {
                         prefs.getInt(key, default)
@@ -146,9 +153,10 @@ fun floatPref(
     default: Float,
 ) =
     object : ReadWriteProperty<Any?, Float> {
-        override fun getValue(thisRef: Any?, property: KProperty<*>) =
-            if (getRestrictions()?.containsKey(key) == true) {
-                getRestrictions()?.getFloat(key) ?: default
+        override fun getValue(thisRef: Any?, property: KProperty<*>): Float {
+            val restrictions = getRestrictions()
+            return if (restrictions?.containsKey(key) == true) {
+                restrictions.getFloat(key)
             } else {
                 try {
                     prefs.getFloat(key, default)
@@ -159,6 +167,7 @@ fun floatPref(
                     default
                 }
             }
+        }
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Float) {
             if (getRestrictions()?.containsKey(key) != true) {
@@ -178,11 +187,12 @@ fun <T : Enum<T>> stringEnumPref(
 ) =
     object : ReadWriteProperty<Any?, T> {
         override fun getValue(thisRef: Any?, property: KProperty<*>): T {
+            val restrictions = getRestrictions()
             val value =
-                if (getRestrictions()?.containsKey(key) == true) {
+                if (restrictions?.containsKey(key) == true) {
                     // A malformed MDM restriction must be handled by the enum's
                     // default rather than throwing or reading the local value.
-                    @Suppress("DEPRECATION") (getRestrictions()?.get(key) as? String)
+                    @Suppress("DEPRECATION") (restrictions.get(key) as? String)
                 } else {
                     try {
                         prefs.getString(key, default)
@@ -210,10 +220,11 @@ fun <T : Enum<T>> enumListPref(
 ) =
     object : ReadWriteProperty<Any?, List<T>> {
         override fun getValue(thisRef: Any?, property: KProperty<*>): List<T> {
+            val restrictions = getRestrictions()
             return try {
                 val jsonArray =
-                    if (getRestrictions()?.containsKey(key) == true) {
-                        JSONArray(getRestrictions()?.getStringArray(key))
+                    if (restrictions?.containsKey(key) == true) {
+                        JSONArray(restrictions.getStringArray(key))
                     } else {
                         val stringValue =
                             prefs.getString(key, null) ?: return default

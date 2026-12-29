@@ -263,8 +263,14 @@ The port defaults to `443`. Wildcards, schemes, paths, query strings and
 fragments are not supported. This prevents a client certificate from being
 sent to a site that was not explicitly configured.
 
-An alias can be provided explicitly for managed devices where the app already
-has access to that KeyChain entry.
+If you omit the alias, {APP_NAME} remembers your certificate choice on this
+device for that host and port. On managed devices, you can specify an alias
+if the app already has access to that KeyChain entry.
+
+If KeyChain cannot load a saved or configured certificate in the first five
+minutes after a reboot, {APP_NAME} retries for up to ten seconds before opening
+the certificate picker. If there is no saved or configured alias, the picker
+opens immediately.
 
 When {APP_NAME} is the device/profile owner, an explicitly configured alias
 is also returned from Android's private-key selection callback for Webview

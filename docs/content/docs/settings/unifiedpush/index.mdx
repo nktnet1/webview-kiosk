@@ -47,8 +47,14 @@ This includes
 - new endpoint
 - errors
 
-A maximum of 100 messages will be stored for the duration of the app activity
-lifecycle. The logs will not persist between app restarts.
+The debug log keeps up to 100 entries in memory. It drops the oldest entries
+when their combined text would exceed 256 KiB in UTF-16. Restarting the app
+clears the log.
+
+The log keeps up to 16,384 UTF-16 code units per message and marks shortened
+messages with an ellipsis (…). This limit applies only to logging.
+Press and hold an entry to copy the stored message, including any text beyond
+the on-screen preview. Search also uses the stored text.
 
 ## 4. Settings [#settings]
 

@@ -104,7 +104,7 @@ class SystemSettings(val context: Context) {
 
     companion object {
         private val appInstanceIdLock = Any()
-        private const val PREFS_NAME = "system_settings"
+        internal const val PREFS_NAME = "system_settings"
         private const val MENU_OFFSET_X = "menu_offset_x"
         private const val MENU_OFFSET_Y = "menu_offset_y"
         private const val IS_KIOSK_CONTROL_PANEL_STICKY =

@@ -2,7 +2,6 @@ package uk.nktnet.webviewkiosk.config
 
 import android.app.KeyguardManager
 import android.content.Context
-import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
@@ -106,14 +105,10 @@ class UserSettings(
             Context.MODE_PRIVATE,
         )
 
-    private val getRestrictions = {
-        (context.getSystemService(Context.RESTRICTIONS_SERVICE)
-                as? RestrictionsManager)
-            ?.applicationRestrictions
-    }
+    private val restrictions = ManagedRestrictions.get(context)
+    private val getRestrictions = restrictions::snapshot
 
-    fun isRestricted(key: String): Boolean =
-        getRestrictions()?.containsKey(key) == true
+    fun isRestricted(key: String): Boolean = restrictions.snapshot().containsKey(key)
 
     // Web Content
     var homeUrl by

@@ -1,7 +1,5 @@
 package uk.nktnet.webviewkiosk.ui.components.setting.dialog
 
-import android.app.admin.DevicePolicyManager
-import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +30,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.AdminAppInfo
@@ -94,7 +95,6 @@ fun DeviceAdminReceiverListDialog(
             showConfirmDialog = false
             selectedApp = null
             onDismiss()
-            DeviceOwnerManager.init(context)
         },
     )
 }
@@ -112,9 +112,8 @@ private fun ConfirmTransferDialog(
     }
 
     val context = LocalContext.current
-    val dpm =
-        context.getSystemService(Context.DEVICE_POLICY_SERVICE)
-            as DevicePolicyManager
+    val scope = rememberCoroutineScope()
+    var transferring by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -167,32 +166,45 @@ private fun ConfirmTransferDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !transferring,
                 onClick = {
-                    if (
-                        !AuthenticationManager.canSaveSettings(UserSettings(context))
-                    ) {
+                    if (transferring) {
                         return@TextButton
                     }
-                    try {
-                        check(
-                            DeviceOwnerManager.getCapabilities(context)
-                                .transferOwnership,
-                        ) {
-                            context.getString(
-                                R.string.ui_error_owner_permission_is_not_granted,
+                    val approval =
+                        AuthenticationManager.captureSettingsWriteApproval(
+                            UserSettings(context),
+                        ) ?: return@TextButton
+                    transferring = true
+                    scope.launch {
+                        try {
+                            val transferred =
+                                DeviceOwnerManager.withApprovedPolicy(
+                                    context,
+                                    approval,
+                                ) { canDispatch ->
+                                    DeviceOwnerManager.transferNativeOwner(
+                                        context.applicationContext,
+                                        selectedAdminReceiver.admin,
+                                        canDispatch,
+                                    )
+                                }
+                            if (transferred) {
+                                onConfirm()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ToastManager.show(
+                                context,
+                                context.getString(
+                                    R.string.ui_error_value,
+                                    e.message,
+                                ),
                             )
+                        } finally {
+                            transferring = false
                         }
-                        dpm.transferOwnership(
-                            DeviceOwnerManager.DAR,
-                            selectedAdminReceiver.admin,
-                            null,
-                        )
-                        onConfirm()
-                    } catch (e: Exception) {
-                        ToastManager.show(
-                            context,
-                            context.getString(R.string.ui_error_value, e.message),
-                        )
                     }
                 },
             ) {

@@ -2,13 +2,20 @@ package uk.nktnet.webviewkiosk.utils.webview
 
 import android.content.Context
 import android.os.Build
+import android.os.Looper
+import android.os.SystemClock
 import android.security.KeyChain
 import androidx.room.Room
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.After
@@ -22,12 +29,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [Build.VERSION_CODES.P])
+@Config(sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P])
+@LooperMode(LooperMode.Mode.PAUSED)
 class MutualTlsSelectionTest {
     private lateinit var context: Context
     private lateinit var database: WebviewKioskDatabase
@@ -89,6 +99,9 @@ class MutualTlsSelectionTest {
                     },
                 )
             assertSame(credentials, valid?.credentials)
+            // Outside the boot window, a missing grant should prompt immediately.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(6))
+            var attempts = 0
             val rejected =
                 selectMutualTlsCredentials(
                     configured,
@@ -99,9 +112,13 @@ class MutualTlsSelectionTest {
                         assertEquals("configured", preselected)
                         "different"
                     },
-                    { null },
+                    {
+                        attempts++
+                        null
+                    },
                 )
             assertNull(rejected)
+            assertEquals(1, attempts)
         }
 
     @Test
@@ -124,23 +141,119 @@ class MutualTlsSelectionTest {
         assertTrue(repository.isAvailable)
     }
 
-    @Test
-    fun inaccessibleRememberedAliasIsRemovedAndPickerCanReplaceIt() = runBlocking {
-        repository.remember(rule.siteKey, "expired", repository.revision).await()
-        val result =
+    // Run retries on the paused main looper so the tests can advance virtual time.
+    private fun CoroutineScope.selectOnMain(
+        site: MutualTlsRule = rule,
+        chooseAlias: suspend (String?) -> String? = { error("Should not prompt") },
+        loadAlias: suspend (String) -> MutualTlsCredentials?,
+    ) =
+        async(Dispatchers.Main.immediate) {
             selectMutualTlsCredentials(
-                rule,
+                site,
                 repository,
                 repository.revision,
                 { true },
-                { preselected ->
+                chooseAlias,
+                loadAlias,
+            )
+        }
+
+    @Test
+    fun knownAliasesRecoverAfterBootWithoutForgettingOrPrompting() = runBlocking {
+        repository.remember(rule.siteKey, "saved", repository.revision).await()
+        rejectAliasWrites()
+        val main = shadowOf(Looper.getMainLooper())
+        val cases =
+            listOf(rule to 10_000L, rule.copy(alias = "configured") to 1_000L)
+        for ([site, waitMs] in cases) {
+            val readyAt = SystemClock.elapsedRealtime() + waitMs
+            val selection =
+                selectOnMain(site) { alias ->
+                    assertEquals(site.alias ?: "saved", alias)
+                    credentials.takeIf { SystemClock.elapsedRealtime() >= readyAt }
+                }
+            main.idleFor(Duration.ofMillis(waitMs - 1))
+            assertEquals("saved", database.mutualTlsAliasDao().alias(rule.siteKey))
+            assertFalse(selection.isCompleted)
+            main.idleFor(Duration.ofMillis(1))
+            assertTrue(selection.isCompleted)
+            assertSame(credentials, selection.await()?.credentials)
+            assertTrue(repository.isAvailable)
+        }
+    }
+
+    @Test
+    fun slowKeyChainCallsCountTowardsTheRetryWindow() = runBlocking {
+        val startedAt = SystemClock.elapsedRealtime()
+        val attempts = mutableListOf<Long>()
+        val selection =
+            selectOnMain(rule.copy(alias = "configured")) {
+                attempts.add(SystemClock.elapsedRealtime() - startedAt)
+                if (attempts.size == 1) {
+                    delay(5_500.milliseconds)
+                    null
+                } else {
+                    credentials
+                }
+            }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertEquals(listOf(0L, 6_000L), attempts)
+        assertTrue(selection.isCompleted)
+        assertSame(credentials, selection.await()?.credentials)
+    }
+
+    @Test
+    fun invalidationDuringKeyChainRetryStopsBeforeAnotherLookupOrPrompt() =
+        runBlocking {
+            repository.remember(rule.siteKey, "saved", repository.revision).await()
+            var loads = 0
+            val selection = selectOnMain {
+                loads++
+                null
+            }
+            assertEquals(1, loads)
+            repository.retain(setOf(rule.siteKey)).await()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+            assertTrue(selection.isCompleted)
+            assertNull(selection.await())
+            assertEquals(1, loads)
+            assertEquals("saved", database.mutualTlsAliasDao().alias(rule.siteKey))
+        }
+
+    @Test
+    fun cancellingDuringRetryLeavesTheRememberedAliasIntact() = runBlocking {
+        repository.remember(rule.siteKey, "saved", repository.revision).await()
+        var loads = 0
+        val selection = selectOnMain {
+            loads++
+            null
+        }
+        selection.cancelAndJoin()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+        assertEquals(1, loads)
+        assertEquals("saved", database.mutualTlsAliasDao().alias(rule.siteKey))
+    }
+
+    @Test
+    fun inaccessibleRememberedAliasIsRemovedAndPickerCanReplaceIt() = runBlocking {
+        repository.remember(rule.siteKey, "expired", repository.revision).await()
+        var prompts = 0
+        val selection =
+            selectOnMain(
+                chooseAlias = { preselected ->
+                    prompts++
                     assertEquals("expired", preselected)
                     assertNull(database.mutualTlsAliasDao().alias(rule.siteKey))
                     "replacement"
                 },
-                { alias -> credentials.takeIf { alias == "replacement" } },
+                loadAlias = { alias ->
+                    credentials.takeIf { alias == "replacement" }
+                },
             )
-        assertSame(credentials, result?.credentials)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+        assertTrue(selection.isCompleted)
+        assertSame(credentials, selection.await()?.credentials)
+        assertEquals(1, prompts)
         assertEquals("replacement", database.mutualTlsAliasDao().alias(rule.siteKey))
     }
 

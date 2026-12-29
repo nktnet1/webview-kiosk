@@ -25,7 +25,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.Q])
-@Suppress("DEPRECATION", "UsePropertyAccessSyntax")
+@Suppress("DEPRECATION")
 class ForegroundWebViewLifecycleControllerTest {
     private class Owner : LifecycleOwner {
         val registry = LifecycleRegistry(this)

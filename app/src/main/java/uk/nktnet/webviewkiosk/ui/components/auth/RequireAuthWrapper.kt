@@ -1,9 +1,6 @@
 package uk.nktnet.webviewkiosk.ui.components.auth
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -25,6 +21,7 @@ import androidx.navigation.NavController
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
@@ -84,24 +81,14 @@ fun RequireAuthWrapper(
                 refreshRequirement()
             }
         }
-        val restrictionsReceiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    refreshRequirement()
-                }
-            }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        ContextCompat.registerReceiver(
-            context,
-            restrictionsReceiver,
-            IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
-            ContextCompat.RECEIVER_EXPORTED,
-        )
+        val restrictionBinding =
+            ManagedRestrictions.get(context).observeChanges(::refreshRequirement)
         // Also close the gap between the first preference read and registration.
         refreshRequirement()
         onDispose {
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
-            context.unregisterReceiver(restrictionsReceiver)
+            restrictionBinding.close()
         }
     }
     if (!requiresAuth.value) {

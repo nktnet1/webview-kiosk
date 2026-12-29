@@ -278,7 +278,7 @@ internal class HomeAssistantMqttSession(
                 }
             }
         if (acknowledged == null && active()) {
-            log("HA publish timed out", "topic: $topic")
+            log("HA publish timed out", mqttLogTopic(topic))
         }
         return acknowledged == true
     }
@@ -490,6 +490,7 @@ internal class HomeAssistantMqttSession(
             complete(false)
             return null
         }
+        val logTopic = mqttLogTopic(topic)
         return try {
             val publication =
                 client
@@ -509,7 +510,7 @@ internal class HomeAssistantMqttSession(
                         } else {
                             "HA publish failed"
                         },
-                        "topic: $topic" +
+                        logTopic +
                             if (error == null) {
                                 ""
                             } else {
@@ -521,7 +522,7 @@ internal class HomeAssistantMqttSession(
             }
             publication
         } catch (e: Exception) {
-            log("HA publish failed", "topic: $topic\nerror: $e")
+            log("HA publish failed", "$logTopic\nerror: $e")
             complete(false)
             null
         }

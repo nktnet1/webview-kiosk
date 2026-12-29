@@ -42,6 +42,7 @@ import uk.nktnet.webviewkiosk.config.GlobalVariableSettings
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
+import uk.nktnet.webviewkiosk.utils.boundedSettingTextPreview
 import uk.nktnet.webviewkiosk.utils.maskPasswordAccessibilityText
 
 @Composable
@@ -117,16 +118,12 @@ fun TextSettingFieldItem(
         onClick = { showDialog = true },
     ) { v ->
         val description =
-            descriptionFormatter?.invoke(v)
-                ?: run {
-                    if (isMultiline) {
-                        v.split("\n").joinToString(" | ").ifBlank {
-                            stringResource(R.string.ui_blank)
-                        }
-                    } else {
-                        v.ifBlank { stringResource(R.string.ui_blank) }
-                    }
-                }
+            boundedSettingTextPreview(
+                v,
+                isMultiline,
+                stringResource(R.string.ui_blank),
+                descriptionFormatter,
+            )
 
         Text(
             text = description,

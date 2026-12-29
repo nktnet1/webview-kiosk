@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.utils.webview
 
 import android.app.Activity
 import android.content.Context
+import android.os.SystemClock
 import android.security.KeyChain
 import android.webkit.ClientCertRequest
 import java.net.URI
@@ -10,11 +11,15 @@ import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -24,6 +29,9 @@ import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
 
 private const val DEFAULT_HTTPS_PORT = 443
+private val KEYCHAIN_BOOT_WINDOW = 5.minutes
+private val KEYCHAIN_RETRY_OFFSETS =
+    listOf(1.seconds, 3.seconds, 6.seconds, 10.seconds)
 
 /**
  * A single exact site that is allowed to use a client certificate.
@@ -134,6 +142,38 @@ internal data class MutualTlsSelection(
     val retryAlias: String? = null,
 )
 
+// A kiosk can start before KeyChain can serve an already authorised alias.
+// Count time spent in KeyChain towards the retry window and skip missed attempts.
+private suspend fun loadKnownAlias(
+    alias: String,
+    isActive: () -> Boolean,
+    loadAlias: suspend (String) -> MutualTlsCredentials?,
+): MutualTlsCredentials? {
+    val startedAt = SystemClock.elapsedRealtime().milliseconds
+    val initial = loadAlias(alias)
+    if (initial != null || startedAt >= KEYCHAIN_BOOT_WINDOW) {
+        return initial
+    }
+    for (offset in KEYCHAIN_RETRY_OFFSETS) {
+        if (!isActive()) {
+            return null
+        }
+        val remaining =
+            startedAt + offset - SystemClock.elapsedRealtime().milliseconds
+        if (!remaining.isPositive()) {
+            continue
+        }
+        delay(remaining)
+        if (!isActive()) {
+            return null
+        }
+        loadAlias(alias)?.let {
+            return it
+        }
+    }
+    return null
+}
+
 /**
  * Resolve a certificate without blocking the UI or responding after a rule change.
  */
@@ -159,7 +199,7 @@ internal suspend fun selectMutualTlsCredentials(
         return null
     }
     val preselected = rule.alias ?: remembered
-    val existing = preselected?.let { loadAlias(it) }
+    val existing = preselected?.let { loadKnownAlias(it, ::active, loadAlias) }
     if (!active()) {
         return null
     }
@@ -267,14 +307,13 @@ fun handleMutualTlsRequest(
                     loadAlias = { alias ->
                         withContext(Dispatchers.IO) {
                             runCatching {
+                                val app = context.applicationContext
                                 val privateKey =
-                                    KeyChain.getPrivateKey(context, alias)
+                                    KeyChain.getPrivateKey(app, alias)
+                                        ?: return@runCatching null
                                 val certificateChain =
-                                    KeyChain.getCertificateChain(context, alias)
-                                if (
-                                    privateKey == null ||
-                                        certificateChain.isNullOrEmpty()
-                                ) {
+                                    KeyChain.getCertificateChain(app, alias)
+                                if (certificateChain.isNullOrEmpty()) {
                                     null
                                 } else {
                                     privateKey to certificateChain

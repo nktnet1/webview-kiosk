@@ -20,6 +20,7 @@ on:
       - 'gradlew'
       - 'gradlew.bat'
       - '.editorconfig'
+      - '.idea/inspectionProfiles/**'
       - '.github/workflows/tests.yaml'
       - '.github/workflows/release.yaml'
   pull_request:
@@ -66,7 +67,7 @@ jobs:
           cache-read-only: >-
             ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
-      - name: Check Kotlin formatting and if/else braces
+      - name: Check Kotlin formatting and style
         run: sh gradlew checkFormatting --build-cache --stacktrace
 
       # Robolectric fetches Android runtime JARs itself, outside Gradle's cache.

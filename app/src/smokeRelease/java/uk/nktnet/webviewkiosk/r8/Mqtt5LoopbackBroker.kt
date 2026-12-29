@@ -88,7 +88,7 @@ internal class Mqtt5LoopbackBroker(private val webSocket: Boolean) : Closeable {
 
                 val topics = HashSet<String>()
                 while (!stopping) {
-                    val (header, body) = receive(input)
+                    val [header, body] = receive(input)
                     when (header and 0xf0) {
                         0x80 -> {
                             check(header == 0x82) { "Invalid SUBSCRIBE flags" }

@@ -77,10 +77,24 @@ class R8RuntimeTest(unittest.TestCase):
         self.assertIn("settings.importJson", runner)
         self.assertIn("settings.exportJson", runner)
         self.assertIn("EmptyCoroutineContext", runner)
-        self.assertIn("FlowCollector<MqttLogEntry>", runner)
+        self.assertIn("MqttManager.debugLogs.collect(", runner)
+        self.assertIn("FlowCollector<List<MqttLogEntry>>", runner)
         self.assertIn("FlowCollector<", runner)
         self.assertIn("RemoteMessageManager.RemoteMessage<", runner)
         self.assertIn("InboundRequestMessage", runner)
+
+    def test_mqtt_probe_starts_with_fresh_log_history(self):
+        runner = (ROOT / "app/src/smokeRelease/java/uk/nktnet/webviewkiosk/r8/SmokeReleaseInstrumentation.kt").read_text()
+        probe = runner[runner.index("private fun mqttLoopback("):]
+        self.assertLess(
+            probe.index("MqttManager.clearLogs()"),
+            probe.index("MqttManager.debugLogs.collect("),
+        )
+        self.assertLess(
+            probe.index("MqttManager.debugLogs.collect("),
+            probe.index("MqttManager.connect("),
+        )
+        self.assertIn("confirmedTopics.add(topic)", probe)
 
     def test_parses_all_named_probes_and_errors(self):
         statuses = dict.fromkeys(runtime.PROBES, "pass")

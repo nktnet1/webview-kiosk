@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.config
 
 import android.content.Context
@@ -40,7 +38,7 @@ class UserAgentSettingsTest {
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        shadowOf(restrictions).setApplicationRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictions(Bundle())
         settings = UserSettings(context)
     }
 
@@ -76,7 +74,7 @@ class UserAgentSettingsTest {
     fun managedTemplateIsResolvedWithoutChangingTheRestrictedSetting() {
         settings.userAgent = "Custom/1.0"
         shadowOf(restrictions)
-            .setApplicationRestrictions(Bundle().apply { putString(key, template) })
+            .publishRestrictions(Bundle().apply { putString(key, template) })
         assertTrue(settings.isRestricted(key))
         val defaultAgent = WebSettings.getDefaultUserAgent(context)
         val appName = context.getString(R.string.app_name)

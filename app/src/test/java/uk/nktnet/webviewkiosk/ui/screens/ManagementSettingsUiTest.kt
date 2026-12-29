@@ -1,5 +1,3 @@
-@file:Suppress("UsePropertyAccessSyntax")
-
 package uk.nktnet.webviewkiosk.ui.screens
 
 import android.content.ClipboardManager
@@ -66,6 +64,7 @@ import uk.nktnet.webviewkiosk.config.data.ManagementCapabilities
 import uk.nktnet.webviewkiosk.config.data.ManagementOwner
 import uk.nktnet.webviewkiosk.config.data.ManagementUserType
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.ui.components.setting.ManagementStatusCard
 import uk.nktnet.webviewkiosk.ui.components.setting.ShizukuActivationSection
@@ -653,7 +652,7 @@ class ManagementSettingsUiTest {
 
     private fun restrictHome() {
         shadowOf(controller.get().getSystemService(RestrictionsManager::class.java))
-            .setApplicationRestrictions(
+            .publishRestrictions(
                 Bundle().apply {
                     putBoolean(
                         UserSettingsKeys.Device.Owner.LockTaskFeature.HOME,

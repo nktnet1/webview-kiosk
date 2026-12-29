@@ -266,6 +266,13 @@ fun generateUuidFileName(originalName: String): String {
 }
 
 private fun getFileSizeFromUri(context: Context, uri: Uri): Long? {
+    // Direct file URIs need only filesystem metadata, not an opened descriptor.
+    if (uri.scheme == ContentResolver.SCHEME_FILE) {
+        return readOptionalFileMetadata {
+            uri.path?.let(::File)?.takeIf { it.isFile }?.length()
+        }
+    }
+
     val contentResolver = context.contentResolver
     val sizeFromMetadata =
         try {

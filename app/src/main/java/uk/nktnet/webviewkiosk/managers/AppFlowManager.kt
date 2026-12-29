@@ -12,6 +12,7 @@ import android.content.pm.ResolveInfo
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.annotation.WorkerThread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -89,6 +90,7 @@ object AppFlowManager {
     }
         .flowOn(Dispatchers.IO)
 
+    @WorkerThread
     fun getLaunchablePackageNames(
         context: Context,
         filterLockTaskPermitted: Boolean = false,
@@ -96,6 +98,7 @@ object AppFlowManager {
         return getLaunchablePackages(context, filterLockTaskPermitted).keys.toList()
     }
 
+    @WorkerThread
     @RequiresApi(Build.VERSION_CODES.O)
     fun getLockTaskPackageNames(context: Context): List<String> {
         return DeviceOwnerManager.getLockTaskPackages(context)
@@ -239,12 +242,11 @@ object AppFlowManager {
     fun getLockTaskAppsFlow(
         context: Context,
         chunkSize: Int = 5,
-    ): Flow<AppLoadState<AppInfo>> {
-        return getAppsFlowFromPackageList(
-            context,
-            getLockTaskPackageNames(context),
-            chunkSize,
-        )
+    ): Flow<AppLoadState<AppInfo>> = flow {
+        val packages = DeviceOwnerManager.withPolicy {
+            getLockTaskPackageNames(context)
+        }
+        getAppsFlowFromPackageList(context, packages, chunkSize).collect { emit(it) }
     }
 
     fun getInstalledAppsFlow(

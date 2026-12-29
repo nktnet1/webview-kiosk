@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.util.Log
 import android.view.WindowManager
+import androidx.annotation.WorkerThread
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.webkit.WebViewCompat
@@ -143,22 +144,27 @@ fun applyBlockScreenCapture(context: Context, shouldBlock: Boolean) {
     }
 }
 
-fun updateDeviceSettings(context: Context) {
+fun updateLocalDeviceSettings(context: Context) {
     val userSettings = UserSettings(context)
     KeepScreenOnStateSingleton.setKeepScreenOn(userSettings.keepScreenOn)
     ThemeStateSingleton.setTheme(userSettings.theme)
     setDeviceRotation(context, userSettings.rotation)
     setWindowBrightness(context, userSettings.brightness)
     applyBlockScreenCapture(context, userSettings.blockScreenCapture)
-    applyLockTaskFeatures(context)
     initMqttForegroundService(
         context,
         userSettings.mqttEnabled && userSettings.mqttUseForegroundService,
     )
 }
 
+suspend fun updateDeviceSettings(context: Context) {
+    updateLocalDeviceSettings(context)
+    DeviceOwnerManager.withPolicy { applyLockTaskFeatures(context) }
+}
+
+@WorkerThread
 fun getAppInfo(context: Context): SystemAppInfo {
-    DeviceOwnerManager.init(context)
+    DeviceOwnerManager.initBlocking(context)
     val pm = context.packageManager
     val packageName = context.packageName
     val dpm =
@@ -243,6 +249,7 @@ fun getAppInfo(context: Context): SystemAppInfo {
     )
 }
 
+@WorkerThread
 fun getDeviceInfo(context: Context): SystemDeviceInfo {
     val memInfo = ActivityManager.MemoryInfo()
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -309,6 +316,7 @@ fun getDeviceInfo(context: Context): SystemDeviceInfo {
     )
 }
 
+@WorkerThread
 fun getSystemInfo(context: Context): SystemInfo {
     return SystemInfo(
         app = getAppInfo(context),

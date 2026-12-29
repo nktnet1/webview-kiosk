@@ -1,9 +1,11 @@
 package uk.nktnet.webviewkiosk.utils
 
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ProviderInfo
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -358,7 +360,13 @@ class FileUtilsTest {
     }
 
     @Test
-    @Config(shadows = [ShadowOsWithRename::class])
+    @Config(
+        shadows =
+            [
+                ShadowOsWithRename::class,
+                ShadowContentResolverRejectingAssetOpens::class,
+            ],
+    )
     fun contentImportDoesNotBlockTheCallerThreadWhileCopying() = runBlocking {
         val source =
             temporaryFolder.newFile("thread-check.bin").apply {
@@ -416,6 +424,24 @@ class FileUtilsTest {
     }
 
     @Test
+    @Config(shadows = [ShadowContentResolverRejectingAssetOpens::class])
+    fun assetOpenRejectingShadowInterceptsResolverCalls() {
+        val resolver = RuntimeEnvironment.getApplication().contentResolver
+        val uri = Uri.fromFile(temporaryFolder.newFile("unexpected-open.txt"))
+
+        val error =
+            assertThrows(AssertionError::class.java) {
+                resolver.openAssetFileDescriptor(uri, "r")?.close()
+            }
+
+        assertEquals(
+            "Unexpected asset descriptor open for $uri in r mode",
+            error.message,
+        )
+    }
+
+    @Test
+    @Config(shadows = [ShadowContentResolverRejectingAssetOpens::class])
     fun missingImportSourceDoesNotCreateAnEmptyDestinationFile() {
         val destination = temporaryFolder.newFolder("missing-import")
         val missing = File(temporaryFolder.root, "not-found.txt")
@@ -568,6 +594,21 @@ class FileUtilsTest {
             )
         } finally {
             Files.deleteIfExists(link.toPath())
+        }
+    }
+
+    @Implements(ContentResolver::class)
+    class ShadowContentResolverRejectingAssetOpens : ShadowContentResolver() {
+        // Robolectric invokes this implementation reflectively.
+        @Suppress("unused")
+        @Implementation
+        fun openAssetFileDescriptor(
+            uri: Uri,
+            mode: String,
+        ): AssetFileDescriptor? {
+            throw AssertionError(
+                "Unexpected asset descriptor open for $uri in $mode mode",
+            )
         }
     }
 

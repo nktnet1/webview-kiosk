@@ -6,6 +6,7 @@ import androidx.room.Room
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -13,6 +14,7 @@ import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -98,6 +100,39 @@ class MqttDiscoveryRepositoryTest {
         }
         assertNull(request.await())
         assertEquals(emptyList<String>(), delayed.topics("broker") { true })
+    }
+
+    @Test
+    fun testRetirementWaitsForStorageWorkAndRejectsLateOperations() = runBlocking {
+        val opening = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val delayed =
+            MqttDiscoveryRepository(context) {
+                opening.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                database
+            }
+        val request =
+            async(Dispatchers.Default) {
+                delayed.prepare("broker", "topic", old) { true }
+            }
+        val retirement =
+            try {
+                assertTrue(opening.await(5, TimeUnit.SECONDS))
+                async(start = CoroutineStart.UNDISPATCHED) {
+                        delayed.retireForTest()
+                        database.close()
+                    }
+                    .also { assertFalse(it.isCompleted) }
+            } finally {
+                release.countDown()
+            }
+        assertNotNull(request.await())
+        retirement.await()
+        assertFalse(database.isOpen)
+        assertNull(delayed.topics("broker") { true })
+        assertFalse(delayed.acknowledge("broker", "topic", current) { true })
+        assertFalse(database.isOpen)
     }
 
     @Test

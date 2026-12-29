@@ -64,6 +64,7 @@ import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantSetting
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
+import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundStatusRequest
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundScreenOffEvent
@@ -75,6 +76,7 @@ import uk.nktnet.webviewkiosk.data.mqtt.mqttDiscoveryBrokerKey
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.CustomNotificationChannel
 import uk.nktnet.webviewkiosk.managers.CustomNotificationType
+import uk.nktnet.webviewkiosk.managers.DebugLogBuffer
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.HomeAssistantMqttSession
 import uk.nktnet.webviewkiosk.managers.MqttManager
@@ -441,6 +443,37 @@ class MqttServiceConnectionTest {
     }
 
     @Test
+    fun largeRequestIdsAndResponsePayloadsAreClippedOnlyInDebugLogs() {
+        val connection = connect()
+        val id = "id-" + "x".repeat(32_768) + "-end"
+        val topic = "test/replies/".padEnd(1_022, 'x') + "😀end"
+        connection.publish(
+            "test/requests",
+            """{"requestType":"get_settings","messageId":"$id","responseTopic":"$topic","data":{"settings":["${UserSettingsKeys.WebContent.HOME_URL}"]}}""",
+        )
+        val response = awaitResponse(connection, id)
+        assertEquals(topic, response.topic)
+        val json = JSONObject(response.payload)
+        assertEquals(id, json.getString("requestMessageId"))
+        val responseId = json.getString("messageId")
+        awaitCondition {
+            MqttManager.debugLogs.value.any {
+                it.tag == "publish success" && it.messageId == responseId
+            }
+        }
+        val logs = MqttManager.debugLogHistory
+        val received = logs.single { it.tag == "request received" }
+        assertEquals(id.take(511) + "…", received.messageId)
+        assertEquals("topic: test/requests\nrequest: get_settings", received.message)
+        val published = logs.single { it.messageId == responseId }
+        val full = "topic: ${topic.take(1_022)}…\npayload: ${response.payload}"
+        assertEquals(
+            full.take(DebugLogBuffer.MAX_MESSAGE_CHARS - 1) + "…",
+            published.message,
+        )
+    }
+
+    @Test
     fun mqttResponsePropertiesOverrideJsonAndPreserveUtf8CorrelationData() {
         val connection = connect()
         val correlation = "correlation-雪"
@@ -550,7 +583,6 @@ class MqttServiceConnectionTest {
         val restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        @Suppress("UsePropertyAccessSyntax")
         shadowOf(restrictions)
             .setApplicationRestrictions(
                 Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) },
@@ -564,8 +596,7 @@ class MqttServiceConnectionTest {
             awaitCondition { MqttManager.getState() == MqttClientState.DISCONNECTED }
             assertFalse(settings.mqttEnabled)
         } finally {
-            @Suppress("UsePropertyAccessSyntax")
-            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictions(Bundle())
         }
     }
 
@@ -1211,9 +1242,8 @@ class MqttServiceConnectionTest {
         val restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
-        @Suppress("UsePropertyAccessSyntax")
         shadowOf(restrictions)
-            .setApplicationRestrictions(
+            .publishRestrictions(
                 Bundle().apply { putInt("device.brightness", 19) },
             )
         try {
@@ -1237,8 +1267,7 @@ class MqttServiceConnectionTest {
             shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
             assertEquals(19, settings.brightness)
         } finally {
-            @Suppress("UsePropertyAccessSyntax")
-            shadowOf(restrictions).setApplicationRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictions(Bundle())
         }
     }
 

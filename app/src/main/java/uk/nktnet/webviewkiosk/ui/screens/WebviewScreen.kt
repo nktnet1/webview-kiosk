@@ -897,7 +897,12 @@ fun WebviewScreen(navController: NavController) {
                     },
                     onLockClick = {
                         focusManager.clearFocus()
-                        tryLockTask(activity)
+                        scope.launch {
+                            tryLockTask(
+                                activity,
+                                canUseActivity = ::isCurrentWebView,
+                            )
+                        }
                     },
                     onUnlockClick = {
                         activity?.let {
@@ -986,7 +991,9 @@ fun WebviewScreen(navController: NavController) {
     DisposableEffect(webView) {
         val unregister =
             RemoteMessageManager.registerWebViewCommandHandler(::isCurrentWebView) {
-                command ->
+                command,
+                canDispatch ->
+                val canHandleCommand = { canDispatch() && isCurrentWebView() }
                 // Navigation fades can keep both the outgoing and incoming WebViews
                 // composed.
                 when (command) {
@@ -994,14 +1001,14 @@ fun WebviewScreen(navController: NavController) {
                         WebViewNavigation.goBackAsync(
                                 ::customLoadUrl,
                                 systemSettings,
-                                ::isCurrentWebView,
+                                canHandleCommand,
                             )
                             .await()
                     is InboundGoForwardCommand ->
                         WebViewNavigation.goForwardAsync(
                                 ::customLoadUrl,
                                 systemSettings,
-                                ::isCurrentWebView,
+                                canHandleCommand,
                             )
                             .await()
                     is InboundGoHomeCommand ->
@@ -1013,8 +1020,10 @@ fun WebviewScreen(navController: NavController) {
                     is InboundRefreshCommand -> refreshPage()
                     is InboundGoToUrlCommand -> customLoadUrl(command.data.url)
                     is InboundSearchCommand -> addressBarSearch(command.data.query)
-                    is InboundLockCommand -> tryLockTask(activity)
-                    is InboundUnlockCommand -> tryUnlockTask(activity)
+                    is InboundLockCommand ->
+                        tryLockTask(activity, canDispatch, ::isCurrentWebView)
+                    is InboundUnlockCommand ->
+                        tryUnlockTask(activity, canDispatch, ::isCurrentWebView)
                     is InboundPageUpCommand -> {
                         webView.pageUp(command.data.absolute)
                     }

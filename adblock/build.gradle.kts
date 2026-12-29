@@ -18,6 +18,12 @@ java {
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_11
+        // Reject ambiguous positional destructuring before Kotlin changes its
+        // meaning.
+        freeCompilerArgs.addAll(
+            "-Xname-based-destructuring=name-mismatch",
+            "-Xwarning-level=DESTRUCTURING_SHORT_FORM_NAME_MISMATCH:error",
+        )
     }
 }
 

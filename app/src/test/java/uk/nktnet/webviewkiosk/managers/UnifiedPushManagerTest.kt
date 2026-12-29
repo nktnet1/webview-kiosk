@@ -124,6 +124,30 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    fun debugHistoryBoundsTagsAndMessagesBeforePublishingSnapshots() {
+        val limit = DebugLogBuffer.MAX_MESSAGE_CHARS
+        val exact = "x".repeat(limit)
+        UnifiedPushManager.addDebugLog("normal", exact)
+        assertEquals(exact, UnifiedPushManager.debugLogs.value.single().message)
+
+        val tooLong = "x".repeat(limit - 2) + "😀end"
+        repeat(100) {
+            UnifiedPushManager.addDebugLog("$it".padEnd(200, 'a'), tooLong)
+        }
+        val snapshot = UnifiedPushManager.debugLogHistory
+        assertEquals(7, snapshot.size)
+        assertTrue(snapshot.first().tag.startsWith("93"))
+        assertTrue(snapshot.last().tag.startsWith("99"))
+        for ([_, tag, message] in snapshot) {
+            assertEquals(128, tag.length)
+            assertTrue(tag.endsWith("…"))
+            assertEquals("x".repeat(limit - 2) + "…", message)
+        }
+        UnifiedPushManager.clearLogs()
+        assertTrue(UnifiedPushManager.debugLogs.value.isEmpty())
+    }
+
+    @Test
     fun disabledPushCannotExecuteCommands() {
         userSettings.unifiedPushEnabled = false
         val observed = dispatchCommands { send(commandPayload()) }
@@ -161,6 +185,47 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    fun queuedCommandCannotExecuteAfterUnifiedPushIsDisabled() {
+        val observed = dispatchCommands {
+            send(commandPayload())
+            userSettings.unifiedPushEnabled = false
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedCommandCannotExecuteForAReplacedRegistration() {
+        val observed = dispatchCommands {
+            send(commandPayload())
+            userSettings.unifiedPushInstance = "replacement-registration"
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedPlaintextCommandCannotExecuteAfterOptInIsRevoked() {
+        userSettings.unifiedPushProcessUnencryptedMessages = true
+        val observed = dispatchCommands {
+            send(commandPayload(), decrypted = false)
+            userSettings.unifiedPushProcessUnencryptedMessages = false
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    fun queuedCommandCannotExecuteForAChangedTargetUsername() {
+        val observed = dispatchCommands {
+            send(commandPayload(usernames = listOf("operator")))
+            userSettings.mqttUsername = "replacement-operator"
+        }
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
     fun staleCommandCannotExecuteEvenWhenPayloadTargetsMatch() {
         val observed = dispatchCommands {
             send(
@@ -174,14 +239,14 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun staleSettingsCannotChangePreferences() {
+    fun staleSettingsCannotChangePreferences() = runBlocking {
         send(settingsPayload(), instance = "old-registration")
 
         assertEquals(initialHome, userSettings.homeUrl)
     }
 
     @Test
-    fun changedInstanceIsCheckedOnEveryDelivery() {
+    fun changedInstanceIsCheckedOnEveryDelivery() = runBlocking {
         send(settingsPayload())
         assertEquals(updatedHome, userSettings.homeUrl)
 
@@ -264,21 +329,21 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun settingsRequireAMatchingAppInstance() {
+    fun settingsRequireAMatchingAppInstance() = runBlocking {
         send(settingsPayload(listOf("another-device"), listOf("operator")))
 
         assertEquals(initialHome, userSettings.homeUrl)
     }
 
     @Test
-    fun settingsRequireAMatchingUsername() {
+    fun settingsRequireAMatchingUsername() = runBlocking {
         send(settingsPayload(listOf(settings.appInstanceId), listOf("another-user")))
 
         assertEquals(initialHome, userSettings.homeUrl)
     }
 
     @Test
-    fun omittedNullAndEmptyTargetsAllowBroadcastSettings() {
+    fun omittedNullAndEmptyTargetsAllowBroadcastSettings() = runBlocking {
         val payloads =
             listOf(
                 settingsPayload(),
@@ -319,21 +384,26 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun remoteSettingsCanChangeSettingsAuthRequirementInBothDirections() {
-        send(settingsPayload(settingsAuth = SettingsAuthRequirementOption.OFF))
-        assertEquals(
-            SettingsAuthRequirementOption.OFF,
-            userSettings.settingsAuthRequirement,
-        )
-        send(settingsPayload(settingsAuth = SettingsAuthRequirementOption.REQUIRE))
-        assertEquals(
-            SettingsAuthRequirementOption.REQUIRE,
-            userSettings.settingsAuthRequirement,
-        )
-    }
+    fun remoteSettingsCanChangeSettingsAuthRequirementInBothDirections() =
+        runBlocking {
+            send(settingsPayload(settingsAuth = SettingsAuthRequirementOption.OFF))
+            assertEquals(
+                SettingsAuthRequirementOption.OFF,
+                userSettings.settingsAuthRequirement,
+            )
+            send(
+                settingsPayload(
+                    settingsAuth = SettingsAuthRequirementOption.REQUIRE,
+                ),
+            )
+            assertEquals(
+                SettingsAuthRequirementOption.REQUIRE,
+                userSettings.settingsAuthRequirement,
+            )
+        }
 
     @Test
-    fun disabledPushCannotApplySettings() {
+    fun disabledPushCannotApplySettings() = runBlocking {
         userSettings.unifiedPushEnabled = false
         send(settingsPayload())
 
@@ -341,7 +411,7 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun plaintextSettingsFollowTheSameOptInPolicy() {
+    fun plaintextSettingsFollowTheSameOptInPolicy() = runBlocking {
         send(settingsPayload(), decrypted = false)
         assertEquals(initialHome, userSettings.homeUrl)
 
@@ -375,19 +445,20 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun malformedSettingsCannotMutatePreferencesOrPoisonTheNextDelivery() {
-        for (payload in
-            listOf(
-                """{"type":"settings","data":{"settings":[]}}""",
-                """{"type":"settings","data":{"settings":"invalid"}}""",
-                """{"type":"settings","targetUsernames":{},"data":{"settings":{}}}""",
-            )) {
-            send(payload)
-            assertEquals(initialHome, userSettings.homeUrl)
+    fun malformedSettingsCannotMutatePreferencesOrPoisonTheNextDelivery() =
+        runBlocking {
+            for (payload in
+                listOf(
+                    """{"type":"settings","data":{"settings":[]}}""",
+                    """{"type":"settings","data":{"settings":"invalid"}}""",
+                    """{"type":"settings","targetUsernames":{},"data":{"settings":{}}}""",
+                )) {
+                send(payload)
+                assertEquals(initialHome, userSettings.homeUrl)
+            }
+            send(settingsPayload())
+            assertEquals(updatedHome, userSettings.homeUrl)
         }
-        send(settingsPayload())
-        assertEquals(updatedHome, userSettings.homeUrl)
-    }
 
     @Test
     fun emptyMalformedAndUnsupportedEnvelopesDoNotDispatchCommands() {
@@ -412,14 +483,14 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun staleEndpointCannotReplaceCurrentEndpointCredentials() {
+    fun staleEndpointCannotReplaceCurrentEndpointCredentials() = runBlocking {
         UnifiedPushManager.handleNewEndpoint(context, endpoint(), "old-registration")
 
         assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
     }
 
     @Test
-    fun staleUnregistrationCannotEraseCurrentEndpointCredentials() {
+    fun staleUnregistrationCannotEraseCurrentEndpointCredentials() = runBlocking {
         UnifiedPushManager.handleUnregistered(context, "old-registration")
 
         assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
@@ -473,22 +544,27 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun currentEndpointStoresCredentialsAndTemporaryStatusWhenAllowed() {
-        UnifiedPushManager.handleNewEndpoint(context, endpoint(), currentInstance)
+    fun currentEndpointStoresCredentialsAndTemporaryStatusWhenAllowed() =
+        runBlocking {
+            UnifiedPushManager.handleNewEndpoint(
+                context,
+                endpoint(),
+                currentInstance,
+            )
 
-        assertEquals(
-            UnifiedPushEndpoint(
-                UnifiedPushPublicKeySet("new-auth", "new-public-key"),
-                "https://push.example.com/new",
-                temporary = true,
-                redacted = false,
-            ),
-            settings.unifiedpushEndpoint,
-        )
-    }
+            assertEquals(
+                UnifiedPushEndpoint(
+                    UnifiedPushPublicKeySet("new-auth", "new-public-key"),
+                    "https://push.example.com/new",
+                    temporary = true,
+                    redacted = false,
+                ),
+                settings.unifiedpushEndpoint,
+            )
+        }
 
     @Test
-    fun currentEndpointRedactsCredentialsWhenStorageIsDisabled() {
+    fun currentEndpointRedactsCredentialsWhenStorageIsDisabled() = runBlocking {
         userSettings.unifiedPushStoreEndpointCredentials = false
         UnifiedPushManager.handleNewEndpoint(context, endpoint(), currentInstance)
 
@@ -504,15 +580,16 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun currentUnregistrationClearsCredentialsEvenAfterMessagesAreDisabled() {
-        userSettings.unifiedPushEnabled = false
-        UnifiedPushManager.handleUnregistered(context, currentInstance)
+    fun currentUnregistrationClearsCredentialsEvenAfterMessagesAreDisabled() =
+        runBlocking {
+            userSettings.unifiedPushEnabled = false
+            UnifiedPushManager.handleUnregistered(context, currentInstance)
 
-        assertNull(settings.unifiedpushEndpoint)
-    }
+            assertNull(settings.unifiedpushEndpoint)
+        }
 
     @Test
-    fun emptyConfiguredInstanceUsesTheConnectorDefault() {
+    fun emptyConfiguredInstanceUsesTheConnectorDefault() = runBlocking {
         userSettings.unifiedPushInstance = ""
         assertEquals(INSTANCE_DEFAULT, UnifiedPushManager.getInstance(context))
         send(settingsPayload(), instance = INSTANCE_DEFAULT)
@@ -521,7 +598,7 @@ class UnifiedPushManagerTest {
     }
 
     @Test
-    fun instanceVariablesAreExpandedBeforeAcceptingACallback() {
+    fun instanceVariablesAreExpandedBeforeAcceptingACallback() = runBlocking {
         val template = $$"registration-${APP_INSTANCE_ID}-${APP_VERSION}"
         userSettings.unifiedPushInstance = template
         val resolved =
@@ -550,16 +627,17 @@ class UnifiedPushManagerTest {
             true,
         )
 
-    private fun send(
+    private suspend fun send(
         payload: String,
         decrypted: Boolean = true,
         instance: String = currentInstance,
-    ) =
+    ) {
         UnifiedPushManager.handleMessage(
             context,
             PushMessage(payload.toByteArray(Charsets.UTF_8), decrypted),
             instance,
         )
+    }
 
     private fun commandPayload(
         instances: List<String>? = null,
@@ -609,7 +687,7 @@ class UnifiedPushManagerTest {
         .toString()
 
     private fun dispatchCommands(
-        deliver: () -> Unit,
+        deliver: suspend () -> Unit,
     ): List<RemoteMessage<InboundCommandMessage>> = runBlocking {
         val marker = "drain-" + UUID.randomUUID()
         val observed = mutableListOf<RemoteMessage<InboundCommandMessage>>()

@@ -25,7 +25,6 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 @Config(sdk = [Build.VERSION_CODES.P])
 @Suppress(
     "DEPRECATION",
-    "UsePropertyAccessSyntax",
 ) // Control power state independently to test event ordering.
 class ScreenWakeRefreshControllerTest {
     private class Owner : LifecycleOwner {

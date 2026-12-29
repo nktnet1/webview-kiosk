@@ -18,6 +18,34 @@ fun boundedTextPreview(text: String, maxChars: Int = 512): String {
 }
 
 /**
+ * Build a small settings row description without splitting or joining the full
+ * multiline value. Custom formatters still see the complete value so masking,
+ * substitution and summaries keep their original meaning.
+ */
+internal fun boundedSettingTextPreview(
+    value: String,
+    isMultiline: Boolean,
+    blankLabel: String,
+    formatter: ((String) -> String)? = null,
+): String {
+    if (formatter != null) {
+        return boundedTextPreview(formatter(value))
+    }
+
+    // Preserve the separators shown for otherwise blank multiline values.
+    if (value.isBlank() && (!isMultiline || '\n' !in value)) {
+        return boundedTextPreview(blankLabel)
+    }
+
+    val preview = boundedTextPreview(value)
+    return if (isMultiline) {
+        boundedTextPreview(preview.replace("\n", " | "))
+    } else {
+        preview
+    }
+}
+
+/**
  * Small, wrap-friendly dialog labels. Insert breaks between Unicode code points, not
  * UTF-16 chars: splitting a surrogate pair can break emoji and native text shaping.
  * The underlying URL, bookmark or file name is never modified.

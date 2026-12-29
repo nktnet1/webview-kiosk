@@ -8,3 +8,5 @@ style:
     active: true
     singleLine: always
     multiLine: always
+  ProtectedMemberInFinalClass:
+    active: true

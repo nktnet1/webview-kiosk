@@ -31,10 +31,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,14 +53,13 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import java.text.SimpleDateFormat
 import java.util.Locale
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.managers.ToastManager
-import uk.nktnet.webviewkiosk.managers.UnifiedPushLogEntry
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 import uk.nktnet.webviewkiosk.ui.components.setting.SettingDivider
 import uk.nktnet.webviewkiosk.ui.components.setting.SettingLabel
+import uk.nktnet.webviewkiosk.utils.boundedTextPreview
 
 @Composable
 fun SettingsUnifiedPushDebugScreen(navController: NavController) {
@@ -74,25 +71,14 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
-    val logs = remember {
-        mutableStateListOf<UnifiedPushLogEntry>().apply {
-            addAll(UnifiedPushManager.debugLogHistory.asReversed())
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        UnifiedPushManager.debugLog.collectLatest { entry ->
-            logs.add(0, entry)
-        }
-    }
-
-    val filteredLogs by remember {
-        derivedStateOf {
+    val logs by UnifiedPushManager.debugLogs.collectAsState()
+    val query = searchQuery.text
+    val filteredLogs =
+        remember(logs, query, ascending) {
             logs
                 .filter {
-                    it.tag.contains(searchQuery.text, ignoreCase = true) ||
-                        (it.message?.contains(searchQuery.text, ignoreCase = true) ==
-                            true)
+                    it.tag.contains(query, ignoreCase = true) ||
+                        (it.message?.contains(query, ignoreCase = true) == true)
                 }
                 .sortedBy { it.timestamp }
                 .let {
@@ -103,7 +89,6 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                     }
                 }
         }
-    }
 
     Box(
         modifier =
@@ -290,7 +275,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
                             )
                             logEntry.message?.let {
                                 Text(
-                                    text = it,
+                                    text = boundedTextPreview(it, 4_096),
                                     style = MaterialTheme.typography.bodySmall,
                                     color =
                                         MaterialTheme.colorScheme.onSurfaceVariant,
@@ -311,10 +296,7 @@ fun SettingsUnifiedPushDebugScreen(navController: NavController) {
         }
 
         OutlinedButton(
-            onClick = {
-                UnifiedPushManager.clearLogs()
-                logs.clear()
-            },
+            onClick = UnifiedPushManager::clearLogs,
             shape = RoundedCornerShape(12.dp),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             modifier =
