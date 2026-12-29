@@ -138,10 +138,10 @@ class UnifiedPushManagerTest {
         assertEquals(7, snapshot.size)
         assertTrue(snapshot.first().tag.startsWith("93"))
         assertTrue(snapshot.last().tag.startsWith("99"))
-        for (entry in snapshot) {
-            assertEquals(128, entry.tag.length)
-            assertTrue(entry.tag.endsWith("…"))
-            assertEquals("x".repeat(limit - 2) + "…", entry.message)
+        for ([_, tag, message] in snapshot) {
+            assertEquals(128, tag.length)
+            assertTrue(tag.endsWith("…"))
+            assertEquals("x".repeat(limit - 2) + "…", message)
         }
         UnifiedPushManager.clearLogs()
         assertTrue(UnifiedPushManager.debugLogs.value.isEmpty())
