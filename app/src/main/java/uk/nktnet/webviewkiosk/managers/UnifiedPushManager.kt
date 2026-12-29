@@ -31,11 +31,20 @@ data class UnifiedPushLogEntry(
 )
 
 object UnifiedPushManager {
-    private val logHistory = DebugLogBuffer<UnifiedPushLogEntry>()
+    private val logHistory =
+        DebugLogBuffer<UnifiedPushLogEntry> {
+            it.tag.length + it.message.orEmpty().length
+        }
     val debugLogs = logHistory.entries
 
     fun addDebugLog(tag: String, message: String? = null) {
-        logHistory.append(UnifiedPushLogEntry(Date(), tag, message))
+        logHistory.append(
+            UnifiedPushLogEntry(
+                Date(),
+                DebugLogBuffer.boundedTag(tag),
+                DebugLogBuffer.boundedMessage(message),
+            ),
+        )
     }
 
     val debugLogHistory: List<UnifiedPushLogEntry>

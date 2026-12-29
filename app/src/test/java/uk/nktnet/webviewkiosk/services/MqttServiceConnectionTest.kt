@@ -76,6 +76,7 @@ import uk.nktnet.webviewkiosk.data.mqtt.mqttDiscoveryBrokerKey
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.CustomNotificationChannel
 import uk.nktnet.webviewkiosk.managers.CustomNotificationType
+import uk.nktnet.webviewkiosk.managers.DebugLogBuffer
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.HomeAssistantMqttSession
 import uk.nktnet.webviewkiosk.managers.MqttManager
@@ -438,6 +439,37 @@ class MqttServiceConnectionTest {
                 .getJSONObject("data")
                 .getJSONObject("settings")
                 .getString(UserSettingsKeys.WebContent.HOME_URL),
+        )
+    }
+
+    @Test
+    fun largeRequestIdsAndResponsePayloadsAreClippedOnlyInDebugLogs() {
+        val connection = connect()
+        val id = "id-" + "x".repeat(32_768) + "-end"
+        val topic = "test/replies/".padEnd(1_022, 'x') + "😀end"
+        connection.publish(
+            "test/requests",
+            """{"requestType":"get_settings","messageId":"$id","responseTopic":"$topic","data":{"settings":["${UserSettingsKeys.WebContent.HOME_URL}"]}}""",
+        )
+        val response = awaitResponse(connection, id)
+        assertEquals(topic, response.topic)
+        val json = JSONObject(response.payload)
+        assertEquals(id, json.getString("requestMessageId"))
+        val responseId = json.getString("messageId")
+        awaitCondition {
+            MqttManager.debugLogs.value.any {
+                it.tag == "publish success" && it.messageId == responseId
+            }
+        }
+        val logs = MqttManager.debugLogHistory
+        val received = logs.single { it.tag == "request received" }
+        assertEquals(id.take(511) + "…", received.messageId)
+        assertEquals("topic: test/requests\nrequest: get_settings", received.message)
+        val published = logs.single { it.messageId == responseId }
+        val full = "topic: ${topic.take(1_022)}…\npayload: ${response.payload}"
+        assertEquals(
+            full.take(DebugLogBuffer.MAX_MESSAGE_CHARS - 1) + "…",
+            published.message,
         )
     }
 
