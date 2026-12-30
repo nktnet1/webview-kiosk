@@ -142,7 +142,7 @@ class DhizukuVersionCompatibilityTest {
             bridge.initializations > 0
         }
         // Let discovery record the connection time before advancing the clock.
-        awaitMainThreadResult { DeviceOwnerManager.withPolicy { Unit } }
+        awaitMainThreadResult { DeviceOwnerManager.withPolicy {} }
     }
 
     // Model background discovery replacing the connection during a lock request.
@@ -168,8 +168,7 @@ class DhizukuVersionCompatibilityTest {
 
         override fun startLockTask() {
             val manager =
-                getSystemService(Context.DEVICE_POLICY_SERVICE)
-                    as DevicePolicyManager
+                getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
             permittedAtStart = manager.isLockTaskPermitted(packageName)
         }
     }
