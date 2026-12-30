@@ -204,33 +204,85 @@ class UnifiedPushManagerTest {
     @Test
     @Config(shadows = [BlockingRestrictionsShadow::class])
     fun queuedCommandCannotClearHistoryWhileManagedDisableIsPending() {
+        val disabled =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            }
+        val observed = dispatchDuringRefresh(disabled)
+
+        assertFalse(userSettings.unifiedPushEnabled)
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandRunsOnceAfterAnUnchangedResumeRefresh() {
+        val observed = dispatchDuringRefresh(Bundle())
+
+        assertEquals("command-message", observed.single().message.messageId)
+        assertEquals(Source.UNIFIEDPUSH, observed.single().source)
+        assertEquals(listOf("second"), settings.historyStack.map { it.id })
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandCannotReuseApprovalForADifferentConfiguration() {
+        val changed =
+            Bundle().apply {
+                putString(UserSettingsKeys.WebContent.HOME_URL, updatedHome)
+            }
+        val observed = dispatchDuringRefresh(changed)
+
+        assertEquals(updatedHome, userSettings.homeUrl)
+        assertTrue(userSettings.unifiedPushEnabled)
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandExpiresIfResumeRefreshStalls() {
+        val observed =
+            dispatchDuringRefresh(Bundle()) {
+                shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+            }
+
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    private fun dispatchDuringRefresh(
+        configuration: Bundle,
+        whilePending: () -> Unit = {},
+    ): List<RemoteMessage<InboundCommandMessage>> {
         val store = ManagedRestrictions.get(context)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         try {
-            val observed = dispatchCommands {
+            return dispatchCommands {
                 send(commandPayload())
-                // The command is accepted but the main looper has not dispatched it.
+                // Accept first, then start the same invalidating read as onResume.
                 BlockingRestrictionsShadow.onRead = {
                     entered.countDown()
                     check(release.await(10, TimeUnit.SECONDS))
-                    Bundle().apply {
-                        putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
-                    }
+                    configuration
                 }
                 store.requestRefresh()
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(store.isCurrent)
+                assertEquals(2, settings.historyStack.size)
+                whilePending()
+                // Release before the FIFO marker waits for the command to finish.
+                release.countDown()
+                store.awaitCurrent()
             }
-            assertFalse(store.isCurrent)
-            assertTrue(observed.isEmpty())
-            assertEquals(2, settings.historyStack.size)
         } finally {
             release.countDown()
             runBlocking { store.awaitCurrent() }
             BlockingRestrictionsShadow.onRead = null
         }
-        assertFalse(userSettings.unifiedPushEnabled)
-        assertEquals(2, settings.historyStack.size)
     }
 
     @Test

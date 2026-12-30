@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.services
 
+import android.os.Looper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import org.robolectric.Shadows.shadowOf
 
 /**
  * Minimal MQTT 5 TCP peer: real HiveMQ handshakes and callbacks, with gated
@@ -53,7 +55,13 @@ internal class LoopbackMqttBroker : AutoCloseable {
         get() = connections.size
 
     fun awaitConnection(): Connection {
-        val result = connected.poll(5, TimeUnit.SECONDS)
+        // A sticky service finishes its settings check on the main looper.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var result: Connection?
+        do {
+            shadowOf(Looper.getMainLooper()).idle()
+            result = connected.poll(10, TimeUnit.MILLISECONDS)
+        } while (result == null && System.nanoTime() < deadline)
         assertHealthy()
         return checkNotNull(result) { "No MQTT CONNECT reached the loopback broker" }
     }

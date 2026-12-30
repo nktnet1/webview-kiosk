@@ -28,6 +28,16 @@ internal fun AppCompatActivity.setAssistSafeContent(
 internal fun AppCompatActivity.installAssistSafeContent(
     content: @Composable () -> Unit,
 ) {
+    // The loading screen may have already consumed the saved Compose state.
+    // As in ComponentActivity.setContent, replace the content on that same view.
+    val host =
+        findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)
+            as? AssistSafeFrameLayout
+    val compose = host?.getChildAt(0) as? ComposeView
+    if (compose != null) {
+        compose.setContent(content)
+        return
+    }
     val root = AssistSafeFrameLayout(this)
     root.addView(
         ComposeView(this).apply { setContent(content) },

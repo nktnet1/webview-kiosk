@@ -114,7 +114,9 @@ internal class HomeAssistantMqttSession(
                 settingsUpdate =
                     scope.launch(Dispatchers.Main) {
                         delay(100.milliseconds)
-                        refreshSettings()
+                        if (verifyPublication()) {
+                            refreshSettings()
+                        }
                     }
             }
         }
@@ -137,6 +139,9 @@ internal class HomeAssistantMqttSession(
                 }
             } else {
                 for (ignored in announcements) {
+                    if (!verifyPublication()) {
+                        continue
+                    }
                     discoveryOperation {
                         this@discoveryScope.cleanUpObsoleteTopics(cleanups)
                     }
@@ -153,10 +158,24 @@ internal class HomeAssistantMqttSession(
             scope.launch(Dispatchers.Main) {
                 while (active()) {
                     delay(30_000.milliseconds)
-                    refreshState()
-                    refreshSettings()
+                    if (verifyPublication()) {
+                        refreshState()
+                        refreshSettings()
+                    }
                 }
             }
+    }
+
+    // Timers and preference changes do not go through the broker event queue.
+    // Verify each batch on the same worker before publishing retained state.
+    private suspend fun verifyPublication(): Boolean {
+        if (!active()) {
+            return false
+        }
+        // These jobs are cancelled on disconnect. Keep an announcement
+        // pending across a slow read without starting its broker timeout.
+        restrictions.awaitRevision(restrictions.requestDeliveryCheck())
+        return active()
     }
 
     private suspend fun CoroutineScope.cleanUpObsoleteTopics(

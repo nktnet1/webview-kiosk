@@ -238,23 +238,39 @@ class ManagedRestrictionsTest {
 
     @Test
     fun warmLaunchHonoursLockEnabledByAnInFlightManagedRefresh() {
-        checkWarmLaunchLock(enabled = true, refreshBeforeCreation = true)
+        checkWarmLaunchLock(enabled = true, refresh = LaunchRefresh.IN_FLIGHT)
     }
 
     @Test
     fun firstResumeChecksForNewLockPolicyBeforeTheBroadcastArrives() {
-        checkWarmLaunchLock(enabled = true, refreshBeforeCreation = false)
+        checkWarmLaunchLock(enabled = true, refresh = LaunchRefresh.START)
     }
 
     @Test
     fun warmLaunchDoesNotLockUsingAStaleEnabledValue() {
-        checkWarmLaunchLock(enabled = false, refreshBeforeCreation = true)
+        checkWarmLaunchLock(enabled = false, refresh = LaunchRefresh.IN_FLIGHT)
+    }
+
+    @Test
+    fun resumeChecksForLockEnabledAfterTheStartReadBegan() {
+        checkWarmLaunchLock(enabled = true, refresh = LaunchRefresh.RESUME)
+    }
+
+    @Test
+    fun resumeChecksForLockDisabledAfterTheStartReadBegan() {
+        checkWarmLaunchLock(enabled = false, refresh = LaunchRefresh.RESUME)
+    }
+
+    private enum class LaunchRefresh {
+        IN_FLIGHT,
+        START,
+        RESUME,
     }
 
     @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
     private fun checkWarmLaunchLock(
         enabled: Boolean,
-        refreshBeforeCreation: Boolean,
+        refresh: LaunchRefresh,
     ) {
         val policy = app.getSystemService(DevicePolicyManager::class.java)
         shadowOf(policy)
@@ -270,22 +286,33 @@ class ManagedRestrictionsTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         BlockingRestrictionsShadow.onRead = {
+            val captured =
+                if (refresh == LaunchRefresh.RESUME) {
+                    settings(!enabled)
+                } else {
+                    settings(enabled)
+                }
             entered.countDown()
             check(release.await(10, TimeUnit.SECONDS))
-            settings(enabled)
+            captured
         }
-        if (refreshBeforeCreation) {
+        if (refresh == LaunchRefresh.IN_FLIGHT) {
             store.requestRefresh()
             assertTrue(entered.await(5, TimeUnit.SECONDS))
         }
         val controller =
-            Robolectric.buildActivity(MainActivity::class.java)
-                .create()
-                .start()
-                .resume()
+            Robolectric.buildActivity(MainActivity::class.java).create().start()
         val activity = controller.get()
         try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            if (refresh != LaunchRefresh.IN_FLIGHT) {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+            }
+            if (refresh == LaunchRefresh.RESUME) {
+                // The start read has captured the old value and is still
+                // blocked. Only a later read can see the policy change.
+                BlockingRestrictionsShadow.onRead = { settings(enabled) }
+            }
+            controller.resume()
             activity.onWindowFocusChanged(true)
             awaitMainThreadCondition {
                 ReflectionHelpers.getField(activity, "ownerReadyForLock")
@@ -311,6 +338,110 @@ class ManagedRestrictionsTest {
                 assertTrue(activity.launchLockReady)
                 assertFalse(shadowOf(activity).isLockTask)
             }
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun ownerPreparationCannotRestoreHomeDuringManagedRemoval() {
+        checkDeferredHomeFeature(enabled = false)
+    }
+
+    @Test
+    fun ownerPreparationAppliesHomeAfterAnUnchangedRefresh() {
+        checkDeferredHomeFeature(enabled = true)
+    }
+
+    private fun checkDeferredHomeFeature(enabled: Boolean) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(policy).setDeviceOwner(admin)
+        val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        fun settings(value: Boolean) =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.Device.Owner.LockTaskFeature.HOME, value)
+            }
+        BlockingRestrictionsShadow.onRead = { settings(true) }
+        runBlocking { store.refresh() }
+        policy.setLockTaskPackages(admin, arrayOf(app.packageName))
+        policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            settings(enabled)
+        }
+        store.requestRefresh()
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val activity = controller.create().start().resume().get()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+            }
+            assertFalse(store.isCurrent)
+            assertEquals(0, policy.getLockTaskFeatures(admin) and home)
+            release.countDown()
+            awaitMainThreadCondition {
+                store.isCurrent &&
+                    ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                        .isCompleted
+            }
+            assertEquals(enabled, UserSettings(app).lockTaskFeatureHome)
+            assertEquals(enabled, policy.getLockTaskFeatures(admin) and home != 0)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun launcherTapPreservesColdStartLinkUntilSettingsLoad() {
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun newerLinkReplacesColdStartLinkBeforeSettingsLoad() {
+        val replacement = "https://example.com/new"
+        checkColdStartLink(
+            Intent(Intent.ACTION_VIEW, replacement.toUri()),
+            replacement,
+        )
+    }
+
+    private fun checkColdStartLink(next: Intent, expected: String) {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        val original =
+            Intent(Intent.ACTION_VIEW, "https://example.com/original".toUri())
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java, original)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(ManagedRestrictions.get(app).isReady)
+            controller.pause().newIntent(next).resume()
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Any?>(activity, "userSettings") != null
+            }
+            assertEquals(expected, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
         } finally {
             release.countDown()
             controller.pause().stop().destroy()

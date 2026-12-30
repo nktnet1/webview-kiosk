@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -102,6 +103,13 @@ internal fun applyLockTaskFeatures(context: Context, canDispatch: () -> Boolean)
         return
     }
 
+    // Other callers, including the admin receiver, may also reach this
+    // worker while Android is replacing the managed configuration.
+    val restrictions = ManagedRestrictions.get(context)
+    if (!restrictions.isCurrent) {
+        return
+    }
+    val approved = restrictions.captureConfigurationApproval()
     val userSettings = UserSettings(context)
     var features = DevicePolicyManager.LOCK_TASK_FEATURE_NONE
 
@@ -137,7 +145,7 @@ internal fun applyLockTaskFeatures(context: Context, canDispatch: () -> Boolean)
                 DevicePolicyManager.LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
     }
 
-    if (!canDispatch()) {
+    if (!canDispatch() || !approved()) {
         return
     }
     try {
@@ -287,6 +295,22 @@ private suspend fun prepareAndroid6LockTask(
         ActivityManager.LOCK_TASK_MODE_PINNED ->
             Android6LockTaskPreparation.UNPIN_REQUIRED
         else -> Android6LockTaskPreparation.CONTINUE
+    }
+}
+
+// A toolbar tap belongs to the current resumed session. A stopped activity
+// can still own process-wide events, including remote lock commands.
+internal fun CoroutineScope.requestManualLock(
+    activity: Activity?,
+    canUseActivity: () -> Boolean,
+): Job {
+    val approval = (activity as? MainActivity)?.captureResumedSessionApproval()
+    return launch {
+        tryLockTask(
+            activity,
+            canDispatch = { approval?.invoke() != false },
+            canUseActivity = canUseActivity,
+        )
     }
 }
 

@@ -64,7 +64,6 @@ import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.WebViewCreation
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
-import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.config.option.ThemeOption
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
@@ -77,13 +76,13 @@ import uk.nktnet.webviewkiosk.utils.webview.LegacyWebViewClient
 import uk.nktnet.webviewkiosk.utils.webview.NativeGpsBridge
 import uk.nktnet.webviewkiosk.utils.webview.NfcBridgeManager
 import uk.nktnet.webviewkiosk.utils.webview.SchemeType
+import uk.nktnet.webviewkiosk.utils.webview.SslErrorRequest
 import uk.nktnet.webviewkiosk.utils.webview.WebViewDialogController
 import uk.nktnet.webviewkiosk.utils.webview.WebViewLifetime
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigationSession
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageHtml
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
-import uk.nktnet.webviewkiosk.utils.webview.currentSslErrorMode
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handleMutualTlsRequest
 import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
@@ -1273,16 +1272,14 @@ fun createCustomWebview(
                                             onSslError = { token, _, sslRequest ->
                                                 if (
                                                     !post {
-                                                        if (
-                                                            isCurrentPdfSource(token)
+                                                        handleSslErrorPromptRequest(
+                                                            context,
+                                                            userSettings,
+                                                            sslRequest,
+                                                            dialogs,
+                                                            certificateScope,
                                                         ) {
-                                                            handleSslErrorPromptRequest(
-                                                                context,
-                                                                sslRequest,
-                                                                dialogs,
-                                                            )
-                                                        } else {
-                                                            sslRequest.cancel()
+                                                            isCurrentPdfSource(token)
                                                         }
                                                     }
                                                 ) {
@@ -1808,19 +1805,19 @@ fun createCustomWebview(
                                     handler?.cancel()
                                     return
                                 }
-                                when (userSettings.currentSslErrorMode) {
-                                    SslErrorModeOption.BLOCK -> handler?.cancel()
-                                    SslErrorModeOption.PROMPT ->
-                                        handleSslErrorPromptRequest(
-                                            context,
-                                            userSettings,
-                                            handler,
-                                            error,
-                                            dialogs,
-                                        )
-
-                                    SslErrorModeOption.PROCEED -> handler?.proceed()
-                                }
+                                handleSslErrorPromptRequest(
+                                    context,
+                                    userSettings,
+                                    SslErrorRequest(
+                                        error,
+                                        onProceed = { handler?.proceed() },
+                                        onCancel = { handler?.cancel() },
+                                    ),
+                                    dialogs,
+                                    navigation.documentCertificateScope(
+                                        certificateScope,
+                                    ),
+                                )
                             }
 
                             // Framework invokes this callback only from API 26

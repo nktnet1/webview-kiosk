@@ -338,6 +338,42 @@ class MqttServiceConnectionTest {
     }
 
     @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun automaticReconnectRechecksTheManagedBrokerBeforeOpeningASocket() {
+        settings.mqttAutomaticReconnect = true
+        val first = connect()
+        awaitPublication(first, "test/events") { it.payload.contains("connected") }
+        LoopbackMqttBroker().use { replacement ->
+            val manager = context.getSystemService(RestrictionsManager::class.java)
+            shadowOf(manager)
+                .setApplicationRestrictions(
+                    Bundle().apply {
+                        putInt(
+                            UserSettingsKeys.Mqtt.Connection.SERVER_PORT,
+                            replacement.port,
+                        )
+                    },
+                )
+            try {
+                first.close()
+                awaitCondition {
+                    broker.connectionCount > 1 || replacement.connectionCount > 0
+                }
+                assertEquals(1, broker.connectionCount)
+                val second = replacement.awaitConnection()
+                second.acknowledgeConnect()
+                awaitCondition { second.subscriptions.size == 3 }
+                MqttManager.disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
+                awaitCondition {
+                    MqttManager.getState() == MqttClientState.DISCONNECTED
+                }
+            } finally {
+                shadowOf(manager).publishRestrictions(Bundle())
+            }
+        }
+    }
+
+    @Test
     fun aLaterStartRetriesAfterTheBrokerRejectsTheConnection() {
         start()
         val rejected = broker.awaitConnection()
@@ -361,10 +397,10 @@ class MqttServiceConnectionTest {
     fun aLaterStartUsesCorrectedSettingsAfterAnInvalidClientConfiguration() {
         settings.mqttWillTopic = "invalid/#"
         start()
-        assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
-        assertTrue(
-            MqttManager.debugLogHistory.any { it.tag == "configuration invalid" },
-        )
+        awaitCondition {
+            MqttManager.getState() == MqttClientState.DISCONNECTED &&
+                MqttManager.debugLogHistory.any { it.tag == "configuration invalid" }
+        }
         settings.mqttWillTopic = "test/will"
 
         assertEquals(Service.START_STICKY, start(2))
@@ -626,6 +662,210 @@ class MqttServiceConnectionTest {
             release.countDown()
             BlockingRestrictionsShadow.onRead = null
             runBlocking { ManagedRestrictions.get(context).refresh() }
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun outboundUrlHonoursManagedDisableBeforeBroadcast() {
+        settings.mqttHomeAssistantEnabled = true
+        val connection = connect()
+        val ha = homeAssistant()
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        val before = "https://example.com/before"
+        MqttManager.publishUrlChangedEvent(before)
+        awaitPublication(connection, "test/events") { it.payload.contains(before) }
+        awaitPublication(connection, ha.stateTopic) { it.payload.contains(before) }
+
+        val after = "https://example.com/after"
+        withUnannouncedDisable {
+            MqttManager.publishUrlChangedEvent(after)
+            awaitCondition {
+                connection.disconnected.count == 0L ||
+                    connection.publications.any { it.payload.contains(after) }
+            }
+            assertFalse(connection.publications.any { it.payload.contains(after) })
+            assertFalse(settings.mqttEnabled)
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun periodicHomeAssistantStateHonoursManagedDisableBeforeBroadcast() {
+        settings.mqttHomeAssistantEnabled = true
+        val connection = connect()
+        val ha = homeAssistant()
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        awaitPublication(connection, "test/events") {
+            it.payload.contains("connected")
+        }
+        withUnannouncedDisable {
+            connection.publications.clear()
+            shadowOf(Looper.getMainLooper()).idleFor(31, TimeUnit.SECONDS)
+            awaitCondition {
+                connection.disconnected.count == 0L ||
+                    connection.publications.any { it.topic == ha.stateTopic }
+            }
+            assertFalse(
+                connection.publications.any {
+                    it.topic == ha.stateTopic || it.topic == ha.settingsStateTopic
+                },
+            )
+            assertFalse(settings.mqttEnabled)
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun warmServiceVerifiesEnablementBeforeConnectingWithoutBroadcast() {
+        withUnannouncedDisable {
+            start()
+            awaitCondition {
+                broker.connectionCount > 0 ||
+                    (!settings.mqttEnabled &&
+                        MqttManager.getState() == MqttClientState.DISCONNECTED)
+            }
+            assertEquals(0, broker.connectionCount)
+            assertFalse(settings.mqttEnabled)
+        }
+    }
+
+    private fun withUnannouncedDisable(action: () -> Unit) {
+        val store = ManagedRestrictions.get(context)
+        runBlocking { store.refresh() }
+        val manager = context.getSystemService(RestrictionsManager::class.java)
+        shadowOf(manager)
+            .setApplicationRestrictions(
+                Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) },
+            )
+        try {
+            assertTrue(store.isCurrent)
+            assertTrue(settings.mqttEnabled)
+            action()
+        } finally {
+            shadowOf(manager).publishRestrictions(Bundle())
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun warmRestartCannotConnectWhileAReadIsDisablingMqtt() {
+        withHeldRestrictions(
+            Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) },
+        ) { release ->
+            assertEquals(Service.START_STICKY, start())
+            assertFalse(MqttForegroundService.isHandlingMessages())
+            assertEquals(0, broker.connectionCount)
+            release.countDown()
+            awaitCondition { shadowOf(controller.get()).isStoppedBySelf }
+            assertFalse(settings.mqttEnabled)
+            assertEquals(0, broker.connectionCount)
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun warmRestartBuildsTheClientForTheNewManagedBrokerOnly() {
+        LoopbackMqttBroker().use { replacement ->
+            val changed =
+                Bundle().apply {
+                    putInt(
+                        UserSettingsKeys.Mqtt.Connection.SERVER_PORT,
+                        replacement.port,
+                    )
+                }
+            withHeldRestrictions(changed) { release ->
+                assertEquals(Service.START_STICKY, start())
+                release.countDown()
+                awaitCondition {
+                    broker.connectionCount + replacement.connectionCount > 0
+                }
+                assertEquals(0, broker.connectionCount)
+                val connection = replacement.awaitConnection()
+                connection.acknowledgeConnect()
+                awaitCondition { connection.subscriptions.size == 3 }
+                val url = "https://example.com/new-broker"
+                MqttManager.publishUrlChangedEvent(url)
+                awaitPublication(connection, "test/events") {
+                    it.payload.contains(url)
+                }
+                assertEquals(0, broker.connectionCount)
+            }
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun replacementServiceAloneOwnsTheDeferredStart() {
+        withHeldRestrictions(Bundle()) { release ->
+            assertEquals(Service.START_STICKY, start())
+            controller.destroy()
+            controller =
+                Robolectric.buildService(MqttForegroundService::class.java).create()
+            assertEquals(Service.START_STICKY, start(2))
+            assertFalse(MqttForegroundService.isHandlingMessages())
+            release.countDown()
+            val connection = broker.awaitConnection()
+            connection.acknowledgeConnect()
+            awaitCondition { connection.subscriptions.size == 3 }
+            assertTrue(MqttForegroundService.isHandlingMessages())
+            assertEquals(1, broker.connectionCount)
+        }
+    }
+
+    @Test
+    fun failedConnectionCheckDoesNotStrandTheNextStart() {
+        val errors = CopyOnWriteArrayList<String?>()
+        MqttManager.connect(
+            context,
+            onError = errors::add,
+            canStart = { error("check failed") },
+        )
+        awaitCondition { errors.isNotEmpty() }
+        assertEquals(1, errors.size)
+        assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
+        assertEquals(0, broker.connectionCount)
+        connect()
+        assertEquals(1, broker.connectionCount)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun stopDuringPolicyCheckCancelsTheDeferredConnection() {
+        val errors = CopyOnWriteArrayList<String?>()
+        withHeldRestrictions(Bundle()) { release ->
+            MqttManager.connect(context, onError = errors::add)
+            assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+            MqttManager.disconnect(DisconnectCause.SYSTEM_ACTIVITY_STOPPED)
+            release.countDown()
+            awaitCondition { errors.isNotEmpty() }
+            assertEquals(listOf("MQTT connection cancelled."), errors.toList())
+            assertEquals(0, broker.connectionCount)
+            assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
+        }
+    }
+
+    private fun withHeldRestrictions(
+        result: Bundle,
+        action: (CountDownLatch) -> Unit,
+    ) {
+        val store = ManagedRestrictions.get(context)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            result
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(store.isCurrent)
+            action(release)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            runBlocking { store.refresh() }
         }
     }
 

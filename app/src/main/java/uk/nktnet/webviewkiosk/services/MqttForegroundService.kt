@@ -155,21 +155,28 @@ class MqttForegroundService : Service() {
         messageHost.set(this)
     }
 
-    private fun canHandleRemoteMessages(): Boolean {
-        if (!isServiceActive || messageHost.get() !== this) {
-            return false
-        }
-        val userSettings = UserSettings(this)
-        return userSettings.mqttEnabled && userSettings.mqttUseForegroundService
+    private fun canHandleRemoteMessages(): Boolean =
+        isServiceActive && messageHost.get() === this && serviceEnabled()
+
+    private fun serviceEnabled(): Boolean {
+        val settings = UserSettings(this)
+        return settings.mqttEnabled && settings.mqttUseForegroundService
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val restrictions = ManagedRestrictions.get(applicationContext)
         startupJob?.cancel()
-        if (!restrictions.isReady) {
-            // A sticky restart can be the first component in a cold process.
-            // Meet Android's foreground-service deadline, but do not restore the
-            // connection or claim messages until managed settings are available.
+        // A known disable must release an existing host immediately.
+        if (restrictions.isCurrent && !serviceEnabled()) {
+            return stopAfterRejectedStart(startId)
+        }
+        if (
+            !restrictions.isCurrent ||
+                MqttManager.getState() == MqttClientState.DISCONNECTED
+        ) {
+            // A warm sticky restart can precede a managed change broadcast.
+            // Meet the foreground deadline without acquiring a wake lock or
+            // claiming messages while the worker verifies a new connection.
             try {
                 promoteToForeground()
             } catch (e: Exception) {
@@ -178,17 +185,17 @@ class MqttForegroundService : Service() {
             }
             startupJob =
                 scope.launch(Dispatchers.Main.immediate) {
-                    restrictions.awaitReady()
-                    startReady(startId)
+                    val revision = restrictions.requestDeliveryCheck()
+                    restrictions.awaitRevision(revision)
+                    startReady(startId, revision)
                 }
             return START_STICKY
         }
         return startReady(startId)
     }
 
-    private fun startReady(startId: Int): Int {
-        val userSettings = UserSettings(this)
-        if (!userSettings.mqttEnabled || !userSettings.mqttUseForegroundService) {
+    private fun startReady(startId: Int, verifiedRevision: Long? = null): Int {
+        if (!serviceEnabled()) {
             return stopAfterRejectedStart(startId)
         }
 
@@ -224,7 +231,11 @@ class MqttForegroundService : Service() {
                         )
                     }
                 }
-                MqttManager.connect(applicationContext)
+                MqttManager.connect(
+                    applicationContext,
+                    canStart = { isHandlingMessages() },
+                    verifiedRevision = verifiedRevision,
+                )
             } catch (e: Exception) {
                 Log.e(
                     javaClass.simpleName,

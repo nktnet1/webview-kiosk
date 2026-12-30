@@ -237,7 +237,9 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     suspend fun awaitRevision(revision: Long) {
-        current.first { (it?.revision ?: 0L) >= revision }
+        // A later lifecycle or policy refresh can supersede this read before
+        // the waiter resumes. Keep the original timeout across those refreshes.
+        current.first { it != null && it.revision >= revision && isCurrent }
     }
 
     /**

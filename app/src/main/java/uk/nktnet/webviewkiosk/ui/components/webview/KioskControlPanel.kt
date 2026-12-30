@@ -78,7 +78,7 @@ import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 import uk.nktnet.webviewkiosk.utils.canDisableKioskControlPanelRegion
 import uk.nktnet.webviewkiosk.utils.handleUserKeyEvent
 import uk.nktnet.webviewkiosk.utils.handleUserTouchEvent
-import uk.nktnet.webviewkiosk.utils.tryLockTask
+import uk.nktnet.webviewkiosk.utils.requestManualLock
 import uk.nktnet.webviewkiosk.utils.unlockWithAuthIfRequired
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 
@@ -535,12 +535,7 @@ fun KioskControlPanel(
                             enabled = enableInteraction,
                             onClick = {
                                 showDialog = isSticky
-                                scope.launch {
-                                    tryLockTask(
-                                        activity,
-                                        canUseActivity = isCurrentWebView,
-                                    )
-                                }
+                                scope.requestManualLock(activity, isCurrentWebView)
                             },
                             iconRes = R.drawable.baseline_lock_24,
                         )

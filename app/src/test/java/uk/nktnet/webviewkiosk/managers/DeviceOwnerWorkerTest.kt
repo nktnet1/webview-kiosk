@@ -62,6 +62,7 @@ import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.states.WaitingForUnlockStateSingleton
 import uk.nktnet.webviewkiosk.utils.openPackageAsync
+import uk.nktnet.webviewkiosk.utils.requestManualLock
 import uk.nktnet.webviewkiosk.utils.tryLockTask
 import uk.nktnet.webviewkiosk.utils.unlockWithAuthIfRequiredAsync
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
@@ -1422,6 +1423,82 @@ class DeviceOwnerWorkerTest {
             release.countDown()
             launch?.let { awaitMainThreadCondition { it.isCompleted } }
             awaitMainThreadCondition { worker.isCompleted }
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P])
+    fun manualLockExpiresWhenTheLastHostStops() {
+        checkManualLock(stop = true)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P])
+    fun manualLockStillRunsOnTheOriginalResumedHost() {
+        checkManualLock(stop = false)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkManualLock(stop: Boolean) {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(admin, arrayOf(app.packageName))
+        UserSettings(app).lockOnLaunch = false
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                    .isCompleted &&
+                    ManagedRestrictions.get(app).isCurrent &&
+                    activity.launchLockReady
+            }
+            assertFalse(shadowOf(activity).isLockTask)
+            assertNull(shadowOf(app).nextStartedActivity)
+            BlockingOwnerShadow.onQuery = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            val lock =
+                scope.requestManualLock(activity, activity::isApplicationEventHost)
+            awaitMainThreadCondition { entered.count == 0L }
+            if (stop) {
+                controller.pause().stop()
+            }
+            // The stopped host still owns process-wide commands.
+            assertTrue(activity.isApplicationEventHost())
+            assertTrue(activity.isPolicyEventHost())
+            release.countDown()
+            awaitMainThreadCondition { lock.isCompleted }
+            val redirect = shadowOf(app).nextStartedActivity
+            if (!stop && Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
+                assertEquals(
+                    Android6KioskActivity::class.java.name,
+                    redirect?.component?.className,
+                )
+            } else {
+                assertNull(redirect)
+            }
+            assertEquals(
+                !stop && Build.VERSION.SDK_INT != Build.VERSION_CODES.M,
+                shadowOf(activity).isLockTask,
+            )
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
+            if (!stop) {
+                controller.pause().stop()
+            }
+            controller.destroy()
         }
     }
 

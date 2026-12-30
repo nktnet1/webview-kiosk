@@ -157,7 +157,7 @@ class MqttOperationStateTest {
             setEnabled(true)
             client.onStateRead = { setEnabled(false) }
 
-            operation.run()
+            runAndAwaitPolicy(operation)
 
             assertEquals(operation.name, emptyList<String>(), client.operations())
         }
@@ -177,7 +177,7 @@ class MqttOperationStateTest {
                 field("pendingDisconnect").set(manager, null)
                 client.onStateRead = transition
 
-                operation.run()
+                runAndAwaitPolicy(operation)
 
                 assertEquals(
                     "$transitionName / ${operation.name}",
@@ -196,13 +196,13 @@ class MqttOperationStateTest {
             field("client").set(manager, original.api)
             original.onStateRead = { field("client").set(manager, replacement.api) }
 
-            operation.run()
+            runAndAwaitPolicy(operation)
 
             assertEquals(operation.name, emptyList<String>(), original.operations())
             assertSame(operation.name, replacement.api, field("client").get(manager))
             // A separate subscription batch on the replacement is still permitted.
             replacement.clearOperations()
-            operation.run()
+            runAndAwaitPolicy(operation)
             assertEquals(
                 operation.name,
                 operation.expectedCalls,
@@ -386,12 +386,23 @@ class MqttOperationStateTest {
         assertOperationsAreReady(client)
     }
 
+    // An outbound event now waits for a worker read. Check both positive
+    // and negative cases after all work started by the operation has finished.
+    private fun runAndAwaitPolicy(operation: Operation) {
+        operation.run()
+        runBlocking {
+            withTimeout(3.seconds) {
+                scopeJob.children.filterNot { it in savedJobs }.toList().joinAll()
+            }
+        }
+    }
+
     private fun assertOperationsAreSkipped(
         client: RecordingClient,
         reason: String = "guarded",
     ) {
         for (operation in operations()) {
-            operation.run()
+            runAndAwaitPolicy(operation)
             assertEquals(
                 "$reason / ${operation.name}",
                 emptyList<String>(),
@@ -403,7 +414,7 @@ class MqttOperationStateTest {
     private fun assertOperationsAreReady(client: RecordingClient) {
         for (operation in operations()) {
             client.clearOperations()
-            operation.run()
+            runAndAwaitPolicy(operation)
             assertEquals(
                 operation.name,
                 operation.expectedCalls,

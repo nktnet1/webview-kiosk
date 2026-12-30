@@ -45,12 +45,12 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 
 object RemoteInboundHandler {
-    suspend fun handleInboundCommand(
+    internal suspend fun handleInboundCommand(
         context: Context,
         command: InboundCommandMessage,
-        canDispatch: () -> Boolean,
+        approval: RemoteMessageManager.CommandApproval,
     ) {
-        if (!canDispatch()) {
+        if (!approval.awaitCurrent()) {
             return
         }
         val userSettings = UserSettings(context)
@@ -63,12 +63,9 @@ object RemoteInboundHandler {
                 }
         ) {
             DeviceOwnerManager.initWithDhizukuRetry(context.applicationContext)
-            if (!canDispatch()) {
-                return
-            }
         }
 
-        if (!canDispatch()) {
+        if (!approval.awaitCurrent()) {
             return
         }
         if (command.interact) {
@@ -88,14 +85,14 @@ object RemoteInboundHandler {
             }
             is InboundClearHistoryCommand -> {
                 systemSettings.history.awaitReady()
-                if (canDispatch()) {
+                if (approval.awaitCurrent()) {
                     WebViewNavigation.clearHistory(systemSettings).await()
                 }
             }
             is InboundClearCacheCommand -> {
                 WebViewStartup.awaitReady(context.applicationContext)
                 withContext(Dispatchers.Main) {
-                    if (!canDispatch()) {
+                    if (!approval.awaitCurrent()) {
                         return@withContext
                     }
                     try {
@@ -128,12 +125,13 @@ object RemoteInboundHandler {
             }
             is InboundLockDeviceCommand ->
                 DeviceOwnerManager.withPolicy {
-                    if (!canDispatch()) {
+                    // Never wait for a refresh while holding the policy lock.
+                    if (!approval.canDispatch()) {
                         return@withPolicy
                     }
                     val canLock =
                         DeviceOwnerManager.getCapabilities(context).lockDevice
-                    if (!canDispatch()) {
+                    if (!approval.canDispatch()) {
                         return@withPolicy
                     }
                     if (canLock) {
@@ -209,7 +207,7 @@ object RemoteInboundHandler {
                         command.data.packageName,
                         command.data.activityName,
                     ),
-                    canDispatch = canDispatch,
+                    canDispatch = approval.canDispatch,
                 )
             }
             // Webview-related commands are handled in WebviewScreen.kt

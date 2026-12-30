@@ -93,7 +93,6 @@ import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 import uk.nktnet.webviewkiosk.ui.screens.SetupNavHost
 import uk.nktnet.webviewkiosk.ui.theme.WebviewKioskTheme
 import uk.nktnet.webviewkiosk.utils.ImmersiveModeRecovery
-import uk.nktnet.webviewkiosk.utils.applyLockTaskFeatures
 import uk.nktnet.webviewkiosk.utils.enterImmersiveMode
 import uk.nktnet.webviewkiosk.utils.getBooleanExtraSafely
 import uk.nktnet.webviewkiosk.utils.getLocalFileLink
@@ -193,7 +192,7 @@ open class MainActivity : AppCompatActivity() {
 
     // A user selection expires on pause, even if this task resumes again
     // before a pending device-owner query returns.
-    internal fun capturePackageLaunchApproval(): () -> Boolean {
+    internal fun captureResumedSessionApproval(): () -> Boolean {
         val session = resumedSession
         return {
             session != null && resumedSession === session && isPolicyEventHost()
@@ -799,6 +798,9 @@ open class MainActivity : AppCompatActivity() {
         activateEventHost(this)
         super.onStart()
         if (this::userSettings.isInitialized) {
+            // Owner preparation starts before resume. Invalidate the warm
+            // snapshot before a worker can apply its feature flags.
+            ManagedRestrictions.get(applicationContext).requestRefresh()
             startReadyHost(isFirstStartedHost)
         }
     }
@@ -842,8 +844,8 @@ open class MainActivity : AppCompatActivity() {
         ownerPreparationIssue = null
         deviceOwnerInitJob = lifecycleScope.launch {
             try {
-                val initialMode = withOwnerWarning { prepareOwnerForHost() }
-                if (initialMode == null) {
+                val owner = withOwnerWarning { prepareOwnerForHost() }
+                if (owner == null) {
                     // Do not fall back to pinning or admit web content when
                     // Android could not tell us who manages this device.
                     ownerPreparationIssue = OwnerPreparationIssue.FAILED
@@ -853,16 +855,16 @@ open class MainActivity : AppCompatActivity() {
                 ownerReadyForLock = true
                 startPendingLaunchLockIfFocused()
                 val mode =
-                    if (initialMode == DeviceOwnerMode.None) {
+                    if (owner.mode == DeviceOwnerMode.None) {
                         DeviceOwnerManager.initWithDhizukuRetry(applicationContext)
                     } else {
-                        initialMode
+                        owner.mode
                     }
+                if (mode == DeviceOwnerMode.Dhizuku || !owner.configured) {
+                    configureOwnerWhenCurrent()
+                }
                 if (mode == DeviceOwnerMode.Dhizuku) {
-                    DeviceOwnerManager.withPolicy {
-                        setupLockTaskPackage(applicationContext)
-                    }
-                    updateDeviceSettings(this@MainActivity)
+                    updateLocalDeviceSettings(this@MainActivity)
                     if (
                         pendingDhizukuPermissionRequest && isApplicationEventHost()
                     ) {
@@ -872,9 +874,7 @@ open class MainActivity : AppCompatActivity() {
                                 context = applicationContext,
                                 onGranted = {
                                     lifecycleScope.launch {
-                                        DeviceOwnerManager.withPolicy {
-                                            setupLockTaskPackage(applicationContext)
-                                        }
+                                        configureOwnerWhenCurrent()
                                     }
                                 },
                             )
@@ -911,20 +911,44 @@ open class MainActivity : AppCompatActivity() {
             }
         }
 
-    private suspend fun prepareOwnerForHost(): DeviceOwnerMode? {
+    private data class PreparedOwner(
+        val mode: DeviceOwnerMode,
+        val configured: Boolean,
+    )
+
+    // Called on the policy worker. A refresh can begin during any owner query.
+    private fun configureOwner(): Boolean {
+        val approved =
+            ManagedRestrictions.get(applicationContext)
+                .captureConfigurationApproval()
+        if (!approved()) {
+            return false
+        }
+        if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
+            setupLockTaskPackage(applicationContext, approved)
+        }
+        return approved()
+    }
+
+    private suspend fun configureOwnerWhenCurrent() {
+        val restrictions = ManagedRestrictions.get(applicationContext)
+        // An identical refresh emits no change notification. Wait outside the
+        // policy worker and retry the skipped setup in that case too.
+        do {
+            restrictions.awaitCurrent()
+        } while (!DeviceOwnerManager.withPolicy { configureOwner() })
+    }
+
+    private suspend fun prepareOwnerForHost(): PreparedOwner? {
         for (attempt in 1..LAUNCH_LOCK_ATTEMPTS) {
             try {
                 return DeviceOwnerManager.withLockTaskOwner(
                     applicationContext,
                     launchLockRequest,
                 ) {
-                    if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
-                        setupLockTaskPackage(applicationContext)
-                    } else {
-                        applyLockTaskFeatures(applicationContext)
-                    }
-                    DeviceOwnerManager.status.value.mode
-                } ?: DeviceOwnerMode.None
+                    val configured = configureOwner()
+                    PreparedOwner(DeviceOwnerManager.status.value.mode, configured)
+                } ?: PreparedOwner(DeviceOwnerMode.None, configured = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -961,6 +985,8 @@ open class MainActivity : AppCompatActivity() {
             }
         }
         if (ready) {
+            // An in-flight start read may already have captured the old policy.
+            // Supersede it before deciding whether to admit content or lock.
             ManagedRestrictions.get(applicationContext).requestRefresh()
             resumeReadyHost()
         }
@@ -1208,7 +1234,22 @@ open class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (!this::userSettings.isInitialized) {
-            setIntent(intent)
+            // A launcher tap only brings this task forward. Preserve the
+            // pending link or shared attachment until settings are ready.
+            if (
+                intent.action != Intent.ACTION_MAIN ||
+                    isAndroidHomeIntent(intent) ||
+                    intent.getBooleanExtraSafely(
+                        Constants.INTENT_HOME_LAUNCH,
+                        false,
+                    ) ||
+                    intent.getBooleanExtraSafely(
+                        Constants.INTENT_ANDROID6_LOCK_TASK,
+                        false,
+                    )
+            ) {
+                setIntent(intent)
+            }
             return
         }
 

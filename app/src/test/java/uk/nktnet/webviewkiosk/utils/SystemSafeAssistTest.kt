@@ -2,15 +2,29 @@ package uk.nktnet.webviewkiosk.utils
 
 import android.app.assist.AssistStructure
 import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewStructure
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.compositionContext
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.findViewTreeViewModelStoreOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -21,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -205,6 +220,60 @@ class SystemSafeAssistTest {
             ViewGroup.LayoutParams.MATCH_PARENT,
             compose.layoutParams.height,
         )
+    }
+
+    @Test
+    fun guardedLoadingScreenPreservesSavedStateWhenSettingsArrive() {
+        // Exercise the Android 14 content path on the pinned host-test SDK.
+        val clock = BroadcastFrameClock()
+        val scope =
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
+        val recomposer = Recomposer(scope.coroutineContext)
+        scope.launch { recomposer.runRecomposeAndApplyChanges() }
+        var frame = 0L
+        val main = shadowOf(Looper.getMainLooper())
+        fun install(content: @Composable () -> Unit) {
+            activity
+                .findViewById<ViewGroup>(android.R.id.content)
+                .compositionContext = recomposer
+            activity.installAssistSafeContent(content)
+            repeat(12) {
+                Snapshot.sendApplyNotifications()
+                main.idle()
+                clock.sendFrame(++frame * 16_000_000L)
+                main.idleFor(16, TimeUnit.MILLISECONDS)
+            }
+        }
+
+        var initial = "saved search"
+        var observed = ""
+        fun showSettings() = install { observed = rememberSaveable { initial } }
+
+        try {
+            showSettings()
+            assertEquals("saved search", observed)
+            val state = Bundle()
+            controller.pause().saveInstanceState(state).stop().destroy()
+            controller =
+                Robolectric.buildActivity(AppCompatActivity::class.java)
+                    .create(state)
+                    .start()
+                    .restoreInstanceState(state)
+                    .resume()
+                    .visible()
+
+            initial = ""
+            install { observed = "loading" }
+            assertEquals("loading", observed)
+            val root = activity.findViewById<ViewGroup>(android.R.id.content)
+            val guard = root.getChildAt(0) as AssistSafeFrameLayout
+            showSettings()
+            assertEquals("saved search", observed)
+            assertSame(guard, root.getChildAt(0))
+        } finally {
+            recomposer.cancel()
+            scope.cancel()
+        }
     }
 
     @Test

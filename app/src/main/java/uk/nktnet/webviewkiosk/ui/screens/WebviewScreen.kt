@@ -117,6 +117,7 @@ import uk.nktnet.webviewkiosk.utils.exitImmersiveMode
 import uk.nktnet.webviewkiosk.utils.findLocalFileMatches
 import uk.nktnet.webviewkiosk.utils.getMimeType
 import uk.nktnet.webviewkiosk.utils.isSupportedFileURLMimeType
+import uk.nktnet.webviewkiosk.utils.requestManualLock
 import uk.nktnet.webviewkiosk.utils.shouldBeImmersed
 import uk.nktnet.webviewkiosk.utils.tryLockTask
 import uk.nktnet.webviewkiosk.utils.tryUnlockTask
@@ -897,12 +898,7 @@ fun WebviewScreen(navController: NavController) {
                     },
                     onLockClick = {
                         focusManager.clearFocus()
-                        scope.launch {
-                            tryLockTask(
-                                activity,
-                                canUseActivity = ::isCurrentWebView,
-                            )
-                        }
+                        scope.requestManualLock(activity, ::isCurrentWebView)
                     },
                     onUnlockClick = {
                         activity?.let {

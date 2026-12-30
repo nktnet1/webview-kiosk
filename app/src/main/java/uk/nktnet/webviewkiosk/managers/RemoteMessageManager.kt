@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundRequestMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
@@ -100,6 +101,28 @@ object RemoteMessageManager {
         return { webViewCommandHandlers.remove(handler) }
     }
 
+    // A resume can invalidate the snapshot while an accepted push waits for
+    // its turn, a worker, or history. Keep its FIFO slot and check the original
+    // approval before continuing. A timeout or rejection ends this command.
+    internal class CommandApproval(
+        context: Context?,
+        val canDispatch: () -> Boolean,
+    ) {
+        private val restrictions = context?.let { ManagedRestrictions.get(it) }
+        private var rejected = false
+
+        suspend fun awaitCurrent(): Boolean {
+            if (!rejected) {
+                val ready =
+                    restrictions == null ||
+                        restrictions.isCurrent ||
+                        restrictions.awaitCurrentForPolicy()
+                rejected = !ready || !canDispatch()
+            }
+            return !rejected
+        }
+    }
+
     fun emitCommand(
         command: InboundCommandMessage,
         source: RemoteMessage.Source,
@@ -108,6 +131,8 @@ object RemoteMessageManager {
         onFailure: ((Exception) -> Unit)? = null,
     ) {
         val appContext = context?.applicationContext
+        val approval = CommandApproval(appContext, canDispatch)
+
         // Queue before dispatching, and hold the FIFO slot through native and UI
         // execution.
         // The process scope keeps pending commands alive if a connector callback
@@ -115,7 +140,7 @@ object RemoteMessageManager {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             commandsMutex.withLock {
                 withContext(Dispatchers.Main) {
-                    if (!canDispatch()) {
+                    if (!approval.awaitCurrent()) {
                         return@withContext
                     }
                     var nativeContext = appContext
@@ -179,7 +204,7 @@ object RemoteMessageManager {
                                 RemoteInboundHandler.handleInboundCommand(
                                     selectedNativeContext,
                                     command,
-                                    canDispatch,
+                                    approval,
                                 )
                             }
                         }
@@ -188,7 +213,7 @@ object RemoteMessageManager {
                     } catch (e: Exception) {
                         reportFailure(e)
                     }
-                    if (!canDispatch()) {
+                    if (!approval.awaitCurrent()) {
                         return@withContext
                     }
                     try {

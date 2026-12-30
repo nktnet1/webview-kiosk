@@ -4,10 +4,17 @@ import android.Manifest
 import android.app.Dialog
 import android.content.ContextWrapper
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.PermissionRequest
+import android.widget.Button
 import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.descendants
+import androidx.lifecycle.lifecycleScope
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -27,13 +34,20 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowDialog
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
+import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.utils.webview.handlers.handleGeolocationRequest
 import uk.nktnet.webviewkiosk.utils.webview.handlers.handlePermissionRequest
+import uk.nktnet.webviewkiosk.utils.webview.handlers.handleSslErrorPromptRequest
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -59,6 +73,165 @@ class WebViewDialogControllerTest {
         controller.dispose()
         if (!activity.isDestroyed) {
             activityController.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [BlockingRestrictionsShadow::class])
+    fun sslPromptSurvivesAnUnchangedResumeRefresh() {
+        checkSslProceedAfterResume(Refresh.UNCHANGED)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [BlockingRestrictionsShadow::class])
+    fun sslPromptCannotProceedAfterPolicyChanges() {
+        checkSslProceedAfterResume(Refresh.BLOCK)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [BlockingRestrictionsShadow::class])
+    fun pendingSslApprovalCannotOutliveItsDocument() {
+        checkSslProceedAfterResume(Refresh.NAVIGATE)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [BlockingRestrictionsShadow::class])
+    fun sslApprovalTimesOutWithoutWaitingForAStalledRead() {
+        checkSslProceedAfterResume(Refresh.TIMEOUT)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [BlockingRestrictionsShadow::class])
+    fun replacingPdfDuringRefreshCancelsItsSslRequestWithoutShowingAWarning() {
+        activity.setTheme(R.style.Theme_WebviewKiosk)
+        val settings =
+            UserSettings(activity).apply { sslErrorMode = SslErrorModeOption.PROMPT }
+        val store = ManagedRestrictions.get(activity)
+        runBlocking { store.refresh() }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val before = ShadowDialog.getLatestDialog()
+            val decisions = mutableListOf<Boolean>()
+            var pdfToken = "first"
+            handleSslErrorPromptRequest(
+                activity,
+                settings,
+                SslErrorRequest(
+                    null,
+                    { decisions.add(true) },
+                    { decisions.add(false) },
+                ),
+                controller,
+                activity.lifecycleScope,
+            ) {
+                pdfToken == "first"
+            }
+            assertTrue(decisions.isEmpty())
+            assertSame(before, ShadowDialog.getLatestDialog())
+
+            pdfToken = "second"
+            release.countDown()
+            awaitMainThreadCondition {
+                store.isCurrent &&
+                    (decisions.isNotEmpty() ||
+                        ShadowDialog.getLatestDialog() !== before)
+            }
+            assertSame(before, ShadowDialog.getLatestDialog())
+            assertEquals(listOf(false), decisions)
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            BlockingRestrictionsShadow.onRead = null
+        }
+    }
+
+    private enum class Refresh {
+        UNCHANGED,
+        BLOCK,
+        NAVIGATE,
+        TIMEOUT,
+    }
+
+    private fun checkSslProceedAfterResume(refresh: Refresh) {
+        activity.setTheme(R.style.Theme_WebviewKiosk)
+        val settings =
+            UserSettings(activity).apply { sslErrorMode = SslErrorModeOption.PROMPT }
+        val store = ManagedRestrictions.get(activity)
+        runBlocking { store.refresh() }
+        val navigation = WebViewNavigationSession { ownerActive }
+        val decisions = mutableListOf<Boolean>()
+        val dialog = permissionPrompt {
+            handleSslErrorPromptRequest(
+                activity,
+                settings,
+                SslErrorRequest(
+                    null,
+                    { decisions.add(true) },
+                    { decisions.add(false) },
+                ),
+                controller,
+                navigation.documentCertificateScope(activity.lifecycleScope),
+            )
+        }
+        fun click(label: Int) {
+            val root = dialog.window!!.decorView as ViewGroup
+            root.descendants
+                .filterIsInstance<Button>()
+                .first { it.text == activity.getString(label) }
+                .performClick()
+        }
+        click(R.string.ui_ssl_advanced)
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle().apply {
+                if (refresh == Refresh.BLOCK) {
+                    putString(
+                        UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
+                        SslErrorModeOption.BLOCK.name,
+                    )
+                }
+            }
+        }
+        try {
+            activityController.pause().resume()
+            // MainActivity starts this refresh on every resume.
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            click(R.string.ui_ssl_proceed)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(dialog.isShowing)
+            assertTrue(decisions.isEmpty())
+            when (refresh) {
+                Refresh.NAVIGATE -> {
+                    navigation.beginLoad("https://example.com/next", null, null)
+                    awaitMainThreadCondition { decisions.isNotEmpty() }
+                }
+                Refresh.TIMEOUT -> {
+                    shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+                    awaitMainThreadCondition { decisions.isNotEmpty() }
+                }
+                else -> Unit
+            }
+            release.countDown()
+            awaitMainThreadCondition { store.isCurrent && decisions.isNotEmpty() }
+            assertEquals(listOf(refresh == Refresh.UNCHANGED), decisions)
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            BlockingRestrictionsShadow.onRead = null
+            navigation.dispose()
         }
     }
 
