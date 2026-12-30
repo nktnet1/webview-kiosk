@@ -114,8 +114,9 @@ commands on Android 12+, and no setup-state changes on Android 6–11. Before
 Android 6, verify that the provider is disabled and the activation action is
 absent.
 
-`DhizukuVersionCompatibilityTest` covers shared ownership, permission callbacks
-and native-owner priority on SDKs 21, 22, 23, 24 and 28. `DhizukuBridgeTest`
+`DhizukuVersionCompatibilityTest` covers shared ownership, permission callbacks,
+native-owner priority and reconnects during Lock Task startup on SDKs 21, 22,
+23, 24 and 28. `DhizukuBridgeTest`
 exercises the packaged clients on SDKs 21–24 with a simulated provider and
 Binder server. It checks the client version, permission intent and result,
 policy forwarding and Lock Task listener support.
@@ -125,6 +126,10 @@ Install the same optimised APK on each Android version in the
 permission on launch and the manual request. Confirm polling on SDKs 21–22
 and listener registration on SDK 23+ with a server that supports it.
 Check that server restarts and permission revocation leave polling active.
+With permission granted and the kiosk off the allowlist, restart Dhizuku while
+a lock request is waiting for the service. Verify that the kiosk is allowlisted
+before Lock Task starts. If the service keeps reconnecting, confirm that the
+attempt ends without a pinning prompt and that locking works after recovery.
 
 The real-device Shizuku matrix must not be reported as passed without running it.
 

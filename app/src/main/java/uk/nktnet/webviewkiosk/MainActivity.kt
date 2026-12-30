@@ -831,7 +831,7 @@ open class MainActivity : AppCompatActivity() {
                         applyLockTaskFeatures(applicationContext)
                     }
                     DeviceOwnerManager.status.value.mode
-                }
+                } ?: DeviceOwnerMode.None
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

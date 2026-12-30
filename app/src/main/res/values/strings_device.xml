@@ -62,7 +62,7 @@ This is useful for devices with no navigation buttons on screen and instead has 
     <string name="setting_info_device_rotation" formatted="false">"Choose a fixed device rotation or select \'Auto\' to allow the system to rotate the screen automatically. On Android 16 and later, large displays may ignore fixed rotation."</string>
     <string name="setting_info_dhizuku_request_permission_on_launch">"When enabled, %1$s asks Dhizuku for Device Owner or Profile Owner access on launch if permission is still needed.
 
-Dhizuku support starts at Android 5.0. Install and activate a compatible version of Dhizuku in the same user profile as %1$s."</string>
+Install and activate a compatible version of Dhizuku in the same user profile as %1$s."</string>
     <string name="setting_info_keep_screen_on" formatted="false">"Enable this option to keep your device awake (no screen timeout)."</string>
     <string name="setting_info_lock_task_feature_block_activity_start_in_task" formatted="false">"Enable blocking of non-allowlisted activities from being started into a locked task.
 

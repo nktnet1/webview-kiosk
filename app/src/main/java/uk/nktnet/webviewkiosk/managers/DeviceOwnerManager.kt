@@ -34,6 +34,7 @@ import uk.nktnet.webviewkiosk.config.data.ManagementUserType
 
 object DeviceOwnerManager {
     private const val DHIZUKU_SETTLE_TIME_MS = 1000L
+    private const val MAX_DHIZUKU_SETTLE_WAITS = 2
     private val DHIZUKU_RETRY_DELAYS_MS = longArrayOf(100L, 250L, 650L, 1000L, 1000L)
 
     lateinit var DPM: DevicePolicyManager
@@ -113,43 +114,41 @@ object DeviceOwnerManager {
     }
 
     /**
-     * The first live Dhizuku connection can arrive during the lock request itself.
+     * Allow the first connection and one replacement to settle. Return null without
+     * running the action if the connection drops or keeps changing.
      */
     internal suspend fun <T : Any> withLockTaskOwner(
         context: Context,
         action: () -> T,
-    ): T {
+    ): T? {
         val app = context.applicationContext
         val caller = currentCoroutineContext()
-        fun refreshOwner() {
-            initBlocking(app)
-            // The activity may have stopped during a blocking owner check.
-            caller.ensureActive()
-        }
-
-        var readyAt = 0L
-        val result = withPolicy {
-            refreshOwner()
-            if (
-                status.value.mode == DeviceOwnerMode.None &&
-                    dhizukuBinderAvailableSince != 0L
-            ) {
-                readyAt = dhizukuBinderAvailableSince + DHIZUKU_SETTLE_TIME_MS
-                null
-            } else {
-                action()
+        var waits = 0
+        while (true) {
+            var readyAt = 0L
+            val result = withPolicy {
+                initBlocking(app)
+                // The activity may have stopped during a blocking owner check.
+                caller.ensureActive()
+                val since = dhizukuBinderAvailableSince
+                when {
+                    status.value.mode != DeviceOwnerMode.None -> action()
+                    since != 0L -> {
+                        readyAt = since + DHIZUKU_SETTLE_TIME_MS
+                        null
+                    }
+                    // Ordinary screen pinning is valid when no connection was seen.
+                    waits == 0 -> action()
+                    else -> null
+                }
             }
-        }
-        if (result != null) {
-            return result
-        }
+            if (readyAt == 0L || waits == MAX_DHIZUKU_SETTLE_WAITS) {
+                return result
+            }
 
-        // Release the policy lock while waiting, then recheck live ownership.
-        // Starting Lock Task too early can trigger screen pinning instead.
-        delay((readyAt - SystemClock.elapsedRealtime()).milliseconds)
-        return withPolicy {
-            refreshOwner()
-            action()
+            // Other discovery can replace the connection while the lock is free.
+            waits++
+            delay((readyAt - SystemClock.elapsedRealtime()).milliseconds)
         }
     }
 
