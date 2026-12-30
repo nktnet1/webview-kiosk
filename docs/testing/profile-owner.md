@@ -77,6 +77,73 @@ For each eligible owner mode:
 Primary references and setup instructions are linked in
 `docs/content/docs/activation/` and `docs/content/docs/security.mdx`.
 
+## Managed settings during a running process
+
+Use a disposable, allowlisted kiosk and a test MQTT broker. Keep the app process
+alive between the policy change and the next activity launch. A cold start
+waits for the first managed settings read and exercises a different path.
+
+For repeatable timing in Robolectric, use the paused main looper and
+`BlockingRestrictionsShadow.onRead`. Use separate latches to signal that the
+worker has started reading and to release it. Return the new bundle on all
+subsequent reads, including the refresh requested on resume. Release the worker
+and clear the shadow in teardown.
+
+### Lock on Launch
+
+1. Start with `web_lifecycle.lock_on_launch` set to `false` and wait for that
+   value to load. Confirm the app is permitted to enter Lock Task.
+2. Change the managed value to `true` and hold the refresh in progress. Create,
+   start and resume a new activity in the same process.
+3. Release the read. Wait for the new value and owner preparation, then give the
+   activity window focus. Verify that the kiosk enters Lock Task before showing
+   web content. A package on the allowlist alone does not demonstrate a lock.
+4. Repeat with focus arriving before the read completes. Test the reverse
+   change as well. A cancelled launch request must not pin the screen.
+5. Unlock deliberately and switch focus away and back. The same activity must
+   stay unlocked.
+
+### MQTT disablement
+
+1. Connect the foreground service to the loopback broker in
+   `MqttServiceConnectionTest`. Verify that an ordinary settings message can
+   change the home URL. Record that URL and leave it unmanaged.
+2. Change `mqtt.enabled` to `false`, deliver the restrictions broadcast and
+   hold the read. While the worker is waiting, publish this message to the
+   fixture's `test/settings` topic.
+
+   ```json
+   {
+     "messageId": "during-refresh",
+     "showToast": false,
+     "reloadActivity": false,
+     "data": {
+       "settings": {
+         "web_content.home_url": "https://example.com/during-refresh"
+       }
+     }
+   }
+   ```
+
+3. Release the read and wait for the client to disconnect. Check the saved home
+   URL both immediately and after reopening the app. It must retain the value
+   recorded in step 1. Checking only for a disconnect misses a settings write
+   that completed while the read was pending.
+4. Also test the interval before broadcast delivery. Set the Android restrictions
+   to disable MQTT, leave the broadcast queued and invoke
+   `MqttManager.dispatchSubscriptionIfActive` with the connected client. Verify
+   that the handler never runs for the disabled connection.
+5. Repeat with an unchanged policy and verify that normal message processing
+   continues after the refresh.
+
+### Initial owner lookup failure
+
+With Lock on Launch enabled, make `BlockingOwnerShadow.onQuery` fail before
+activity creation. Check whether the kiosk provides a recovery path while the
+owner service is unavailable. Restore the service and verify that the pending
+launch locks once. Repeat with failure starting after owner preparation to
+exercise the separate retry limit for the lock operation.
+
 ## Shizuku activation
 
 `OwnerActivationTest` covers explicit user targeting, both ownership commands,
