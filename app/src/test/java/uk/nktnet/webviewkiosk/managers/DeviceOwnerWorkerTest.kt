@@ -197,8 +197,31 @@ class DeviceOwnerWorkerTest {
     }
 
     @Test
+    fun cancelledOwnerDiscoveryCannotStartAPolicyAction() {
+        val app = RuntimeEnvironment.getApplication()
+        val ran = AtomicBoolean(false)
+        BlockingOwnerShadow.onQuery = { scope.cancel() }
+        val job = scope.launch {
+            DeviceOwnerManager.withLockTaskOwner(app) { ran.set(true) }
+        }
+        awaitMainThreadCondition { job.isCompleted }
+        assertTrue(job.isCancelled)
+        assertFalse(ran.get())
+    }
+
+    @Test
     @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
     fun launchLockWaitsForAnAlreadyGrantedDhizukuOwner() {
+        checkDhizukuLaunchLock(availableInitially = true)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun launchLockWaitsIfDhizukuAppearsAfterInitialDiscovery() {
+        checkDhizukuLaunchLock(availableInitially = false)
+    }
+
+    private fun checkDhizukuLaunchLock(availableInitially: Boolean) {
         WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
         val app = RuntimeEnvironment.getApplication()
         val manager =
@@ -210,7 +233,11 @@ class DeviceOwnerWorkerTest {
         val original = DeviceOwnerManager.sharedOwnerBridge
         DeviceOwnerManager.sharedOwnerBridge =
             object : DeviceOwnerManager.SharedOwnerBridge by original {
-                override fun init(context: Context) = true
+                private var available = availableInitially
+
+                override fun init(context: Context) = available.also {
+                    available = true
+                }
 
                 override fun policyManager(context: Context) = manager
 

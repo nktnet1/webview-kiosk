@@ -69,13 +69,18 @@ private fun canUseLockActivity(
         canDispatch() &&
         canUseActivity()
 
-private suspend fun <T> prepareLockTaskPolicy(
+private suspend fun <T : Any> prepareLockTaskPolicy(
     activity: Activity,
     @StringRes failureMessage: Int,
+    resolveOwner: Boolean = false,
     action: () -> T,
 ): T? =
     try {
-        DeviceOwnerManager.withPolicy(action)
+        if (resolveOwner) {
+            DeviceOwnerManager.withLockTaskOwner(activity, action)
+        } else {
+            DeviceOwnerManager.withPolicy(action)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -306,11 +311,14 @@ suspend fun tryLockTask(
     // External DPC allowlisting works without shared owner permission. If this
     // app manages the policy, do not silently pin after an allowlisting failure.
     val permitted =
-        prepareLockTaskPolicy(activity, R.string.ui_failed_to_lock_value) {
+        prepareLockTaskPolicy(
+            activity,
+            R.string.ui_failed_to_lock_value,
+            resolveOwner = true,
+        ) {
             if (!canProceed()) {
                 return@prepareLockTaskPolicy false
             }
-            DeviceOwnerManager.initBlocking(activity.applicationContext)
             val capabilities = DeviceOwnerManager.getCapabilities(activity)
             val platformDpm =
                 activity.getSystemService(Context.DEVICE_POLICY_SERVICE)

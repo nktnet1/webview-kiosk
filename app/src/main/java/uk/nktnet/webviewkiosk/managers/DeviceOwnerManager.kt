@@ -112,22 +112,45 @@ object DeviceOwnerManager {
         status.value.mode
     }
 
-    /** A settling Dhizuku connection can still allowlist the kiosk before launch. */
-    internal suspend fun initForLaunch(context: Context): DeviceOwnerMode {
-        val [mode, connectedAt] =
-            withPolicy {
-                initBlocking(context.applicationContext)
-                status.value.mode to dhizukuBinderAvailableSince
+    /**
+     * The first live Dhizuku connection can arrive during the lock request itself.
+     */
+    internal suspend fun <T : Any> withLockTaskOwner(
+        context: Context,
+        action: () -> T,
+    ): T {
+        val app = context.applicationContext
+        val caller = currentCoroutineContext()
+        fun refreshOwner() {
+            initBlocking(app)
+            // The activity may have stopped during a blocking owner check.
+            caller.ensureActive()
+        }
+
+        var readyAt = 0L
+        val result = withPolicy {
+            refreshOwner()
+            if (
+                status.value.mode == DeviceOwnerMode.None &&
+                    dhizukuBinderAvailableSince != 0L
+            ) {
+                readyAt = dhizukuBinderAvailableSince + DHIZUKU_SETTLE_TIME_MS
+                null
+            } else {
+                action()
             }
-        if (mode != DeviceOwnerMode.None || connectedAt == 0L) {
-            return mode
+        }
+        if (result != null) {
+            return result
         }
 
         // Release the policy lock while waiting, then recheck live ownership.
         // Starting Lock Task too early can trigger screen pinning instead.
-        val readyAt = connectedAt + DHIZUKU_SETTLE_TIME_MS
         delay((readyAt - SystemClock.elapsedRealtime()).milliseconds)
-        return init(context)
+        return withPolicy {
+            refreshOwner()
+            action()
+        }
     }
 
     @WorkerThread
@@ -148,14 +171,12 @@ object DeviceOwnerManager {
             } catch (e: Exception) {
                 // The transport may have changed before the live authority
                 // check failed. Do not leave an earlier owner status published.
-                pendingPermissionRequests.invalidate()
-                dhizukuBinderAvailableSince = 0L
+                resetDhizukuConnection()
                 updateStatus(DeviceOwnerMode.None)
                 throw e
             }
         if (nativeMode != DeviceOwnerMode.None) {
-            pendingPermissionRequests.invalidate()
-            dhizukuBinderAvailableSince = 0L
+            resetDhizukuConnection()
             val owner =
                 if (nativeMode == DeviceOwnerMode.DeviceOwner) {
                     ManagementOwner.DeviceOwner
@@ -168,7 +189,7 @@ object DeviceOwnerManager {
 
         try {
             if (!sharedOwnerBridge.init(context)) {
-                dhizukuBinderAvailableSince = 0L
+                resetDhizukuConnection()
                 updateStatus(DeviceOwnerMode.None)
                 return
             }
@@ -186,6 +207,7 @@ object DeviceOwnerManager {
 
             val dpm = sharedOwnerBridge.policyManager(context)
             if (dpm == null) {
+                resetDhizukuConnection()
                 updateStatus(DeviceOwnerMode.None)
                 return
             }
@@ -232,10 +254,15 @@ object DeviceOwnerManager {
         }
     }
 
-    @Synchronized
-    private fun invalidateDhizuku(context: Context) {
+    private fun resetDhizukuConnection() {
+        // A permission result belongs to the connection that opened the prompt.
         pendingPermissionRequests.invalidate()
         dhizukuBinderAvailableSince = 0L
+    }
+
+    @Synchronized
+    private fun invalidateDhizuku(context: Context) {
+        resetDhizukuConnection()
         resetToPlatformDpm(context)
     }
 

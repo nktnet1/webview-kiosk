@@ -31,6 +31,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowDevicePolicyManager
 
 /** Exercise the packaged clients against a local stand-in for the Dhizuku server. */
 @RunWith(RobolectricTestRunner::class)
@@ -57,6 +58,23 @@ class DhizukuBridgeTest {
     @After
     fun disconnect() {
         resolver.disconnect()
+    }
+
+    @Test
+    fun rediscoverOwnerWhileServerStaysAlive() {
+        val dpm =
+            app.getSystemService(Context.DEVICE_POLICY_SERVICE)
+                as DevicePolicyManager
+        shadowOf(dpm).setDeviceOwner(owner)
+        assertTrue(bridge.init(app))
+
+        // Remove the owner role without killing the Dhizuku process.
+        ShadowDevicePolicyManager.reset()
+        assertFalse(bridge.init(app))
+        shadowOf(dpm).setDeviceOwner(owner)
+        assertTrue(bridge.init(app))
+        assertEquals(owner, bridge.ownerComponent())
+        checkPermissionRequest()
     }
 
     @Test
@@ -167,6 +185,8 @@ class DhizukuResolver : ShadowContentResolver() {
             }
 
             override fun pingBinder() = connected
+
+            override fun isBinderAlive() = connected
 
             override fun onTransact(
                 code: Int,

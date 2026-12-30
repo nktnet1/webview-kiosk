@@ -61,7 +61,11 @@ class DhizukuVersionCompatibilityTest {
     fun launchWithoutDhizukuDoesNotWaitForTheConnectionTimer() {
         // Leave the paused main looper's clock unchanged throughout discovery.
         bridge.initializations = 0
-        val mode = awaitMainThreadResult { DeviceOwnerManager.initForLaunch(app) }
+        val mode = awaitMainThreadResult {
+            DeviceOwnerManager.withLockTaskOwner(app) {
+                DeviceOwnerManager.status.value.mode
+            }
+        }
         assertEquals(DeviceOwnerMode.None, mode)
         assertEquals(1, bridge.initializations)
     }
@@ -91,6 +95,28 @@ class DhizukuVersionCompatibilityTest {
         bridge.listener!!(PackageManager.PERMISSION_GRANTED)
         assertEquals(1, approved)
         assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
+    }
+
+    @Test
+    fun permissionResultFromBeforeDisconnectIsIgnoredAfterReconnect() {
+        bridge.granted = false
+        connect()
+        var callbacks = 0
+        DeviceOwnerManager.requestDhizukuPermission(
+            app,
+            onGranted = { callbacks++ },
+            onDenied = { callbacks++ },
+        )
+        val staleResult = checkNotNull(bridge.listener)
+        bridge.available = false
+        DeviceOwnerManager.initBlocking(app)
+        assertEquals(DeviceOwnerMode.None, DeviceOwnerManager.status.value.mode)
+
+        bridge.granted = true
+        connect()
+        assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
+        staleResult(PackageManager.PERMISSION_GRANTED)
+        assertEquals(0, callbacks)
     }
 
     @Test

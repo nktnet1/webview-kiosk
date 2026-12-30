@@ -66,7 +66,11 @@ internal sealed class DhizukuBridge : DeviceOwnerManager.SharedOwnerBridge {
     }
 
     private object Lollipop : DhizukuBridge() {
-        override fun init(context: Context) = LollipopApi.init(context)
+        // 2.5.3 clears its cached owner if discovery fails but keeps the live
+        // Binder. Its next init then dereferences the missing owner.
+        override fun init(context: Context): Boolean =
+            LollipopApi.getOwnerComponent(context) != null &&
+                LollipopApi.init(context)
 
         override fun ownerComponent(): ComponentName =
             LollipopApi.getOwnerComponent()
