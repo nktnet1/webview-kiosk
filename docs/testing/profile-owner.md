@@ -103,6 +103,15 @@ and clear the shadow in teardown.
 5. Unlock deliberately and switch focus away and back. The same activity must
    stay unlocked.
 
+### Home feature during owner preparation
+
+On Android 9 or later, start with a managed configuration that enables the
+Lock Task Home feature. Allowlist the kiosk, clear the system feature flags,
+then hold a refresh that disables Home. Start a new activity in the same
+process. Record the flags written during owner preparation and after the read
+completes. Home must remain off throughout. Checking only the final flags can
+miss a temporary change.
+
 ### Relaunch while waiting for the device owner
 
 1. On Android 9, enable Lock on Launch and hold the initial owner lookup with
@@ -114,6 +123,14 @@ and clear the shadow in teardown.
    that Lock Task starts and the launch screen clears. If switching focus away
    and back is required to finish launching, the kiosk has stalled.
 4. Repeat with a genuine focus loss. Lock Task must wait for focus to return.
+
+### Manual Lock while leaving the kiosk
+
+Disable Lock on Launch. Hold the next owner query while pressing Lock in the
+kiosk toolbar. Pause and stop the only activity without destroying it, then
+release the query. On Android 6 check for a redirect to the private kiosk task.
+On Android 9 check for a call to start Lock Task. Neither action should occur
+after stop. Repeat while remaining in the kiosk and verify a single lock action.
 
 ### Leaving the kiosk during a local app launch
 
@@ -163,6 +180,21 @@ Inspect the loopback broker's `test/events` messages during the read and after
 disconnect. The URL must never arrive. Verify that the same event reaches the
 broker when MQTT stays enabled.
 
+### MQTT before notification and during a service restart
+
+Use the loopback broker in `MqttServiceConnectionTest` and test data only.
+
+1. Connect, change Android's MQTT setting to disabled and leave the change
+   broadcast queued. Publish a unique test URL during this interval. After the
+   refresh and disconnect, verify that the broker never received the URL.
+2. With the previous enabled settings cached and the client disconnected, start
+   the foreground service before the disable broadcast. Repeat while the disable
+   read is in progress. Check that the broker receives no connection, subscriptions
+   or status message. Check the broker separately from the service notification.
+3. Start disconnected and change the managed port to a second test broker. Hold
+   the refresh across service startup. Once the new port is effective, publish a
+   test event. Only the second broker should see a connection and the event.
+
 ### UnifiedPush delivery and registration
 
 Use a matching registration instance and encrypted test messages. Start each
@@ -178,6 +210,10 @@ works before changing policy.
 3. Turn off `unifiedpush.store_endpoint_credentials` in Android. Deliver a new
    endpoint before the broadcast. Verify that the stored URL, public key and
    authentication secret are redacted both before and after the refresh.
+4. Repeat step 2 with an unchanged configuration. Let the main looper process
+   the queued command while the read is pending, then release the read and
+   drain the queue. Verify one command completion and one remaining history
+   entry. This checks that an ordinary resume still permits accepted work.
 
 ### Certificate decisions during a policy change
 
@@ -191,6 +227,22 @@ works before changing policy.
    during a change from `PROCEED` to `BLOCK` in `web_engine.ssl_error_mode`.
    Use a test server with an invalid certificate and verify that neither
    request proceeds under the previous policy.
+4. With `PROMPT` selected, open a certificate warning on a test site. Expand
+   Advanced, pause and resume the activity, then choose Proceed during the
+   refresh. Return the same policy and check that the active request completes
+   once. Repeat with `BLOCK` and verify that the request is cancelled.
+
+### Cold launch and state restoration
+
+1. Hold the first managed settings read. Open a test link with `ACTION_VIEW`,
+   then tap the launcher icon before releasing the read. The kiosk should open
+   the link once. Repeat with a second valid link in place of the launcher
+   intent and verify that the newer link wins.
+2. On Android 14, enter a search term on the settings screen, save activity
+   state and recreate the process. Use a slow initial settings read so that
+   the loading screen appears before the main content. Compare the restored
+   screen and search term with an immediate read. Keep the same authentication
+   requirements in both runs and check that the Assist guard remains in place.
 
 ### Initial owner lookup failure
 
