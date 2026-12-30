@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.GlobalVariableName
+import uk.nktnet.webviewkiosk.config.GlobalVariableSettings
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 import uk.nktnet.webviewkiosk.utils.boundedSettingTextPreview
@@ -75,6 +77,7 @@ fun TextSettingFieldItem(
         ) -> Unit))? =
         null,
 ) {
+    val supportsVariables = GlobalVariableSettings.supports(settingKey)
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
@@ -137,7 +140,17 @@ fun TextSettingFieldItem(
 
         GenericSettingFieldDialog(
             title = label,
-            infoText = infoText,
+            infoText =
+                if (supportsVariables) {
+                    infoText +
+                        "\n\n" +
+                        stringResource(
+                            R.string.ui_global_variables_help,
+                            GlobalVariableName.helpList,
+                        )
+                } else {
+                    infoText
+                },
             settingKey = settingKey,
             restricted = restricted,
             onDismiss = { showDialog = false },

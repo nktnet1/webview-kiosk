@@ -71,29 +71,8 @@ There are also public brokers you can use for testing purposes, such as
 
 ## 3. Global Variables [#global-variables]
 
-The following variables will be string-interpolated for supported settings,
-such as topic names and will payload:
-
-| Variable Name   | Description                             |
-| --------------- | --------------------------------------- |
-| APP_INSTANCE_ID | Unique identifier for the app instance. |
-| USERNAME        | MQTT username used for authentication.  |
-
-To use variables in your settings, use the syntax `${YOUR_VARIABLE}`, e.g.
-
-```js
-wk/${USERNAME}/${APP_INSTANCE_ID}/command
-```
-
-which may evaluate to a string such as
-
-```txt
-// [!code word:kiosk_user_01]
-// [!code word:b8378168-ca69-11f0-af20-5a93ec0e6f90]
-wk/kiosk_user_01/b8378168-ca69-11f0-af20-5a93ec0e6f90/command
-```
-
-Some settings will support additional variables.
+See the [global variables reference](/docs/settings/global-variables#mqtt)
+for supported MQTT settings, contextual variables and examples.
 
 ## 4. Debug Logs [#debug-logs]
 

@@ -7,15 +7,15 @@ import androidx.compose.ui.res.stringResource
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
-import uk.nktnet.webviewkiosk.managers.MqttManager.mqttVariableReplacement
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
-import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
+import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopicTemplate
+import uk.nktnet.webviewkiosk.utils.resolveMqttTopic
 
 @Composable
 fun MqttPublishResponseTopicSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.Topics.Publish.Response.TOPIC
 
     TextSettingFieldItem(
@@ -23,14 +23,13 @@ fun MqttPublishResponseTopicSetting() {
             stringResource(
                 settingDefinition(settingKey).descriptionRes,
                 MqttVariableName.RESPONSE_TYPE.name,
-                MqttVariableName.APP_INSTANCE_ID.name,
                 MqttVariableName.USERNAME.name,
             ),
         placeholder =
             $$"e.g. wk/response/${$${MqttVariableName.RESPONSE_TYPE.name}}",
         initialValue = userSettings.mqttPublishResponseTopic,
-        descriptionFormatter = { mqttVariableReplacement(it) },
-        validator = { it.isEmpty() || isValidMqttPublishTopic(it) },
+        descriptionFormatter = userSettings::resolveMqttTopic,
+        validator = userSettings::isValidMqttPublishTopicTemplate,
         settingKey = settingKey,
         restricted = userSettings.isRestricted(settingKey),
         isMultiline = false,

@@ -61,6 +61,12 @@ to websites. Some sites may behave differently depending on this value.
 
 Leave blank to use the system default User Agent.
 
+Example using [global variables](/docs/settings/global-variables#user-agent):
+
+```txt
+${DEFAULT_USER_AGENT} (${APP_NAME} ${APP_VERSION})
+```
+
 **Android API:** [WebSettings#setUserAgentString(java.lang.String)](https://developer.android.com/reference/android/webkit/WebSettings#setUserAgentString(java.lang.String))
 
 **Default:** (blank)

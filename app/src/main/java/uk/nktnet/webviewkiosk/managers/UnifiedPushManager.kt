@@ -17,12 +17,10 @@ import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandJsonParser
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
-import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushVariableName
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.utils.BaseJson
 import uk.nktnet.webviewkiosk.utils.isPackageInstalled
 import uk.nktnet.webviewkiosk.utils.isValidVapidPublicKey
-import uk.nktnet.webviewkiosk.utils.replaceVariables
 
 data class UnifiedPushLogEntry(
     val timestamp: Date,
@@ -188,28 +186,16 @@ object UnifiedPushManager {
         }
     }
 
-    fun getInstance(context: Context): String =
-        getInstance(UserSettings(context), SystemSettings(context))
+    fun getInstance(context: Context): String = getInstance(UserSettings(context))
 
-    private fun getInstance(
-        userSettings: UserSettings,
-        systemSettings: SystemSettings,
-    ): String {
-        val configuredInstance = userSettings.unifiedPushInstance
-        val instance =
-            if (configuredInstance.isNotEmpty()) {
-                replaceVariables(
-                    configuredInstance,
-                    mapOf(
-                        UnifiedPushVariableName.APP_INSTANCE_ID.name to
-                            systemSettings.appInstanceId,
-                    ),
-                )
+    private fun getInstance(userSettings: UserSettings): String =
+        userSettings.unifiedPushInstance.let {
+            if (it.isNotEmpty()) {
+                it.trim()
             } else {
                 INSTANCE_DEFAULT
             }
-        return instance
-    }
+        }
 
     private fun acceptsInstance(
         context: Context,
@@ -439,7 +425,7 @@ object UnifiedPushManager {
         val targetUsernames = command.targetUsernames
         val canDispatch = {
             userSettings.unifiedPushEnabled &&
-                instance == getInstance(userSettings, systemSettings) &&
+                instance == getInstance(userSettings) &&
                 (decrypted || userSettings.unifiedPushProcessUnencryptedMessages) &&
                 (targetInstances.isNullOrEmpty() ||
                     systemSettings.appInstanceId in targetInstances) &&

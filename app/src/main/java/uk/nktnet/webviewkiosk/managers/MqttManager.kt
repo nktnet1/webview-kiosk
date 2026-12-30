@@ -91,7 +91,7 @@ import uk.nktnet.webviewkiosk.utils.filterSettingsJson
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 import uk.nktnet.webviewkiosk.utils.isValidMqttSubscribeTopic
-import uk.nktnet.webviewkiosk.utils.replaceVariables
+import uk.nktnet.webviewkiosk.utils.resolveMqttVariables
 
 data class MqttLogEntry(
     val timestamp: Date,
@@ -227,11 +227,12 @@ object MqttManager {
             return
         }
         val systemSettings = SystemSettings(context)
+        val templates = userSettings.raw()
         config =
             MqttConfig(
                 appInstanceId = systemSettings.appInstanceId,
                 enabled = userSettings.mqttEnabled,
-                clientId = userSettings.mqttClientId,
+                clientId = templates.mqttClientId,
                 serverHost = userSettings.mqttServerHost,
                 serverPort = userSettings.mqttServerPort,
                 username = userSettings.mqttUsername,
@@ -245,32 +246,32 @@ object MqttManager {
                 sessionExpiryInterval = userSettings.mqttSessionExpiryInterval,
                 useWebSocket = userSettings.mqttUseWebSocket,
                 webSocketServerPath = userSettings.mqttWebSocketServerPath,
-                publishEventTopic = userSettings.mqttPublishEventTopic,
+                publishEventTopic = templates.mqttPublishEventTopic,
                 publishEventQos = userSettings.mqttPublishEventQos,
                 publishEventRetain = userSettings.mqttPublishEventRetain,
-                publishResponseTopic = userSettings.mqttPublishResponseTopic,
+                publishResponseTopic = templates.mqttPublishResponseTopic,
                 publishResponseQos = userSettings.mqttPublishResponseQos,
                 publishResponseRetain = userSettings.mqttPublishResponseRetain,
-                subscribeCommandTopic = userSettings.mqttSubscribeCommandTopic,
+                subscribeCommandTopic = templates.mqttSubscribeCommandTopic,
                 subscribeCommandQos = userSettings.mqttSubscribeCommandQos,
                 subscribeCommandRetainHandling =
                     userSettings.mqttSubscribeCommandRetainHandling,
                 subscribeCommandRetainAsPublished =
                     userSettings.mqttSubscribeCommandRetainAsPublished,
-                subscribeSettingsTopic = userSettings.mqttSubscribeSettingsTopic,
+                subscribeSettingsTopic = templates.mqttSubscribeSettingsTopic,
                 subscribeSettingsQos = userSettings.mqttSubscribeSettingsQos,
                 subscribeSettingsRetainHandling =
                     userSettings.mqttSubscribeSettingsRetainHandling,
                 subscribeSettingsRetainAsPublished =
                     userSettings.mqttSubscribeSettingsRetainAsPublished,
-                subscribeRequestTopic = userSettings.mqttSubscribeRequestTopic,
+                subscribeRequestTopic = templates.mqttSubscribeRequestTopic,
                 subscribeRequestQos = userSettings.mqttSubscribeRequestQos,
                 subscribeRequestRetainHandling =
                     userSettings.mqttSubscribeRequestRetainHandling,
                 subscribeRequestRetainAsPublished =
                     userSettings.mqttSubscribeRequestRetainAsPublished,
-                willTopic = userSettings.mqttWillTopic,
-                willPayload = userSettings.mqttWillPayload,
+                willTopic = templates.mqttWillTopic,
+                willPayload = templates.mqttWillPayload,
                 willQos = userSettings.mqttWillQos,
                 willRetain = userSettings.mqttWillRetain,
                 willMessageExpiryInterval =
@@ -1008,7 +1009,11 @@ object MqttManager {
                 correlationData = settingsRequest.correlationData,
                 data =
                     OutboundSettingsResponse.SettingsResponseData(
-                        filterSettingsJson(settings, settingsRequest.data.settings),
+                        filterSettingsJson(
+                            checkNotNull(effectiveSettings).context,
+                            settings,
+                            settingsRequest.data.settings,
+                        ),
                     ),
             )
         publishResponseMessage(
@@ -1307,13 +1312,12 @@ object MqttManager {
         }
         val haControlTopics =
             homeAssistantSession?.discovery?.controlTopics.orEmpty()
-        if (
-            mqttVariableReplacement(config.subscribeCommandTopic) !in haControlTopics
-        ) {
+        val commandTopic = mqttVariableReplacement(config.subscribeCommandTopic)
+        if (commandTopic !in haControlTopics) {
             subscribeTopic(
                 subscribingClient,
                 epoch = epoch,
-                topic = config.subscribeCommandTopic,
+                topic = commandTopic,
                 qos = config.subscribeCommandQos,
                 retainHandling = config.subscribeCommandRetainHandling,
                 retainAsPublished = config.subscribeCommandRetainAsPublished,
@@ -1326,14 +1330,12 @@ object MqttManager {
             }
         }
 
-        if (
-            mqttVariableReplacement(config.subscribeSettingsTopic) !in
-                haControlTopics
-        ) {
+        val settingsTopic = mqttVariableReplacement(config.subscribeSettingsTopic)
+        if (settingsTopic !in haControlTopics) {
             subscribeTopic(
                 subscribingClient,
                 epoch,
-                config.subscribeSettingsTopic,
+                settingsTopic,
                 config.subscribeSettingsQos,
                 config.subscribeSettingsRetainHandling,
                 config.subscribeSettingsRetainAsPublished,
@@ -1343,13 +1345,13 @@ object MqttManager {
                 }
             }
         }
-        if (
-            mqttVariableReplacement(config.subscribeRequestTopic) !in haControlTopics
-        ) {
+
+        val requestTopic = mqttVariableReplacement(config.subscribeRequestTopic)
+        if (requestTopic !in haControlTopics) {
             subscribeTopic(
                 subscribingClient,
                 epoch,
-                config.subscribeRequestTopic,
+                requestTopic,
                 config.subscribeRequestQos,
                 config.subscribeRequestRetainHandling,
                 config.subscribeRequestRetainAsPublished,
@@ -1648,6 +1650,7 @@ object MqttManager {
         }
     }
 
+    // Regular MQTT filters are already resolved. Home Assistant topics are literal.
     private fun subscribeTopic(
         c: Mqtt5AsyncClient,
         epoch: Long,
@@ -1660,18 +1663,17 @@ object MqttManager {
         if (getReadyClient() !== c || subscriptionEpoch.get() != epoch) {
             return
         }
-        val subscribeTopic = mqttVariableReplacement(topic)
-        if (!isValidMqttSubscribeTopic(subscribeTopic)) {
+        if (!isValidMqttSubscribeTopic(topic)) {
             addDebugLog(
                 "subscribe failed",
-                "${mqttLogTopic(subscribeTopic)}\nerror: Invalid topic name",
+                "${mqttLogTopic(topic)}\nerror: Invalid topic name",
             )
             return
         }
         try {
             @SuppressLint("NewApi")
             c.subscribeWith()
-                .topicFilter(subscribeTopic)
+                .topicFilter(topic)
                 .qos(qos.toMqttQos())
                 .retainHandling(retainHandling.toMqttRetainHandling())
                 .retainAsPublished(retainAsPublished)
@@ -1688,16 +1690,16 @@ object MqttManager {
                 }
                 .send()
                 .whenComplete { ack, throwable ->
-                    handleSubscriptionAck(c, epoch, subscribeTopic, ack, throwable)
+                    handleSubscriptionAck(c, epoch, topic, ack, throwable)
                 }
         } catch (e: Exception) {
             addDebugLog(
                 "subscribe failed",
-                "${mqttLogTopic(subscribeTopic)}\nerror: $e",
+                "${mqttLogTopic(topic)}\nerror: $e",
             )
             Log.e(
                 javaClass.simpleName,
-                "Failed to subscribe to topic $subscribeTopic",
+                "Failed to subscribe to topic $topic",
                 e,
             )
         }
@@ -1935,12 +1937,13 @@ object MqttManager {
         value: String,
         additionalReplacementMap: Map<String, String> = emptyMap(),
     ): String {
-        val variableReplacementMap =
-            mapOf(
-                MqttVariableName.APP_INSTANCE_ID.name to config.appInstanceId,
-                MqttVariableName.USERNAME.name to config.username,
-            ) + additionalReplacementMap
-
-        return replaceVariables(value, variableReplacementMap)
+        val currentConfig = config
+        return resolveMqttVariables(
+            context = checkNotNull(effectiveSettings).context,
+            value = value,
+            username = currentConfig.username,
+            appInstanceId = currentConfig.appInstanceId,
+            additionalReplacementMap = additionalReplacementMap,
+        )
     }
 }

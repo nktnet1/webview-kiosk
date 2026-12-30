@@ -5,6 +5,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
@@ -15,7 +16,7 @@ import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 @Composable
 fun MqttWillPayloadSetting() {
     val context = LocalContext.current
-    val userSettings = remember { UserSettings(context) }
+    val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.Will.PAYLOAD
 
     TextSettingFieldItem(
@@ -23,12 +24,12 @@ fun MqttWillPayloadSetting() {
             stringResource(
                 settingDefinition(settingKey).descriptionRes,
                 MqttVariableName.USERNAME.name,
-                MqttVariableName.APP_INSTANCE_ID.name,
+                GlobalVariableName.APP_INSTANCE_ID.name,
             ),
         placeholder =
             stringResource(
                 R.string.ui_mqtt_will_payload_example,
-                MqttVariableName.APP_INSTANCE_ID.name,
+                GlobalVariableName.APP_INSTANCE_ID.name,
             ),
         initialValue = userSettings.mqttWillPayload,
         settingKey = settingKey,

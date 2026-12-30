@@ -16,6 +16,18 @@ class ReplaceVariablesTest {
     }
 
     @Test
+    fun canPreserveOuterWhitespace() {
+        assertEquals(
+            "  kiosk/alpha  ",
+            replaceVariables(
+                $$"  kiosk/${instance}  ",
+                mapOf("instance" to "alpha"),
+                trimResult = false,
+            ),
+        )
+    }
+
+    @Test
     fun preservesUnknownAndMalformedPlaceholders() {
         assertEquals(
             $$"${missing}/${}/${open",

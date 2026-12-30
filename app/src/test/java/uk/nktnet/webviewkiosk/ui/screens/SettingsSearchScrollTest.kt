@@ -495,40 +495,6 @@ class SettingsSearchScrollTest {
         }
         repeat(30) { renderFrame(advanceTime = false) }
 
-        fun nodes() =
-            roots
-                .filter { it.view.isAttachedToWindow }
-                .flatMap {
-                    it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
-                }
-
-        fun click(text: String) {
-            val node =
-                nodes().first { candidate ->
-                    candidate.config.getOrNull(SemanticsActions.OnClick) != null &&
-                        candidate.config.getOrNull(SemanticsProperties.Text)?.any {
-                            it.text == text
-                        } == true
-                }
-            assertTrue(
-                node.config[SemanticsActions.OnClick].action?.invoke() == true,
-            )
-            repeat(6) { renderFrame(advanceTime = false) }
-        }
-
-        fun enterText(text: String) {
-            val editor =
-                nodes().first {
-                    it.config.getOrNull(SemanticsActions.SetText) != null
-                }
-            assertTrue(
-                editor.config[SemanticsActions.SetText]
-                    .action
-                    ?.invoke(AnnotatedString(text)) == true,
-            )
-            repeat(6) { renderFrame(advanceTime = false) }
-        }
-
         click(title)
         for (value in listOf("1.9", "-19")) {
             enterText(value)
@@ -540,6 +506,111 @@ class SettingsSearchScrollTest {
         enterText("19")
         click(save)
         assertEquals(19, settings.kioskControlPanelRequiredTaps)
+    }
+
+    @Test
+    fun willTopicRejectsAnEmptyExpansionButClearingRestoresTheDefault() {
+        val activity = controller.get()
+        val settings = UserSettings(activity)
+        settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+        settings.mqttWillTopic = "test/will"
+        settings.mqttUsername = ""
+        MqttManager.updateConfig(activity, rebuildClient = false)
+        val save = activity.getString(R.string.ui_save)
+
+        openTopicSetting(UserSettingsKeys.Mqtt.Will.TOPIC)
+        enterText($$"${USERNAME}")
+        click(save)
+        assertEquals("test/will", settings.mqttWillTopic)
+        assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
+
+        enterText("")
+        click(save)
+        assertEquals("wk/will", settings.mqttWillTopic)
+    }
+
+    @Test
+    fun topicEditorsValidateWithTheSavedUsernameAndKeepValidTemplatesRaw() {
+        val activity = controller.get()
+        val settings = UserSettings(activity)
+        settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+        settings.mqttUsername = "previous"
+        MqttManager.updateConfig(activity, rebuildClient = false)
+        settings.mqttUsername = "person+tag@example.com"
+        val save = activity.getString(R.string.ui_save)
+        val valid = $$"wk/${APP_VERSION}/test"
+        for (key in
+            listOf(
+                UserSettingsKeys.Mqtt.Will.TOPIC,
+                UserSettingsKeys.Mqtt.Topics.Publish.Event.TOPIC,
+                UserSettingsKeys.Mqtt.Topics.Publish.Response.TOPIC,
+                UserSettingsKeys.Mqtt.Topics.Subscribe.Command.TOPIC,
+                UserSettingsKeys.Mqtt.Topics.Subscribe.Request.TOPIC,
+                UserSettingsKeys.Mqtt.Topics.Subscribe.Settings.TOPIC,
+            )) {
+            val initial = settings.exportJson().getString(key)
+            openTopicSetting(key)
+            enterText($$"wk/${USERNAME}/test")
+            click(save)
+            assertEquals(key, initial, settings.exportJson().getString(key))
+            assertTrue(key, ShadowDialog.getLatestDialog()?.isShowing == true)
+
+            enterText(valid)
+            click(save)
+            assertEquals(key, valid, settings.exportJson().getString(key))
+            view.disposeComposition()
+        }
+    }
+
+    private fun openTopicSetting(key: String) {
+        val activity = controller.get()
+        val setting = settingDefinition(key)
+        val page = settingsPages.single { setting in it.settings }
+        view.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalSettingsSearchTarget provides SettingsSearchTarget(key) {},
+                ) {
+                    page.content(NavController(activity))
+                }
+            }
+        }
+        repeat(10) { renderFrame(advanceTime = false) }
+        click(activity.getString(setting.titleRes))
+    }
+
+    private fun mergedNodes() =
+        roots
+            .filter { it.view.isAttachedToWindow }
+            .flatMap {
+                it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+            }
+
+    private fun click(text: String) {
+        val node =
+            mergedNodes().first { candidate ->
+                candidate.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    candidate.config.getOrNull(SemanticsProperties.Text)?.any {
+                        it.text == text
+                    } == true
+            }
+        assertTrue(
+            node.config[SemanticsActions.OnClick].action?.invoke() == true,
+        )
+        repeat(6) { renderFrame(advanceTime = false) }
+    }
+
+    private fun enterText(text: String) {
+        val editor =
+            mergedNodes().first {
+                it.config.getOrNull(SemanticsActions.SetText) != null
+            }
+        assertTrue(
+            editor.config[SemanticsActions.SetText]
+                .action
+                ?.invoke(AnnotatedString(text)) == true,
+        )
+        repeat(6) { renderFrame(advanceTime = false) }
     }
 
     private fun renderFrame(advanceTime: Boolean) {
