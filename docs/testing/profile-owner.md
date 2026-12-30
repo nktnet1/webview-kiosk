@@ -103,6 +103,18 @@ and clear the shadow in teardown.
 5. Unlock deliberately and switch focus away and back. The same activity must
    stay unlocked.
 
+### First settings read before activity creation
+
+1. Start a fresh process and hold the first managed settings read after it
+   captures Lock on Launch as off. Turn the managed setting on before creating
+   the activity. Keep the change notification queued.
+2. Create, start, resume and focus the activity. Release the first read and
+   return the new setting on subsequent reads. Check the actual Lock Task state
+   when the app admits web content, then deliver the notification and check
+   again. The kiosk should already be locked at admission.
+3. Repeat with the values reversed and verify the kiosk stays unlocked.
+   Run an unchanged control with Lock on Launch on.
+
 ### Home feature during owner preparation
 
 On Android 9 or later, start with a managed configuration that enables the
@@ -131,6 +143,29 @@ kiosk toolbar. Pause and stop the only activity without destroying it, then
 release the query. On Android 6 check for a redirect to the private kiosk task.
 On Android 9 check for a call to start Lock Task. Neither action should occur
 after stop. Repeat while remaining in the kiosk and verify a single lock action.
+
+### Home after a local edit or import
+
+On Android 9 or later, start with Home enabled in both settings and Android's
+Lock Task flags. Disable Lock on Launch. Wait for owner setup to finish.
+
+1. Turn Home off in the app. Pause and resume the same activity without
+   stopping it. Hold the unchanged settings read and tap Lock. Check the Home
+   flag when Lock Task starts and after the read finishes. Home must be off.
+2. Restore the initial state. Repeat the pause and resume, then import settings
+   that turn Home off while the read is pending. Verify the saved setting and
+   Android's flags agree after the read finishes without restarting the app.
+3. Repeat both cases with the read finished before the action. Verify the same
+   outcome. Keep the main looper responsive while the worker is waiting.
+
+### Manual Unlock across a return to the kiosk
+
+With Lock on Launch off, use a test kiosk configured for manual Unlock without
+a prompt. Lock the kiosk, tap Unlock and hold the device owner lookup. Stop
+and resume the same activity before releasing the lookup. Check that the
+earlier tap cannot unlock the resumed kiosk. Repeat while staying on screen
+and verify the tap still works once. Also check that it expires if the
+activity stays stopped.
 
 ### Leaving the kiosk during a local app launch
 
@@ -195,6 +230,40 @@ Use the loopback broker in `MqttServiceConnectionTest` and test data only.
    the refresh across service startup. Once the new port is effective, publish a
    test event. Only the second broker should see a connection and the event.
 
+### MQTT when returning without a foreground service
+
+Use the loopback broker with Home Assistant off. Verify the connection and all
+three subscriptions on the first return to the kiosk in each case.
+
+1. Let the app observe managed MQTT disablement, then stop the activity.
+   Enable MQTT before the activity returns, holding the new read across
+   start and resume. Release the read. Repeat with the change already loaded
+   at start and with foreground service mode enabled.
+2. Keep MQTT enabled. Hold an unchanged read past the five-second connection
+   check, then release it with the activity still visible. Verify that the
+   app connects without a second stop and start. A stopped activity with no
+   service must stay disconnected.
+
+### Accepted MQTT messages during an unchanged refresh
+
+Start with two history entries. Use separate message IDs for a clear-history
+command, a home URL change without activity reload and a settings request.
+Wait for acceptance on all three subscriptions before the main looper runs
+the handlers. Start a managed refresh, drain the looper while the read is
+pending, then release it with identical settings.
+
+Check for exactly one history entry, the updated home URL and one reply with
+the original request ID. Send a follow-up request to verify the connection
+still works. Repeat without a refresh and compare outcomes. In a separate
+run, disable MQTT during the refresh and verify the pending work is dropped.
+
+### WebView startup with MQTT templates
+
+Hold WebView warm-up in a fresh process. With MQTT enabled and Home Assistant
+off, compare a literal Will payload with `${DEFAULT_USER_AGENT}`. Record calls
+to `WebSettings.getDefaultUserAgent` during activity creation. Check that the
+lifecycle thread does not initiate provider work while startup is pending.
+
 ### UnifiedPush delivery and registration
 
 Use a matching registration instance and encrypted test messages. Start each
@@ -231,6 +300,11 @@ works before changing policy.
    Advanced, pause and resume the activity, then choose Proceed during the
    refresh. Return the same policy and check that the active request completes
    once. Repeat with `BLOCK` and verify that the request is cancelled.
+5. With `PROMPT` selected, hold an unchanged refresh before the built-in PDF
+   viewer first needs a certificate warning. Release the read and check that
+   the current PDF shows one warning. Compare with a load after the refresh.
+   Cancel the warning in both runs. Replacing the PDF while waiting must
+   discard the old request.
 
 ### Cold launch and state restoration
 
