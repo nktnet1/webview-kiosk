@@ -113,12 +113,19 @@ object DeviceOwnerManager {
         status.value.mode
     }
 
+    // Host preparation and retries for one launch share this state. Only the
+    // policy worker reads or writes it, and each manual lock gets a fresh request.
+    internal class LockTaskRequest {
+        var sawDhizuku = false
+    }
+
     /**
      * Allow the first connection and one replacement to settle. Return null without
      * running the action if the connection drops or keeps changing.
      */
-    internal suspend fun <T : Any> withLockTaskOwner(
+    internal suspend fun <T> withLockTaskOwner(
         context: Context,
+        request: LockTaskRequest = LockTaskRequest(),
         action: () -> T,
     ): T? {
         val app = context.applicationContext
@@ -131,13 +138,15 @@ object DeviceOwnerManager {
                 // The activity may have stopped during a blocking owner check.
                 caller.ensureActive()
                 val since = dhizukuBinderAvailableSince
+                if (since != 0L) {
+                    request.sawDhizuku = true
+                }
                 when {
                     status.value.mode != DeviceOwnerMode.None -> action()
                     since != 0L -> {
                         readyAt = since + DHIZUKU_SETTLE_TIME_MS
                         null
                     }
-                    // Ordinary screen pinning is valid when no connection was seen.
                     waits == 0 -> action()
                     else -> null
                 }

@@ -119,6 +119,26 @@ class DhizukuVersionCompatibilityTest {
         }
     }
 
+    @Test
+    fun disconnectDuringTheCapabilityCheckDoesNotStartScreenPinning() {
+        withPendingLock { activity, request ->
+            DeviceOwnerManager.sharedOwnerBridge =
+                object : DeviceOwnerManager.SharedOwnerBridge by bridge {
+                    private var checked = false
+
+                    override fun permissionGranted(): Boolean {
+                        // Discovery succeeds, but the service dies on the next read.
+                        check(!checked) { "Dhizuku disconnected" }
+                        checked = true
+                        return true
+                    }
+                }
+            assertFalse(awaitLock(request))
+            assertNull(activity.permittedAtStart)
+            assertEquals(0, LockTaskAuthorityShadow.packageWrites)
+        }
+    }
+
     private fun withPendingLock(check: (LockActivity, Deferred<Boolean>) -> Unit) {
         val controller = Robolectric.buildActivity(LockActivity::class.java).setup()
         val scope = MainScope()

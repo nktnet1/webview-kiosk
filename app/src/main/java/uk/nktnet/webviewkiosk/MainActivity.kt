@@ -130,6 +130,7 @@ open class MainActivity : AppCompatActivity() {
     private var pendingDhizukuPermissionRequest = false
     private var deviceOwnerInitJob: Job? = null
     private var launchLockJob: Job? = null
+    private var launchLockRequest = DeviceOwnerManager.LockTaskRequest()
     private var ownerReadyForLock = false
     private var restrictionBinding: AutoCloseable? = null
     private var unregisterMqttCommandHost: (() -> Unit)? = null
@@ -824,7 +825,10 @@ open class MainActivity : AppCompatActivity() {
     private suspend fun prepareOwnerForHost(): DeviceOwnerMode {
         while (true) {
             try {
-                return DeviceOwnerManager.withLockTaskOwner(applicationContext) {
+                return DeviceOwnerManager.withLockTaskOwner(
+                    applicationContext,
+                    launchLockRequest,
+                ) {
                     if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
                         setupLockTaskPackage(applicationContext)
                     } else {
@@ -925,6 +929,7 @@ open class MainActivity : AppCompatActivity() {
                         this@MainActivity,
                         canDispatch = { resumedForLockTask && stillRequested() },
                         canUseActivity = ::canStartLaunchLock,
+                        request = launchLockRequest,
                     )
                 if (locked) {
                     // Do not replay a successful request on later focus changes,
@@ -1057,6 +1062,9 @@ open class MainActivity : AppCompatActivity() {
                 return
             }
             if (consumeAndroid6LockRequest(intent)) {
+                if (!pendingLockOnLaunch && !pendingAndroid6LockRequest) {
+                    launchLockRequest = DeviceOwnerManager.LockTaskRequest()
+                }
                 pendingAndroid6LockRequest = true
             }
         }

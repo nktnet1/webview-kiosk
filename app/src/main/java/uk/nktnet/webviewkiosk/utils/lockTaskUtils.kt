@@ -69,15 +69,15 @@ private fun canUseLockActivity(
         canDispatch() &&
         canUseActivity()
 
-private suspend fun <T : Any> prepareLockTaskPolicy(
+private suspend fun <T> prepareLockTaskPolicy(
     activity: Activity,
     @StringRes failureMessage: Int,
-    resolveOwner: Boolean = false,
+    request: DeviceOwnerManager.LockTaskRequest? = null,
     action: () -> T,
 ): T? =
     try {
-        if (resolveOwner) {
-            DeviceOwnerManager.withLockTaskOwner(activity, action)
+        if (request != null) {
+            DeviceOwnerManager.withLockTaskOwner(activity, request, action)
         } else {
             DeviceOwnerManager.withPolicy(action)
         }
@@ -291,10 +291,12 @@ private suspend fun prepareAndroid6LockTask(
 }
 
 // canDispatch may run on the policy worker. canUseActivity is evaluated on the UI.
-suspend fun tryLockTask(
+internal suspend fun tryLockTask(
     activity: Activity?,
     canDispatch: () -> Boolean = { true },
     canUseActivity: () -> Boolean = { true },
+    request: DeviceOwnerManager.LockTaskRequest =
+        DeviceOwnerManager.LockTaskRequest(),
 ): Boolean {
     val caller = currentCoroutineContext()
     val canProceed = {
@@ -314,7 +316,7 @@ suspend fun tryLockTask(
         prepareLockTaskPolicy(
             activity,
             R.string.ui_failed_to_lock_value,
-            resolveOwner = true,
+            request = request,
         ) {
             if (!canProceed()) {
                 return@prepareLockTaskPolicy false
@@ -334,6 +336,11 @@ suspend fun tryLockTask(
                     // A native or shared device owner with an unreadable policy
                     // must not fall back to ordinary screen pinning.
                     platformDpm.isLockTaskPermitted(activity.packageName)
+                // Dhizuku can disappear between launch retries or during the
+                // capability check. An existing platform allowlist still works.
+                status.mode == DeviceOwnerMode.None &&
+                    request.sawDhizuku &&
+                    !platformDpm.isLockTaskPermitted(activity.packageName) -> null
                 else -> true
             }
         } ?: return false
