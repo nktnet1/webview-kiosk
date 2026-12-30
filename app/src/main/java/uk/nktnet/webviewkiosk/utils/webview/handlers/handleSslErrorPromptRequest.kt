@@ -13,21 +13,35 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.utils.handleKeyEvent
 import uk.nktnet.webviewkiosk.utils.webview.SslErrorRequest
 import uk.nktnet.webviewkiosk.utils.webview.WebViewDialogController
+import uk.nktnet.webviewkiosk.utils.webview.currentSslErrorMode
 
 @SuppressLint("SetTextI18n")
 fun handleSslErrorPromptRequest(
     context: Context,
+    userSettings: UserSettings,
     handler: SslErrorHandler?,
     error: SslError?,
     dialogs: WebViewDialogController,
 ) =
     handleSslErrorPromptRequest(
         context,
-        SslErrorRequest(error, { handler?.proceed() }, { handler?.cancel() }),
+        SslErrorRequest(
+            error,
+            onProceed = {
+                if (userSettings.currentSslErrorMode == SslErrorModeOption.PROMPT) {
+                    handler?.proceed()
+                } else {
+                    handler?.cancel()
+                }
+            },
+            onCancel = { handler?.cancel() },
+        ),
         dialogs,
     )
 

@@ -271,10 +271,11 @@ internal suspend fun openPackageAsync(
 ) =
     withContext(Dispatchers.Main.immediate) {
         val caller = currentCoroutineContext()
+        // Remote commands use the application context and their own approval.
+        val localApproval =
+            (context as? MainActivity)?.capturePackageLaunchApproval()
         val canProceed = {
-            caller.isActive &&
-                canDispatch() &&
-                (context as? MainActivity)?.isPolicyEventHost() != false
+            caller.isActive && localApproval?.invoke() != false && canDispatch()
         }
         try {
             val activityManager =

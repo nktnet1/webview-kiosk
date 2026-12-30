@@ -12,7 +12,6 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -25,11 +24,11 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
 
 private const val DEFAULT_HTTPS_PORT = 443
-private val KEYCHAIN_BOOT_WINDOW = 5.minutes
 private val KEYCHAIN_RETRY_OFFSETS =
     listOf(1.seconds, 3.seconds, 6.seconds, 10.seconds)
 
@@ -142,17 +141,17 @@ internal data class MutualTlsSelection(
     val retryAlias: String? = null,
 )
 
-// A kiosk can start before KeyChain can serve an already authorised alias.
+// KeyChain can still be starting after the first unlock, however long ago
+// the device booted. Start the retry window at the first lookup instead.
 // Count time spent in KeyChain towards the retry window and skip missed attempts.
 private suspend fun loadKnownAlias(
     alias: String,
-    isActive: () -> Boolean,
+    isActive: suspend () -> Boolean,
     loadAlias: suspend (String) -> MutualTlsCredentials?,
 ): MutualTlsCredentials? {
     val startedAt = SystemClock.elapsedRealtime().milliseconds
-    val initial = loadAlias(alias)
-    if (initial != null || startedAt >= KEYCHAIN_BOOT_WINDOW) {
-        return initial
+    loadAlias(alias)?.let {
+        return it
     }
     for (offset in KEYCHAIN_RETRY_OFFSETS) {
         if (!isActive()) {
@@ -181,11 +180,17 @@ internal suspend fun selectMutualTlsCredentials(
     rule: MutualTlsRule,
     aliases: MutualTlsAliasRepository,
     revision: Long,
-    isActive: () -> Boolean,
+    isActive: suspend () -> Boolean,
     chooseAlias: suspend (String?) -> String?,
     loadAlias: suspend (String) -> MutualTlsCredentials?,
 ): MutualTlsSelection? {
-    fun active() = isActive() && aliases.isCurrent(revision)
+    // Once a retry loses its approval, a later refresh must not turn that
+    // interruption into a failed lookup that deletes the saved certificate.
+    var valid = true
+    suspend fun active(): Boolean {
+        valid = valid && isActive() && aliases.isCurrent(revision)
+        return valid
+    }
     if (!active()) {
         return null
     }
@@ -253,22 +258,32 @@ fun handleMutualTlsRequest(
     scope: CoroutineScope,
     isActive: () -> Boolean,
 ) {
-    val siteKey = mutualTlsSiteKey(request.host, request.port)
-    val rule = siteRules().firstOrNull { it.siteKey == siteKey }
-    if (rule == null || activity == null || !isActive()) {
+    val restrictions = ManagedRestrictions.get(context)
+    if (activity == null || !isActive() || !restrictions.isReady) {
         // Do not cache a negative response so a later settings change can take
         // effect.
+        request.ignore()
+        return
+    }
+    val approved = restrictions.captureConfigurationApproval()
+    val siteKey = mutualTlsSiteKey(request.host, request.port)
+    val rule = siteRules().firstOrNull { it.siteKey == siteKey }
+    if (rule == null) {
         request.ignore()
         return
     }
     val aliases = systemSettings.mutualTlsAliases
     val revision = aliases.revision
     val pdfRequest = request as? PdfClientCertRequest
-    fun active() =
-        isActive() &&
+    // Returning from the KeyChain picker can trigger a resume refresh. Let
+    // an identical refresh settle without trusting a superseded selection.
+    suspend fun active() =
+        (restrictions.isCurrent || restrictions.awaitCurrentForPolicy()) &&
+            isActive() &&
             pdfRequest?.isPending != false &&
             aliases.isCurrent(revision) &&
-            siteRules().any { it == rule }
+            siteRules().any { it == rule } &&
+            approved()
 
     scope.launch(start = CoroutineStart.UNDISPATCHED) {
         pdfRequest?.trackSelection(currentCoroutineContext().job)

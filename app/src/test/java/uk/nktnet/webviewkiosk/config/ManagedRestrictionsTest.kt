@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
+import androidx.core.net.toUri
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -48,6 +49,7 @@ import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
+import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
@@ -56,6 +58,7 @@ import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.services.UnifiedPushService
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
+import uk.nktnet.webviewkiosk.utils.webview.currentSslErrorMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P], shadows = [BlockingRestrictionsShadow::class])
@@ -699,6 +702,63 @@ class ManagedRestrictionsTest {
             scope.cancel()
             runBlocking { store.awaitCurrent() }
         }
+    }
+
+    @Test
+    fun pendingPolicyCannotApproveRevokedClientAliasOrIgnoreServerErrors() {
+        val receiver = WebviewKioskAdminReceiver()
+        val settings = UserSettings(app)
+        fun chooseAlias() =
+            receiver.onChoosePrivateKeyAlias(
+                app,
+                Intent(),
+                app.applicationInfo.uid,
+                "https://example.com".toUri(),
+                "managed-alias",
+            )
+
+        BlockingRestrictionsShadow.onRead = {
+            Bundle().apply {
+                putString(
+                    UserSettingsKeys.WebEngine.MUTUAL_TLS,
+                    "example.com=managed-alias",
+                )
+                putString(
+                    UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
+                    SslErrorModeOption.PROCEED.name,
+                )
+            }
+        }
+        runBlocking { store.refresh() }
+        assertEquals("managed-alias", chooseAlias())
+        assertEquals(SslErrorModeOption.PROCEED, settings.currentSslErrorMode)
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply {
+                putString(UserSettingsKeys.WebEngine.MUTUAL_TLS, "")
+                putString(
+                    UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
+                    SslErrorModeOption.BLOCK.name,
+                )
+            }
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(store.isCurrent)
+            // Both callbacks must answer without waiting on the worker.
+            assertNull(chooseAlias())
+            assertEquals(SslErrorModeOption.BLOCK, settings.currentSslErrorMode)
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+        }
+        assertNull(chooseAlias())
+        assertEquals(SslErrorModeOption.BLOCK, settings.currentSslErrorMode)
     }
 
     @Test

@@ -985,22 +985,35 @@ object MqttManager {
         event: OutboundEventMessage,
         whenComplete: ((Mqtt5PublishResult?, Throwable?) -> Unit)? = null,
     ) {
-        homeAssistantSession?.takeIf { it.client === c }?.onEvent(event)
         val payload = OutboundEventJsonParser.encodeToString(event)
-        val topic =
-            mqttVariableReplacement(
-                config.publishEventTopic,
-                mapOf(MqttVariableName.EVENT_TYPE.name to event.getEventType()),
+        fun send() {
+            homeAssistantSession?.takeIf { it.client === c }?.onEvent(event)
+            val topic =
+                mqttVariableReplacement(
+                    config.publishEventTopic,
+                    mapOf(MqttVariableName.EVENT_TYPE.name to event.getEventType()),
+                )
+            publishToMqtt(
+                c,
+                topic,
+                payload,
+                config.publishEventQos,
+                config.publishEventRetain,
+                messageId = event.messageId,
+                whenComplete = whenComplete,
             )
-        publishToMqtt(
-            c,
-            topic,
-            payload,
-            config.publishEventQos,
-            config.publishEventRetain,
-            messageId = event.messageId,
-            whenComplete = whenComplete,
-        )
+        }
+
+        // A disconnect acknowledgement drives shutdown, even after disablement.
+        // Hold ordinary events before either the broker or HA can see them.
+        if (event is OutboundDisconnectingEvent) {
+            send()
+        } else {
+            // Queue in order, including events arriving as the refresh finishes.
+            // An existing read covers local events. Only incoming packets need
+            // to request another read.
+            dispatchWhenVerified(c, payload.length * 2, refresh = false) { send() }
+        }
     }
 
     fun publishStatusResponse(
@@ -1155,10 +1168,15 @@ object MqttManager {
 
     private fun responseClient(requestSession: RequestSession?): Mqtt5AsyncClient? =
         getReadyClient()?.takeIf { client ->
-            requestSession == null ||
-                (client === requestSession.client &&
+            if (requestSession == null) {
+                effectiveSettings?.let {
+                    ManagedRestrictions.get(it.context).isCurrent
+                } == true
+            } else {
+                client === requestSession.client &&
                     subscriptionEpoch.get() == requestSession.epoch &&
-                    requestSession.approved())
+                    requestSession.approved()
+            }
         }
 
     private fun publishResponseMessage(
@@ -1645,6 +1663,14 @@ object MqttManager {
         c: Mqtt5AsyncClient,
         payloadBytes: Int = 0,
         dispatch: (RequestSession) -> Unit,
+    ): Job? =
+        dispatchWhenVerified(c, payloadBytes, refresh = true, dispatch = dispatch)
+
+    private fun dispatchWhenVerified(
+        c: Mqtt5AsyncClient,
+        payloadBytes: Int,
+        refresh: Boolean,
+        dispatch: (RequestSession) -> Unit,
     ): Job? {
         val epoch = subscriptionEpoch.get()
         if (getReadyClient() !== c) {
@@ -1667,11 +1693,20 @@ object MqttManager {
         return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 // Request before waiting in line so bursts can share a read.
-                val revision = restrictions.requestDeliveryCheck()
+                val revision =
+                    if (refresh) {
+                        restrictions.requestDeliveryCheck()
+                    } else {
+                        null
+                    }
                 val completed =
                     withTimeoutOrNull(5.seconds) {
                         deliveryOrder.withLock {
-                            restrictions.awaitRevision(revision)
+                            if (revision == null) {
+                                restrictions.awaitCurrent()
+                            } else {
+                                restrictions.awaitRevision(revision)
+                            }
                             if (isRequestSessionCurrent(session)) {
                                 dispatch(session)
                             }

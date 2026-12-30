@@ -244,10 +244,12 @@ internal class ManagedRestrictions private constructor(private val app: Context)
      * Do not leave an active command queue or a confirmation dialog waiting
      * indefinitely when a refresh fails. The initial startup gate is separate.
      */
-    suspend fun awaitCurrentForPolicy(): Boolean {
+    suspend fun awaitCurrentForPolicy(
+        revision: Long = synchronized(revisionLock) { required },
+    ): Boolean {
         val loaded =
             withTimeoutOrNull(5.seconds) {
-                awaitCurrent()
+                awaitRevision(revision)
                 true
             } ?: false
         if (!loaded) {

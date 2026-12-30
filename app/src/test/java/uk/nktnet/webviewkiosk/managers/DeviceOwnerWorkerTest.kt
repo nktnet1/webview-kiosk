@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.widget.FrameLayout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -210,6 +211,71 @@ class DeviceOwnerWorkerTest {
             assertTrue(manager.isLockTaskPermitted(app.packageName))
         } finally {
             release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun launchLockSurvivesANewIntentWithoutAnotherFocusCallback() {
+        checkLaunchAcrossNewIntent(retainsFocus = true)
+    }
+
+    @Test
+    fun launchLockStillWaitsWhenTheWindowLostFocusDuringANewIntent() {
+        checkLaunchAcrossNewIntent(retainsFocus = false)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkLaunchAcrossNewIntent(retainsFocus: Boolean) {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.getSystemService(DevicePolicyManager::class.java))
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        UserSettings(app).lockOnLaunch = true
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingOwnerShadow.onQuery = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            // Attach a real window without running the Compose loading animation
+            // on Robolectric's paused looper.
+            activity.setContentView(FrameLayout(activity))
+            controller.visible().windowFocusChanged(true)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(activity.hasWindowFocus())
+            controller.pause()
+            if (!retainsFocus) {
+                controller.windowFocusChanged(false)
+            }
+            controller.newIntent(Intent(app, MainActivity::class.java)).resume()
+            assertEquals(retainsFocus, activity.hasWindowFocus())
+            release.countDown()
+            if (!retainsFocus) {
+                awaitMainThreadCondition {
+                    ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+                        ManagedRestrictions.get(app).isCurrent
+                }
+                assertFalse(activity.launchLockReady)
+                assertNull(
+                    ReflectionHelpers.getField<Job?>(activity, "launchLockJob"),
+                )
+                controller.windowFocusChanged(true)
+            }
+            awaitMainThreadCondition { activity.launchLockReady }
+            assertTrue(shadowOf(activity).isLockTask)
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
             controller.pause().stop().destroy()
         }
     }
@@ -1356,6 +1422,57 @@ class DeviceOwnerWorkerTest {
             release.countDown()
             launch?.let { awaitMainThreadCondition { it.isCompleted } }
             awaitMainThreadCondition { worker.isCompleted }
+        }
+    }
+
+    @Test
+    fun stoppedHostCannotLaunchAPackageAfterOwnerLookupReturns() {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(admin, arrayOf(app.packageName))
+        UserSettings(app).lockTaskFeatureHome = true
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+                    ManagedRestrictions.get(app).isCurrent &&
+                    activity.launchLockReady
+            }
+            shadowOf(app.getSystemService(ActivityManager::class.java))
+                .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+            BlockingOwnerShadow.onQuery = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            val launch = scope.launch {
+                openPackageAsync(
+                    activity,
+                    app.packageName,
+                    intent = Intent(app, HomeActivity::class.java),
+                )
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            controller.pause().stop()
+            // The last stopped host still owns process-wide events.
+            assertTrue(activity.isPolicyEventHost())
+            release.countDown()
+            awaitMainThreadCondition { launch.isCompleted }
+            assertNull(shadowOf(app).nextStartedActivity)
+            assertNull(shadowOf(app).nextStartedService)
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
+            controller.destroy()
         }
     }
 

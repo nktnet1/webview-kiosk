@@ -27,6 +27,7 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.Job
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
@@ -137,7 +138,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     Base64.encodeToString(digest.digest(), Base64.NO_WRAP),
                     error,
                 )
-            return when (userSettings.sslErrorMode) {
+            return when (userSettings.currentSslErrorMode) {
                 SslErrorModeOption.BLOCK -> false
                 SslErrorModeOption.PROCEED -> true
                 SslErrorModeOption.PROMPT -> {
@@ -154,7 +155,11 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                                 ),
                                 onProceed = {
                                     sslRequests.remove(approval, request)
-                                    if (active()) {
+                                    if (
+                                        active() &&
+                                            userSettings.currentSslErrorMode ==
+                                                SslErrorModeOption.PROMPT
+                                    ) {
                                         approvals[approval] = true
                                         onApproved()
                                     }
@@ -214,6 +219,8 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                 }
             }
 
+        val approved =
+            ManagedRestrictions.get(context).captureConfigurationApproval()
         val rule =
             parseMutualTlsRules(userSettings.mutualTls)?.firstOrNull {
                 it.siteKey == site
@@ -227,7 +234,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     issuers: Array<Principal>?,
                     socket: Socket?,
                 ): String? {
-                    if (!active() || rule == null) {
+                    if (!active() || rule == null || !approved()) {
                         return null
                     }
                     // Re-read KeyChain access and the current rule for every
@@ -243,6 +250,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     val revision = aliases.revision
                     fun selectionActive() =
                         active() &&
+                            approved() &&
                             aliases.isCurrent(revision) &&
                             parseMutualTlsRules(userSettings.mutualTls)?.any {
                                 it == rule
@@ -363,12 +371,12 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                 }
 
                 override fun getPrivateKey(alias: String?) = privateKey.takeIf {
-                    alias == "pdf-client"
+                    alias == "pdf-client" && approved()
                 }
 
                 override fun getCertificateChain(alias: String?) =
                     certificateChain.takeIf {
-                        alias == "pdf-client"
+                        alias == "pdf-client" && approved()
                     }
 
                 override fun getClientAliases(

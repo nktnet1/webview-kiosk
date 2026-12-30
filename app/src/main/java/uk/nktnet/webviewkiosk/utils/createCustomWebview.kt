@@ -83,6 +83,7 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigationSession
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageHtml
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
+import uk.nktnet.webviewkiosk.utils.webview.currentSslErrorMode
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handleMutualTlsRequest
 import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
@@ -1807,11 +1808,12 @@ fun createCustomWebview(
                                     handler?.cancel()
                                     return
                                 }
-                                when (userSettings.sslErrorMode) {
+                                when (userSettings.currentSslErrorMode) {
                                     SslErrorModeOption.BLOCK -> handler?.cancel()
                                     SslErrorModeOption.PROMPT ->
                                         handleSslErrorPromptRequest(
                                             context,
+                                            userSettings,
                                             handler,
                                             error,
                                             dialogs,

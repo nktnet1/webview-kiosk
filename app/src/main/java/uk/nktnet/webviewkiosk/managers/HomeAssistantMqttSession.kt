@@ -34,6 +34,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import uk.nktnet.webviewkiosk.BuildConfig
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantDiscovery
@@ -98,6 +99,7 @@ internal class HomeAssistantMqttSession(
     private val announcements = Channel<Unit>(Channel.CONFLATED)
     private var discoveryJob: Job? = null
     private val settingsCatalog by lazy { HomeAssistantSetting.load(context) }
+    private val restrictions = ManagedRestrictions.get(context)
     private val userSettings = UserSettings(context)
     private val userPrefs =
         context.getSharedPreferences(
@@ -257,8 +259,10 @@ internal class HomeAssistantMqttSession(
             )
         }
         withContext(Dispatchers.Main) {
+            restrictions.awaitCurrent()
             if (active()) {
                 refreshState()
+                restrictions.awaitCurrent()
                 refreshSettings()
                 publish(ha.availabilityTopic, "online")
             }
@@ -267,6 +271,9 @@ internal class HomeAssistantMqttSession(
 
     @SuppressLint("NewApi")
     private suspend fun publishAwait(topic: String, payload: String): Boolean {
+        // Discovery is cancelled on disconnect. A slow policy read must not
+        // consume the broker acknowledgement timeout or lose the announcement.
+        restrictions.awaitCurrent()
         val acknowledged =
             withTimeoutOrNull(10.seconds) {
                 suspendCancellableCoroutine { continuation ->
@@ -486,7 +493,7 @@ internal class HomeAssistantMqttSession(
         shutdown: Boolean = false,
         complete: (Boolean) -> Unit = {},
     ): CompletableFuture<Mqtt5PublishResult>? {
-        if (!shutdown && !active()) {
+        if (!shutdown && (!restrictions.isCurrent || !active())) {
             complete(false)
             return null
         }

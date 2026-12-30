@@ -631,6 +631,63 @@ class MqttServiceConnectionTest {
 
     @Test
     @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun pendingDisableBlocksBrowsingEventsAndRetainedHomeAssistantState() {
+        settings.mqttHomeAssistantEnabled = true
+        val connection = connect()
+        val ha = homeAssistant()
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        val store = ManagedRestrictions.get(context)
+
+        fun publishDuringRefresh(url: String, disable: Boolean) {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle().apply {
+                    if (disable) {
+                        putBoolean(UserSettingsKeys.Mqtt.ENABLED, false)
+                    }
+                }
+            }
+            try {
+                store.requestRefresh()
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertFalse(store.isCurrent)
+                MqttManager.publishUrlChangedEvent(url)
+                // HA also sends preference changes independently of events.
+                if (disable) {
+                    settings.homeUrl = "$url/home"
+                }
+                shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+            } finally {
+                release.countDown()
+            }
+        }
+
+        try {
+            val allowed = "https://example.com/unchanged"
+            publishDuringRefresh(allowed, disable = false)
+            awaitPublication(connection, "test/events") {
+                it.payload.contains(allowed)
+            }
+            awaitPublication(connection, ha.stateTopic) {
+                it.payload.contains(allowed)
+            }
+
+            val blocked = "https://example.com/after-disable"
+            publishDuringRefresh(blocked, disable = true)
+            // The broker consumes the disconnect after all earlier publications.
+            awaitCondition { connection.disconnected.count == 0L }
+            assertFalse(connection.publications.any { it.payload.contains(blocked) })
+        } finally {
+            BlockingRestrictionsShadow.onRead = null
+            runBlocking { store.refresh() }
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
     fun disableInFlightRejectsNewAndPreviouslyApprovedDeliveries() {
         checkPendingDelivery(disable = true)
     }

@@ -1,9 +1,13 @@
 package uk.nktnet.webviewkiosk.managers
 
 import android.content.Context
+import android.content.RestrictionsManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineStart
@@ -24,6 +28,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -39,7 +44,9 @@ import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.data.PublicKeySet
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -191,6 +198,38 @@ class UnifiedPushManagerTest {
             userSettings.unifiedPushEnabled = false
         }
         assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandCannotClearHistoryWhileManagedDisableIsPending() {
+        val store = ManagedRestrictions.get(context)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val observed = dispatchCommands {
+                send(commandPayload())
+                // The command is accepted but the main looper has not dispatched it.
+                BlockingRestrictionsShadow.onRead = {
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    Bundle().apply {
+                        putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+                    }
+                }
+                store.requestRefresh()
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+            }
+            assertFalse(store.isCurrent)
+            assertTrue(observed.isEmpty())
+            assertEquals(2, settings.historyStack.size)
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            BlockingRestrictionsShadow.onRead = null
+        }
+        assertFalse(userSettings.unifiedPushEnabled)
         assertEquals(2, settings.historyStack.size)
     }
 
@@ -408,6 +447,51 @@ class UnifiedPushManagerTest {
         send(settingsPayload())
 
         assertEquals(initialHome, userSettings.homeUrl)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun managedDisableRejectsSettingsBeforeTheBroadcastArrives() = runBlocking {
+        disableBeforeBroadcast(UserSettingsKeys.UnifiedPush.ENABLED)
+        assertTrue(userSettings.unifiedPushEnabled)
+
+        send(settingsPayload())
+
+        assertEquals(initialHome, userSettings.homeUrl)
+        assertFalse(userSettings.unifiedPushEnabled)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun endpointRedactsCredentialsBeforeTheBroadcastArrives() = runBlocking {
+        settings.unifiedpushEndpoint = null
+        disableBeforeBroadcast(
+            UserSettingsKeys.UnifiedPush.STORE_ENDPOINT_CREDENTIALS,
+        )
+        assertTrue(userSettings.unifiedPushStoreEndpointCredentials)
+
+        val replacement = endpoint()
+        UnifiedPushManager.handleNewEndpoint(context, replacement, currentInstance)
+
+        assertEquals(
+            UnifiedPushEndpoint.createRedactEndpoint(temporary = true),
+            settings.unifiedpushEndpoint,
+        )
+        assertFalse(userSettings.unifiedPushStoreEndpointCredentials)
+        assertTrue(
+            UnifiedPushManager.debugLogHistory.none {
+                it.message.orEmpty().contains(replacement.url)
+            },
+        )
+    }
+
+    private suspend fun disableBeforeBroadcast(key: String) {
+        val store = ManagedRestrictions.get(context)
+        store.refresh()
+        // Android has updated its bundle but has not notified the running app.
+        shadowOf(context.getSystemService(RestrictionsManager::class.java))
+            .setApplicationRestrictions(Bundle().apply { putBoolean(key, false) })
+        assertTrue(store.isCurrent)
     }
 
     @Test

@@ -142,7 +142,10 @@ open class MainActivity : AppCompatActivity() {
     private var pendingLockOnLaunch by mutableStateOf(true)
     private var launchSettingsJob: Job? = null
     private var launchSettingsDelayed by mutableStateOf(false)
-    @Volatile private var resumedForLockTask = false
+    @Volatile private var resumedSession: Any? = null
+    private val resumedForLockTask: Boolean
+        get() = resumedSession != null
+
     private var hasFocusedWindow = false
     private var activityCreatedAtMillis = 0L
     private var pendingDhizukuPermissionRequest = false
@@ -187,6 +190,15 @@ open class MainActivity : AppCompatActivity() {
     // The policy worker must not depend on a composable snapshot or Android
     // lifecycle inspection to notice that a different host has taken over.
     internal fun isPolicyEventHost(): Boolean = policyEventHost === this
+
+    // A user selection expires on pause, even if this task resumes again
+    // before a pending device-owner query returns.
+    internal fun capturePackageLaunchApproval(): () -> Boolean {
+        val session = resumedSession
+        return {
+            session != null && resumedSession === session && isPolicyEventHost()
+        }
+    }
 
     val broadcastReceiver =
         object : BroadcastReceiver() {
@@ -927,7 +939,10 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        resumedForLockTask = true
+        resumedSession = Any()
+        // Focus can arrive before resume. A second singleTask intent can also
+        // retain focus through pause/resume without another callback.
+        hasFocusedWindow = hasFocusedWindow || hasWindowFocus()
         val ready = this::userSettings.isInitialized
         val routingHome =
             if (ready) {
@@ -1130,7 +1145,7 @@ open class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        resumedForLockTask = false
+        resumedSession = null
         hasFocusedWindow = false
         immersiveModeRecovery?.pause()
         launchSettingsJob?.cancel()
