@@ -103,6 +103,27 @@ and clear the shadow in teardown.
 5. Unlock deliberately and switch focus away and back. The same activity must
    stay unlocked.
 
+### Relaunch while waiting for the device owner
+
+1. On Android 9, enable Lock on Launch and hold the initial owner lookup with
+   `BlockingOwnerShadow.onQuery`. Resume the kiosk and give its window focus.
+2. Deliver another launch intent to the same activity using `pause()`,
+   `newIntent(...)` and `resume()`. Confirm that `hasWindowFocus()` stays true.
+   Do not inject another focus callback.
+3. Release the lookup. Once the owner and managed settings are ready, verify
+   that Lock Task starts and the launch screen clears. If switching focus away
+   and back is required to finish launching, the kiosk has stalled.
+4. Repeat with a genuine focus loss. Lock Task must wait for focus to return.
+
+### Leaving the kiosk during a local app launch
+
+In Lock Task on Android 9 or later, enable the Home feature and allowlist a
+second app. Hold the owner query after selecting that app in the launcher.
+Pause and stop the kiosk activity without destroying it or starting a second
+kiosk activity. Release the query. Verify that the stopped host sends no
+launch intent and starts no Lock Task service. Repeat without leaving the
+kiosk and verify that the selected app launches once.
+
 ### MQTT disablement
 
 1. Connect the foreground service to the loopback broker in
@@ -135,6 +156,41 @@ and clear the shadow in teardown.
    that the handler never runs for the disabled connection.
 5. Repeat with an unchanged policy and verify that normal message processing
    continues after the refresh.
+
+Check outbound events separately. With an established connection, hold the
+managed disable read and call `publishUrlChangedEvent` with a unique test URL.
+Inspect the loopback broker's `test/events` messages during the read and after
+disconnect. The URL must never arrive. Verify that the same event reaches the
+broker when MQTT stays enabled.
+
+### UnifiedPush delivery and registration
+
+Use a matching registration instance and encrypted test messages. Start each
+case with the original policy loaded and verify the corresponding operation
+works before changing policy.
+
+1. Disable `unifiedpush.enabled` in Android. Before delivering the broadcast,
+   send a settings message changing an unmanaged home URL. Process the
+   broadcast and verify that the original URL is still saved.
+2. Queue a `clear_history` command with two entries in history. Start the
+   disable refresh before dispatch and hold the read. Drain the command queue,
+   release the read and verify that both entries remain.
+3. Turn off `unifiedpush.store_endpoint_credentials` in Android. Deliver a new
+   endpoint before the broadcast. Verify that the stored URL, public key and
+   authentication secret are redacted both before and after the refresh.
+
+### Certificate decisions during a policy change
+
+1. Set `web_engine.mutual_tls` to `example.com=managed-alias`. Verify that
+   `onChoosePrivateKeyAlias` accepts this alias for the app UID and matching
+   HTTPS site.
+2. Remove the rule and hold the refresh after the broadcast. Repeat the
+   callback while the read is pending and after it completes. Neither call
+   should return the old alias.
+3. On a test device, also check a new WebView connection and a PDF request
+   during a change from `PROCEED` to `BLOCK` in `web_engine.ssl_error_mode`.
+   Use a test server with an invalid certificate and verify that neither
+   request proceeds under the previous policy.
 
 ### Initial owner lookup failure
 
