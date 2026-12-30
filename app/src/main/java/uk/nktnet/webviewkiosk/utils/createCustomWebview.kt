@@ -711,6 +711,7 @@ fun createCustomWebview(
 
                     override fun stopLoading() {
                         if (navigation.isActive()) {
+                            navigation.cancelCertificateRequests()
                             finishLoadingProgress()
                         }
                         super.stopLoading()
@@ -916,7 +917,10 @@ fun createCustomWebview(
                                             .orEmpty()
                                     },
                                     systemSettings = systemSettings,
-                                    scope = certificateScope,
+                                    scope =
+                                        navigation.documentCertificateScope(
+                                            certificateScope,
+                                        ),
                                     isActive = {
                                         navigation.isActive() && dialogs.isActive()
                                     },

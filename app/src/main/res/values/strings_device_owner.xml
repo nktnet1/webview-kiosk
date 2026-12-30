@@ -53,4 +53,6 @@
     <string name="ui_lock_task_policy_access_denied">Lock Task access denied</string>
     <string name="ui_view_setting">View setting</string>
     <string name="ui_lock_task_policy_update_failed">Could not update Lock Task packages.</string>
+    <string name="ui_launch_policy_check_failed">Unable to check the device policy. Retry to lock and open the kiosk.</string>
+    <string name="ui_launch_policy_check_delayed">Waiting for Android to confirm the device policy. If the kiosk does not open, contact your administrator.</string>
 </resources>

@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -56,6 +59,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,6 +69,7 @@ import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.option.ThemeOption
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent
@@ -111,6 +116,15 @@ import uk.nktnet.webviewkiosk.utils.webview.NfcForegroundDispatch
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 
 open class MainActivity : AppCompatActivity() {
+    internal enum class OwnerPreparationIssue {
+        DELAYED,
+        FAILED,
+    }
+
+    internal var ownerPreparationIssue by
+        mutableStateOf<OwnerPreparationIssue?>(null)
+        private set
+
     private lateinit var navController: NavHostController
     private var uploadingFileUri by mutableStateOf<Uri?>(null)
     private var uploadProgress by mutableFloatStateOf(0f)
@@ -123,7 +137,11 @@ open class MainActivity : AppCompatActivity() {
     private var pendingHomeNavigation = false
     private var pendingAndroid6HomeRedirect = false
     private var pendingAndroid6LockRequest by mutableStateOf(false)
-    private var pendingLockOnLaunch by mutableStateOf(false)
+    // Keep the WebView gated until the first resumed host has a current policy.
+    // Once cleared, a refresh or focus change must not replay the launch request.
+    private var pendingLockOnLaunch by mutableStateOf(true)
+    private var launchSettingsJob: Job? = null
+    private var launchSettingsDelayed by mutableStateOf(false)
     @Volatile private var resumedForLockTask = false
     private var hasFocusedWindow = false
     private var activityCreatedAtMillis = 0L
@@ -162,6 +180,9 @@ open class MainActivity : AppCompatActivity() {
     }
 
     internal fun isApplicationEventHost(): Boolean = activeEventHost === this
+
+    internal val launchLockReady: Boolean
+        get() = !pendingLockOnLaunch && !pendingAndroid6LockRequest
 
     // The policy worker must not depend on a composable snapshot or Android
     // lifecycle inspection to notice that a different host has taken over.
@@ -318,6 +339,7 @@ open class MainActivity : AppCompatActivity() {
         restrictionBinding =
             ManagedRestrictions.get(applicationContext).observeChanges {
                 if (isApplicationEventHost()) {
+                    discardDisabledLaunchLock()
                     // The store publishes the new snapshot before notifying
                     // consumers. Never apply the old configuration on broadcast.
                     pendingAdminRestrictionsNavigation = true
@@ -350,12 +372,7 @@ open class MainActivity : AppCompatActivity() {
                 javaClass == HomeActivity::class.java && isAndroidHomeIntent(intent)
             pendingAndroid6LockRequest =
                 !pendingAndroid6HomeRedirect && lockRequested
-            pendingLockOnLaunch =
-                !pendingAndroid6HomeRedirect && userSettings.lockOnLaunch
-        } else {
-            // startLockTask() requires a foreground activity. Wait for a focused
-            // window as well so locking cannot interfere with initial focus.
-            pendingLockOnLaunch = userSettings.lockOnLaunch
+            pendingLockOnLaunch = !pendingAndroid6HomeRedirect
         }
 
         if (intent != null) {
@@ -387,14 +404,23 @@ open class MainActivity : AppCompatActivity() {
             navController = rememberNavController()
             val providerReady by WebViewStartup.ready.collectAsState()
             val historyReady by systemSettings.history.ready.collectAsState()
-            val launchLockReady = !pendingLockOnLaunch && !pendingAndroid6LockRequest
             val webViewReady = providerReady && historyReady && launchLockReady
+            val ownerIssue =
+                when {
+                    launchLockReady -> null
+                    launchSettingsDelayed -> OwnerPreparationIssue.DELAYED
+                    else -> ownerPreparationIssue
+                }
             val blocker = remember { ContentBlockingService.get(applicationContext) }
             val ruleLoadStage by blocker.loadStage.collectAsState()
             val rulesReady by blocker.initialLoadComplete.collectAsState()
             val startupMessage =
                 if (webViewReady) {
                     null
+                } else if (ownerIssue == OwnerPreparationIssue.FAILED) {
+                    stringResource(R.string.ui_launch_policy_check_failed)
+                } else if (ownerIssue == OwnerPreparationIssue.DELAYED) {
+                    stringResource(R.string.ui_launch_policy_check_delayed)
                 } else if (!launchLockReady) {
                     stringResource(
                         R.string.ui_loading_value,
@@ -580,31 +606,10 @@ open class MainActivity : AppCompatActivity() {
                                     // initializes.
                                     SetupNavHost(navController)
                                 } else {
-                                    Box(
-                                        Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(24.dp),
-                                            horizontalAlignment =
-                                                Alignment.CenterHorizontally,
-                                            verticalArrangement =
-                                                Arrangement.spacedBy(16.dp),
-                                        ) {
-                                            CircularProgressIndicator()
-                                            Text(
-                                                startupMessage.orEmpty(),
-                                                style =
-                                                    MaterialTheme.typography
-                                                        .bodyMedium,
-                                                fontStyle = FontStyle.Italic,
-                                                color =
-                                                    MaterialTheme.colorScheme
-                                                        .onSurfaceVariant,
-                                                textAlign = TextAlign.Center,
-                                            )
-                                        }
-                                    }
+                                    StartupStatus(
+                                        startupMessage.orEmpty(),
+                                        ownerIssue,
+                                    )
                                 }
                             }
                         }
@@ -612,6 +617,34 @@ open class MainActivity : AppCompatActivity() {
             }
         }
         logWindowLifecycle("onCreate completed")
+    }
+
+    @Composable
+    private fun StartupStatus(message: String, ownerIssue: OwnerPreparationIssue?) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                modifier =
+                    Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (ownerIssue == null) {
+                    CircularProgressIndicator()
+                }
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                if (ownerIssue == OwnerPreparationIssue.FAILED) {
+                    Button(onClick = ::retryOwnerPreparation) {
+                        Text(stringResource(R.string.ui_retry))
+                    }
+                }
+            }
+        }
     }
 
     internal fun completePendingUnlockAuthentication(): Job? {
@@ -763,11 +796,48 @@ open class MainActivity : AppCompatActivity() {
             AuthenticationManager.init(this)
         }
         updateLocalDeviceSettings(this)
+        startOwnerPreparation()
+        if (userSettings.mqttEnabled) {
+            MqttManager.connect(applicationContext)
+            if (
+                isFirstStartedHost &&
+                    userSettings.mqttUseForegroundService &&
+                    MqttManager.isConnected()
+            ) {
+                MqttManager.publishAppForegroundEvent()
+            }
+        }
+        logWindowLifecycle("onStart completed")
+    }
+
+    internal fun retryOwnerPreparation() {
+        if (
+            ownerPreparationIssue != OwnerPreparationIssue.FAILED ||
+                !resumedForLockTask ||
+                !isApplicationEventHost() ||
+                isFinishing ||
+                isDestroyed
+        ) {
+            return
+        }
+        discardDisabledLaunchLock()
+        startOwnerPreparation()
+    }
+
+    private fun startOwnerPreparation() {
         ownerReadyForLock = false
         deviceOwnerInitJob?.cancel()
+        ownerPreparationIssue = null
         deviceOwnerInitJob = lifecycleScope.launch {
             try {
-                val initialMode = prepareOwnerForHost()
+                val initialMode = withOwnerWarning { prepareOwnerForHost() }
+                if (initialMode == null) {
+                    // Do not fall back to pinning or admit web content when
+                    // Android could not tell us who manages this device.
+                    ownerPreparationIssue = OwnerPreparationIssue.FAILED
+                    return@launch
+                }
+                ownerPreparationIssue = null
                 ownerReadyForLock = true
                 startPendingLaunchLockIfFocused()
                 val mode =
@@ -809,21 +879,28 @@ open class MainActivity : AppCompatActivity() {
                 )
             }
         }
-        if (userSettings.mqttEnabled) {
-            MqttManager.connect(applicationContext)
-            if (
-                isFirstStartedHost &&
-                    userSettings.mqttUseForegroundService &&
-                    MqttManager.isConnected()
-            ) {
-                MqttManager.publishAppForegroundEvent()
-            }
-        }
-        logWindowLifecycle("onStart completed")
     }
 
-    private suspend fun prepareOwnerForHost(): DeviceOwnerMode {
-        while (true) {
+    // A slow Binder call may still succeed. Show a notice during either
+    // owner lookup without starting a second call or discarding a late result.
+    private suspend fun <T> withOwnerWarning(action: suspend () -> T): T =
+        coroutineScope {
+            val warning = launch {
+                delay(10.seconds)
+                ownerPreparationIssue = OwnerPreparationIssue.DELAYED
+            }
+            try {
+                action()
+            } finally {
+                warning.cancel()
+                if (ownerPreparationIssue == OwnerPreparationIssue.DELAYED) {
+                    ownerPreparationIssue = null
+                }
+            }
+        }
+
+    private suspend fun prepareOwnerForHost(): DeviceOwnerMode? {
+        for (attempt in 1..LAUNCH_LOCK_ATTEMPTS) {
             try {
                 return DeviceOwnerManager.withLockTaskOwner(
                     applicationContext,
@@ -839,12 +916,13 @@ open class MainActivity : AppCompatActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // A transient system-service failure must not leave lock-on-launch
-                // stuck on the loading screen until the next activity restart.
                 Log.w(javaClass.simpleName, "Unable to prepare device owner", e)
-                delay(1.seconds)
+                if (attempt < LAUNCH_LOCK_ATTEMPTS) {
+                    delay(1.seconds)
+                }
             }
         }
+        return null
     }
 
     override fun onResume() {
@@ -893,14 +971,33 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun discardDisabledLaunchLock() {
-        if (pendingLockOnLaunch && !userSettings.lockOnLaunch) {
+        if (
+            pendingLockOnLaunch &&
+                resumedForLockTask &&
+                ManagedRestrictions.get(applicationContext).isCurrent &&
+                !userSettings.lockOnLaunch
+        ) {
             pendingLockOnLaunch = false
+        }
+    }
+
+    private suspend fun awaitLaunchSettings(restrictions: ManagedRestrictions) {
+        try {
+            if (!restrictions.awaitCurrentForPolicy()) {
+                launchSettingsDelayed = true
+            }
+            // Another broadcast may supersede the read before main resumes.
+            while (!restrictions.isCurrent) {
+                restrictions.awaitCurrent()
+            }
+        } finally {
+            launchSettingsDelayed = false
         }
     }
 
     private fun canStartLaunchLock(): Boolean =
         ownerReadyForLock &&
-            (pendingLockOnLaunch || pendingAndroid6LockRequest) &&
+            !launchLockReady &&
             resumedForLockTask &&
             (Build.VERSION.SDK_INT == Build.VERSION_CODES.M || hasFocusedWindow) &&
             isApplicationEventHost() &&
@@ -908,46 +1005,91 @@ open class MainActivity : AppCompatActivity() {
             !isDestroyed
 
     private fun startPendingLaunchLockIfFocused() {
-        if (!this::userSettings.isInitialized) {
+        if (
+            !this::userSettings.isInitialized ||
+                !resumedForLockTask ||
+                launchLockReady ||
+                launchLockJob?.isActive == true
+        ) {
+            return
+        }
+        // A warm process can have an older snapshot while the launch refresh
+        // is pending. Wait independently of owner discovery and window focus so
+        // disabling the lock can release the WebView even if the owner is slow.
+        val restrictions = ManagedRestrictions.get(applicationContext)
+        if (!pendingAndroid6LockRequest && !restrictions.isCurrent) {
+            if (launchSettingsJob?.isActive != true) {
+                launchSettingsJob = lifecycleScope.launch {
+                    awaitLaunchSettings(restrictions)
+                    startPendingLaunchLockIfFocused()
+                }
+            }
             return
         }
         discardDisabledLaunchLock()
-        if (!canStartLaunchLock() || launchLockJob?.isActive == true) {
+        if (!canStartLaunchLock()) {
             return
         }
         // An explicit Android 6 lock request is independent of lock-on-launch.
         val explicitRequest = pendingAndroid6LockRequest
-        val stillRequested = { explicitRequest || userSettings.lockOnLaunch }
+        suspend fun canAttemptLock(): Boolean {
+            if (!explicitRequest && !restrictions.isCurrent) {
+                awaitLaunchSettings(restrictions)
+            }
+            discardDisabledLaunchLock()
+            return canStartLaunchLock()
+        }
         launchLockJob = lifecycleScope.launch {
+            var interruptedByRefresh = false
             for (attempt in 1..LAUNCH_LOCK_ATTEMPTS) {
-                if (!canStartLaunchLock() || !stillRequested()) {
-                    discardDisabledLaunchLock()
+                if (!canAttemptLock()) {
                     return@launch
                 }
-                val locked =
+                val locked = withOwnerWarning {
                     tryLockTask(
                         this@MainActivity,
-                        canDispatch = { resumedForLockTask && stillRequested() },
+                        canDispatch = {
+                            if (!explicitRequest && !restrictions.isCurrent) {
+                                interruptedByRefresh = true
+                                false
+                            } else {
+                                resumedForLockTask &&
+                                    (explicitRequest || userSettings.lockOnLaunch)
+                            }
+                        },
                         canUseActivity = ::canStartLaunchLock,
                         request = launchLockRequest,
                     )
-                if (locked) {
-                    // Do not replay a successful request on later focus changes,
-                    // including a screen-pinning confirmation or manual unlock.
-                    break
                 }
-                discardDisabledLaunchLock()
-                if (!canStartLaunchLock() || !stillRequested()) {
+                if (locked) {
+                    // Focus changes after a deliberate unlock must not replay it.
+                    pendingLockOnLaunch = false
+                    pendingAndroid6LockRequest = false
+                    return@launch
+                }
+                if (!canAttemptLock()) {
                     return@launch
                 }
                 if (attempt < LAUNCH_LOCK_ATTEMPTS) {
                     delay(1.seconds)
                 }
             }
-            // Retry transient failures without trapping devices in an endless
-            // startup spinner when Android permanently rejects the lock.
-            pendingLockOnLaunch = false
-            pendingAndroid6LockRequest = false
+            // Interrupted attempts and an enforced launch lock must never
+            // silently admit web content. Keep ordinary pinning failures
+            // recoverable from local settings as before.
+            if (
+                interruptedByRefresh ||
+                    (pendingLockOnLaunch &&
+                        userSettings.isRestricted(
+                            UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH,
+                        ))
+            ) {
+                ownerReadyForLock = false
+                ownerPreparationIssue = OwnerPreparationIssue.FAILED
+            } else {
+                pendingLockOnLaunch = false
+                pendingAndroid6LockRequest = false
+            }
         }
     }
 
@@ -985,6 +1127,7 @@ open class MainActivity : AppCompatActivity() {
         resumedForLockTask = false
         hasFocusedWindow = false
         immersiveModeRecovery?.pause()
+        launchSettingsJob?.cancel()
         launchLockJob?.cancel()
         if (this::userSettings.isInitialized) {
             nfcForegroundDispatch.onPause()
@@ -1062,7 +1205,7 @@ open class MainActivity : AppCompatActivity() {
                 return
             }
             if (consumeAndroid6LockRequest(intent)) {
-                if (!pendingLockOnLaunch && !pendingAndroid6LockRequest) {
+                if (launchLockReady) {
                     launchLockRequest = DeviceOwnerManager.LockTaskRequest()
                 }
                 pendingAndroid6LockRequest = true

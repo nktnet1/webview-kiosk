@@ -10,6 +10,7 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -157,6 +158,77 @@ class MutualTlsSelectionTest {
                 loadAlias,
             )
         }
+
+    @Test
+    fun navigationDuringRetryDoesNotPromptForThePreviousSite() = runBlocking {
+        repository.remember(rule.siteKey, "saved", repository.revision).await()
+        val navigation = WebViewNavigationSession { true }
+        val loads = mutableListOf<String>()
+        var prompts = 0
+        try {
+            navigation.beginLoad("https://example.com/", null, null)
+            val requests = navigation.documentCertificateScope(this)
+            val selections =
+                listOf(rule, rule.copy(alias = "configured")).map { site ->
+                    requests.selectOnMain(
+                        site,
+                        chooseAlias = {
+                            prompts++
+                            null
+                        },
+                    ) { alias ->
+                        loads.add(alias)
+                        null
+                    }
+                }
+
+            assertEquals(listOf("saved", "configured"), loads)
+            navigation.beginLoad("https://elsewhere.example/", null, null)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+
+            assertTrue(selections.all { it.isCancelled })
+            assertEquals(listOf("saved", "configured"), loads)
+            assertEquals(0, prompts)
+            assertEquals("saved", database.mutualTlsAliasDao().alias(rule.siteKey))
+            val nextSite = rule.copy(host = "elsewhere.example", alias = "next")
+            val next =
+                navigation.documentCertificateScope(this).selectOnMain(nextSite) {
+                    credentials
+                }
+            assertSame(credentials, next.await()?.credentials)
+        } finally {
+            navigation.dispose()
+        }
+    }
+
+    @Test
+    fun supersededPickerResultCannotSaveAnAliasOnTheNextPage() = runBlocking {
+        val navigation = WebViewNavigationSession { true }
+        val picker = CompletableDeferred<String>()
+        var loaded = false
+        try {
+            navigation.beginLoad("https://example.com/", null, null)
+            val selection =
+                navigation.documentCertificateScope(this).selectOnMain(
+                    chooseAlias = { picker.await() },
+                ) {
+                    loaded = true
+                    credentials
+                }
+            assertTrue(selection.isActive)
+            navigation.mainFrameNavigation(
+                "https://other.example/",
+                isRedirect = false,
+            )
+            picker.complete("late")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(selection.isCancelled)
+            assertFalse(loaded)
+            assertNull(database.mutualTlsAliasDao().alias(rule.siteKey))
+        } finally {
+            navigation.dispose()
+        }
+    }
 
     @Test
     fun knownAliasesRecoverAfterBootWithoutForgettingOrPrompting() = runBlocking {

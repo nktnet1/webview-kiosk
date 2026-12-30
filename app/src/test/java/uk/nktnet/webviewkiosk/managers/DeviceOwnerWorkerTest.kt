@@ -30,6 +30,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -187,8 +188,23 @@ class DeviceOwnerWorkerTest {
             Handler(Looper.getMainLooper()).post { processed = true }
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(processed)
+            val activity = controller.get()
+            val lookup =
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+            shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
+            assertEquals(
+                MainActivity.OwnerPreparationIssue.DELAYED,
+                activity.ownerPreparationIssue,
+            )
+            activity.retryOwnerPreparation()
+            assertSame(
+                lookup,
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob"),
+            )
+            assertFalse(shadowOf(activity).isLockTask)
             release.countDown()
-            awaitMainThreadCondition { shadowOf(controller.get()).isLockTask }
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            assertNull(activity.ownerPreparationIssue)
             assertTrue(manager.isLockTaskPermitted(app.packageName))
         } finally {
             release.countDown()
@@ -578,6 +594,70 @@ class DeviceOwnerWorkerTest {
 
     @Test
     @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    fun persistentInitialOwnerFailureOffersRetryAndPreservesTheLaunchLock() {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        shadowOf(manager)
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        UserSettings(app).lockOnLaunch = true
+        val queries = AtomicInteger()
+        BlockingOwnerShadow.onQuery = {
+            queries.incrementAndGet()
+            error("Owner lookup failed before startup")
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            activity.onWindowFocusChanged(true)
+            val main = shadowOf(Looper.getMainLooper())
+            awaitMainThreadCondition {
+                main.idleFor(1, TimeUnit.SECONDS)
+                activity.ownerPreparationIssue ==
+                    MainActivity.OwnerPreparationIssue.FAILED
+            }
+            activity.onWindowFocusChanged(false)
+            activity.onWindowFocusChanged(true)
+            main.idleFor(30, TimeUnit.SECONDS)
+            assertEquals(3, queries.get())
+            assertTrue(
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                    .isCompleted,
+            )
+            assertNull(ReflectionHelpers.getField<Job?>(activity, "launchLockJob"))
+            assertFalse(shadowOf(activity).isLockTask)
+
+            BlockingOwnerShadow.onQuery = null
+            activity.retryOwnerPreparation()
+            assertNull(activity.ownerPreparationIssue)
+            val retry =
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+            activity.retryOwnerPreparation()
+            assertSame(
+                retry,
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob"),
+            )
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            assertTrue(manager.isLockTaskPermitted(app.packageName))
+            activity.onWindowFocusChanged(false)
+            activity.stopLockTask()
+            activity.onWindowFocusChanged(true)
+            main.idle()
+            assertFalse(shadowOf(activity).isLockTask)
+        } finally {
+            BlockingOwnerShadow.onQuery = null
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
     fun launchLockRetriesIfTheWorkerFailsAfterInitialOwnerPreparation() {
         WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
         val app = RuntimeEnvironment.getApplication()
@@ -625,8 +705,17 @@ class DeviceOwnerWorkerTest {
     }
 
     @Test
-    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
     fun permanentLaunchLockFailureDoesNotLeaveAnUnboundedRetry() {
+        checkExhaustedLaunchRetries(managed = false)
+    }
+
+    @Test
+    fun failedManagedLockKeepsWebContentGatedUntilSuccessfulRetry() {
+        checkExhaustedLaunchRetries(managed = true)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun checkExhaustedLaunchRetries(managed: Boolean) {
         WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
         val app = RuntimeEnvironment.getApplication()
         val manager = app.getSystemService(DevicePolicyManager::class.java)
@@ -634,7 +723,17 @@ class DeviceOwnerWorkerTest {
             .setDeviceOwner(
                 ComponentName(app, WebviewKioskAdminReceiver::class.java),
             )
-        UserSettings(app).lockOnLaunch = true
+        val restrictions =
+            shadowOf(app.getSystemService(RestrictionsManager::class.java))
+        if (managed) {
+            restrictions.publishRestrictions(
+                Bundle().apply {
+                    putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, true)
+                },
+            )
+        } else {
+            UserSettings(app).lockOnLaunch = true
+        }
         val controller =
             Robolectric.buildActivity(MainActivity::class.java)
                 .create()
@@ -663,9 +762,22 @@ class DeviceOwnerWorkerTest {
             activity.onWindowFocusChanged(true)
             shadowOf(Looper.getMainLooper()).idle()
             assertFalse(shadowOf(activity).isLockTask)
+            assertEquals(!managed, activity.launchLockReady)
+            if (managed) {
+                assertEquals(
+                    MainActivity.OwnerPreparationIssue.FAILED,
+                    activity.ownerPreparationIssue,
+                )
+                activity.retryOwnerPreparation()
+                awaitMainThreadCondition { shadowOf(activity).isLockTask }
+                assertTrue(activity.launchLockReady)
+            }
         } finally {
             BlockingOwnerShadow.onQuery = null
             controller.pause().stop().destroy()
+            if (managed) {
+                restrictions.publishRestrictions(Bundle())
+            }
         }
     }
 
@@ -691,7 +803,8 @@ class DeviceOwnerWorkerTest {
         val second = Robolectric.buildActivity(HomeActivity::class.java).create()
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+                ReflectionHelpers.getField<Boolean>(activity, "ownerReadyForLock") &&
+                    ManagedRestrictions.get(app).isCurrent
             }
             BlockingOwnerShadow.onQuery = {
                 entered.countDown()
@@ -805,7 +918,8 @@ class DeviceOwnerWorkerTest {
         val release = CountDownLatch(1)
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+                ReflectionHelpers.getField<Boolean>(activity, "ownerReadyForLock") &&
+                    ManagedRestrictions.get(app).isCurrent
             }
             BlockingOwnerShadow.onQuery = {
                 entered.countDown()

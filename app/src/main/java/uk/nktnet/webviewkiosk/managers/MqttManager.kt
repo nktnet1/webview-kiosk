@@ -23,12 +23,17 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.jvm.optionals.getOrNull
 import kotlin.text.Charsets.UTF_8
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToJsonElement
@@ -136,12 +141,39 @@ object MqttManager {
     // session.
     // Late callbacks from the earlier session must not be treated as current.
     private val subscriptionEpoch = AtomicLong()
+    private val deliveryOrder = Mutex()
+
+    // HiveMQ retains the packet until the callback can run. Bound the backlog
+    // by payload size as well as count, allowing one larger packet on its own.
+    private object PendingDeliveries {
+        private const val MAX_BYTES = 4 * 1024 * 1024
+        private var count = 0
+        private var bytes = 0L
+
+        @Synchronized
+        fun reserve(size: Int): Boolean {
+            if (count >= 100 || (count != 0 && bytes + size > MAX_BYTES)) {
+                return false
+            }
+            count++
+            bytes += size
+            return true
+        }
+
+        @Synchronized
+        fun release(size: Int) {
+            count--
+            bytes -= size
+        }
+    }
+
     @Volatile private var homeAssistantSession: HomeAssistantMqttSession? = null
 
     class RequestSession
     internal constructor(
         internal val client: Mqtt5AsyncClient,
         internal val epoch: Long,
+        internal val approved: () -> Boolean,
     )
 
     @SuppressLint("NewApi")
@@ -1125,7 +1157,8 @@ object MqttManager {
         getReadyClient()?.takeIf { client ->
             requestSession == null ||
                 (client === requestSession.client &&
-                    subscriptionEpoch.get() == requestSession.epoch)
+                    subscriptionEpoch.get() == requestSession.epoch &&
+                    requestSession.approved())
         }
 
     private fun publishResponseMessage(
@@ -1267,7 +1300,7 @@ object MqttManager {
                 MqttQosOption.AT_LEAST_ONCE,
                 MqttRetainHandlingOption.SEND,
                 false,
-            ) { _, payload ->
+            ) { _, _, payload ->
                 if (payload == "online") {
                     homeAssistantSession
                         ?.takeIf { it.client === subscribingClient }
@@ -1282,25 +1315,25 @@ object MqttManager {
                     MqttQosOption.AT_LEAST_ONCE,
                     MqttRetainHandlingOption.DO_NOT_SEND,
                     true,
-                ) { publish, payload ->
+                ) { session, publish, payload ->
                     // Retained control messages must not execute after a reconnect.
                     if (!publish.isRetain) {
                         when (topic) {
                             ha.commandTopic ->
                                 handleCommandMessage(
-                                    subscribingClient,
+                                    session,
                                     publish,
                                     payload,
                                 )
                             ha.settingsCommandTopic ->
                                 handleSettingsMessage(
-                                    subscribingClient,
+                                    session,
                                     publish,
                                     payload,
                                 )
                             ha.requestTopic ->
                                 handleRequestMessage(
-                                    subscribingClient,
+                                    session,
                                     publish,
                                     payload,
                                     ha,
@@ -1321,11 +1354,11 @@ object MqttManager {
                 qos = config.subscribeCommandQos,
                 retainHandling = config.subscribeCommandRetainHandling,
                 retainAsPublished = config.subscribeCommandRetainAsPublished,
-            ) { publish, payload ->
+            ) { session, publish, payload ->
                 // A wildcard command subscription can also match the dedicated
                 // HA topic. Its protected callback owns that delivery.
                 if (publish.topic.toString() !in haControlTopics) {
-                    handleCommandMessage(subscribingClient, publish, payload)
+                    handleCommandMessage(session, publish, payload)
                 }
             }
         }
@@ -1339,9 +1372,9 @@ object MqttManager {
                 config.subscribeSettingsQos,
                 config.subscribeSettingsRetainHandling,
                 config.subscribeSettingsRetainAsPublished,
-            ) { publish, payload ->
+            ) { session, publish, payload ->
                 if (publish.topic.toString() !in haControlTopics) {
-                    handleSettingsMessage(subscribingClient, publish, payload)
+                    handleSettingsMessage(session, publish, payload)
                 }
             }
         }
@@ -1355,20 +1388,19 @@ object MqttManager {
                 config.subscribeRequestQos,
                 config.subscribeRequestRetainHandling,
                 config.subscribeRequestRetainAsPublished,
-            ) { publish, payload ->
+            ) { session, publish, payload ->
                 if (publish.topic.toString() !in haControlTopics) {
-                    handleRequestMessage(subscribingClient, publish, payload)
+                    handleRequestMessage(session, publish, payload)
                 }
             }
         }
     }
 
     private fun handleSettingsMessage(
-        receivingClient: Mqtt5AsyncClient,
+        session: RequestSession,
         publish: Mqtt5Publish,
         payloadStr: String,
     ) {
-        val session = RequestSession(receivingClient, subscriptionEpoch.get())
         if (!isRequestSessionCurrent(session)) {
             return
         }
@@ -1412,12 +1444,11 @@ object MqttManager {
     }
 
     private fun handleRequestMessage(
-        receivingClient: Mqtt5AsyncClient,
+        requestSession: RequestSession,
         publish: Mqtt5Publish,
         payloadStr: String,
         homeAssistant: HomeAssistantDiscovery? = null,
     ) {
-        val requestSession = RequestSession(receivingClient, subscriptionEpoch.get())
         if (!isRequestSessionCurrent(requestSession)) {
             return
         }
@@ -1535,14 +1566,11 @@ object MqttManager {
     }
 
     private fun handleCommandMessage(
-        receivingClient: Mqtt5AsyncClient,
+        session: RequestSession,
         publish: Mqtt5Publish,
         payloadStr: String,
     ) {
-        val epoch = subscriptionEpoch.get()
-        val canDispatch = {
-            getReadyClient() === receivingClient && subscriptionEpoch.get() == epoch
-        }
+        val canDispatch = { isRequestSessionCurrent(session) }
         try {
             val command =
                 InboundCommandJsonParser.decodeFromString<InboundCommandMessage>(
@@ -1611,13 +1639,55 @@ object MqttManager {
         return null
     }
 
-    /** The HiveMQ callback is retained across automatic reconnect of this client. */
+    // HiveMQ can reuse this callback across reconnects. Capture the session
+    // at delivery, before waiting for policy or handing work to a collector.
     internal fun dispatchSubscriptionIfActive(
         c: Mqtt5AsyncClient,
-        dispatch: () -> Unit,
-    ) {
-        if (getReadyClient() === c) {
-            dispatch()
+        payloadBytes: Int = 0,
+        dispatch: (RequestSession) -> Unit,
+    ): Job? {
+        val epoch = subscriptionEpoch.get()
+        if (getReadyClient() !== c) {
+            return null
+        }
+        val context = effectiveSettings?.context ?: return null
+        val restrictions = ManagedRestrictions.get(context)
+        if (!restrictions.isReady) {
+            return null
+        }
+        val session =
+            RequestSession(c, epoch, restrictions.captureConfigurationApproval())
+        if (!PendingDeliveries.reserve(payloadBytes)) {
+            addDebugLog("message ignored", "Managed settings queue full")
+            return null
+        }
+
+        // Enter the FIFO before returning to HiveMQ. Only the shared restrictions
+        // worker calls Android. Bound both the backlog and each delivery's wait.
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                // Request before waiting in line so bursts can share a read.
+                val revision = restrictions.requestDeliveryCheck()
+                val completed =
+                    withTimeoutOrNull(5.seconds) {
+                        deliveryOrder.withLock {
+                            restrictions.awaitRevision(revision)
+                            if (isRequestSessionCurrent(session)) {
+                                dispatch(session)
+                            }
+                        }
+                        true
+                    }
+                if (completed == null) {
+                    addDebugLog("message ignored", "Managed settings unavailable")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                addDebugLog("message error", e.message)
+            } finally {
+                PendingDeliveries.release(payloadBytes)
+            }
         }
     }
 
@@ -1658,7 +1728,7 @@ object MqttManager {
         qos: MqttQosOption,
         retainHandling: MqttRetainHandlingOption,
         retainAsPublished: Boolean,
-        onMessage: (publish: Mqtt5Publish, payloadStr: String) -> Unit,
+        onMessage: (RequestSession, Mqtt5Publish, String) -> Unit,
     ) {
         if (getReadyClient() !== c || subscriptionEpoch.get() != epoch) {
             return
@@ -1683,9 +1753,10 @@ object MqttManager {
                 .add("appInstanceId", config.appInstanceId)
                 .applyUserProperties()
                 .callback { publish ->
-                    dispatchSubscriptionIfActive(c) {
+                    val size = publish.payload.getOrNull()?.remaining() ?: 0
+                    dispatchSubscriptionIfActive(c, size) { session ->
                         val payloadStr = publish.payloadAsBytes.toString(UTF_8)
-                        onMessage(publish, payloadStr)
+                        onMessage(session, publish, payloadStr)
                     }
                 }
                 .send()

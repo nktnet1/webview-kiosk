@@ -14,8 +14,11 @@ import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -54,7 +57,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowPowerManager
 import uk.nktnet.webviewkiosk.BuildConfig
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -576,6 +581,167 @@ class MqttServiceConnectionTest {
             connection.publications.isEmpty(),
         )
         assertTrue(shadowOf(controller.get()).isForegroundStopped)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun settingsDeliveryChecksAndroidEvenBeforeTheDisableBroadcast() {
+        val connection = connect()
+        val original = "https://example.com/previous"
+        settings.homeUrl = original
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) }
+        }
+        try {
+            // No broadcast has reached the app. The packet must trigger a fresh
+            // read before the foreground service can claim this settings update.
+            connection.publish(
+                "test/settings",
+                """
+                {
+                  "messageId": "before-broadcast",
+                  "reloadActivity": false,
+                  "showToast": false,
+                  "data": {"settings": {"web_content.home_url": "https://example.com/unwanted"}}
+                }
+                """
+                    .trimIndent(),
+            )
+            awaitCondition { entered.count == 0L }
+            assertEquals(original, settings.homeUrl)
+            release.countDown()
+            awaitCondition { connection.disconnected.count == 0L }
+            assertFalse(settings.mqttEnabled)
+            assertEquals(original, UserSettings(context).homeUrl)
+            assertFalse(
+                MqttManager.debugLogHistory.any {
+                    it.messageId == "before-broadcast"
+                },
+            )
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            runBlocking { ManagedRestrictions.get(context).refresh() }
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun disableInFlightRejectsNewAndPreviouslyApprovedDeliveries() {
+        checkPendingDelivery(disable = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun unchangedPolicyPreservesDeliveryOrderAndPreviousApproval() {
+        checkPendingDelivery(disable = false)
+    }
+
+    private fun checkPendingDelivery(disable: Boolean) {
+        val connection = connect()
+        val client = field("client").get(MqttManager) as Mqtt5AsyncClient
+        val accepted = CopyOnWriteArrayList<Int>()
+        lateinit var previous: MqttManager.RequestSession
+        runBlocking {
+            MqttManager.dispatchSubscriptionIfActive(client) {
+                    previous = it
+                    accepted.add(0)
+                }
+                ?.join()
+        }
+        assertTrue(MqttManager.isRequestSessionCurrent(previous))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val reads = AtomicInteger()
+        BlockingRestrictionsShadow.onRead = {
+            reads.incrementAndGet()
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle().apply {
+                if (disable) {
+                    putBoolean(UserSettingsKeys.Mqtt.ENABLED, false)
+                }
+            }
+        }
+        try {
+            context.sendBroadcast(
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+                    .setPackage(context.packageName),
+            )
+            awaitCondition { entered.count == 0L }
+            assertFalse(MqttManager.isRequestSessionCurrent(previous))
+            val deliveries =
+                (1..3).map { i ->
+                    requireNotNull(
+                        MqttManager.dispatchSubscriptionIfActive(client) {
+                            accepted.add(i)
+                        },
+                    )
+                }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(deliveries.all { it.isActive })
+            assertEquals(listOf(0), accepted.toList())
+            release.countDown()
+            awaitCondition { deliveries.all { it.isCompleted } }
+            // The three queued packets shared one check after the blocked read.
+            assertEquals(2, reads.get())
+            if (disable) {
+                awaitCondition { connection.disconnected.count == 0L }
+                assertFalse(MqttManager.isRequestSessionCurrent(previous))
+                assertEquals(listOf(0), accepted.toList())
+            } else {
+                assertTrue(MqttManager.isRequestSessionCurrent(previous))
+                assertEquals(listOf(0, 1, 2, 3), accepted.toList())
+            }
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            runBlocking { ManagedRestrictions.get(context).refresh() }
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun stalledVerificationBoundsPayloadsAndCannotCrossAReconnect() {
+        connect()
+        val client = field("client").get(MqttManager) as Mqtt5AsyncClient
+        val epoch = field("subscriptionEpoch").get(MqttManager) as AtomicLong
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val delivered = AtomicInteger()
+        val approval =
+            ManagedRestrictions.get(context).captureConfigurationApproval()
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            fun deliver(size: Int) =
+                MqttManager.dispatchSubscriptionIfActive(client, size) {
+                    delivered.incrementAndGet()
+                }
+            val pending = requireNotNull(deliver(4 * 1024 * 1024))
+            awaitCondition { entered.count == 0L }
+            // The broker check must not interrupt an unrelated local action.
+            assertTrue(approval())
+            assertNull(deliver(1))
+            epoch.incrementAndGet()
+            release.countDown()
+            awaitCondition { pending.isCompleted }
+            assertEquals(0, delivered.get())
+            val current = requireNotNull(deliver(1))
+            awaitCondition { current.isCompleted }
+            assertEquals(1, delivered.get())
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            runBlocking { ManagedRestrictions.get(context).refresh() }
+        }
     }
 
     @Test

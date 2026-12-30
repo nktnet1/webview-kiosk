@@ -1,5 +1,10 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+
 /** State owned by one WebView, including loads that have not committed yet. */
 internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean) {
     private data class Load(
@@ -15,8 +20,25 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
     private var committedHistoryIndex: Int? = null
     private var committedOriginalUrl: String? = null
     private var sameDocumentNavigation = false
+    private var certificateRequests: CoroutineScope? = null
 
     fun isActive(): Boolean = !disposed && isOwnerActive()
+
+    // A document can still request certificates for subresources after its
+    // main frame finishes. PDF requests have their own source-token lifetime.
+    fun documentCertificateScope(viewScope: CoroutineScope): CoroutineScope {
+        val context = viewScope.coroutineContext
+        return certificateRequests
+            ?: CoroutineScope(context + SupervisorJob(context[Job])).also {
+                certificateRequests = it
+            }
+    }
+
+    fun cancelCertificateRequests() {
+        val previous = certificateRequests
+        certificateRequests = null
+        previous?.cancel()
+    }
 
     fun beginLoad(
         url: String,
@@ -39,6 +61,7 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
                         sameNavigationUrl(historyUrl, currentEntryUrl)
                     },
             )
+        cancelCertificateRequests()
         return true
     }
 
@@ -52,6 +75,7 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
         if (pending != null && isRedirect != false) {
             pending.latestUrl = url
             pending.awaitingRedirectCommit = true
+            cancelCertificateRequests()
         } else {
             beginLoad(url, null, null)
         }
@@ -187,6 +211,7 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
         }
         disposed = true
         load = null
+        cancelCertificateRequests()
         return true
     }
 }

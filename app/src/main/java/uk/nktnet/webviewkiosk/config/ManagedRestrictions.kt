@@ -51,6 +51,14 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     // calls or while invoking a consumer.
     private val revisionLock = Any()
     private var requested = 0L
+    private var required = 0L
+
+    val isCurrent: Boolean
+        get() =
+            synchronized(revisionLock) {
+                val snapshot = current.value
+                snapshot != null && snapshot.revision >= required
+            }
 
     val isReady: Boolean
         get() = current.value != null
@@ -126,15 +134,17 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                     ) {
                         // Do not mistake a pending EMM configuration for an
                         // unrestricted app.
-                        delay(1.seconds)
-                        requests.trySend(Unit)
+                        retryUnavailableRead()
                         continue
                     }
                     val previous = current.value
                     val changed = previous != null && previous.values != values
                     val notify =
                         synchronized(revisionLock) {
-                            if (requested != revision) {
+                            // A broadcast invalidates the in-flight read. A new
+                            // delivery needs a later check but must not starve
+                            // messages already waiting for this one.
+                            if (revision < required) {
                                 emptyList()
                             } else {
                                 // Capture subscribers before publishing the
@@ -178,16 +188,36 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                     // cold start the app stays gated instead of silently dropping
                     // managed restrictions.
                     Log.w(javaClass.simpleName, "Unable to read managed settings", e)
-                    delay(1.seconds)
-                    requests.trySend(Unit)
+                    retryUnavailableRead()
                 }
             }
         }
     }
 
+    private suspend fun retryUnavailableRead() {
+        // Even a precautionary check can discover a pending or unavailable policy.
+        synchronized(revisionLock) { required = requested }
+        delay(1.seconds)
+        requests.trySend(Unit)
+    }
+
     /** Queue a refresh without blocking the caller or enqueuing duplicate reads. */
-    fun requestRefresh(): Long {
-        val revision = synchronized(revisionLock) { ++requested }
+    fun requestRefresh(): Long = enqueueRead(invalidate = true)
+
+    // A broker delivery can beat the restrictions broadcast. Verify it using the
+    // shared worker without invalidating unrelated approvals on every packet.
+    // Broadcasts and lifecycle refreshes still invalidate approvals immediately.
+    fun requestDeliveryCheck(): Long = enqueueRead(invalidate = false)
+
+    private fun enqueueRead(invalidate: Boolean): Long {
+        val revision =
+            synchronized(revisionLock) {
+                requested++
+                if (invalidate) {
+                    required = requested
+                }
+                requested
+            }
         requests.trySend(Unit)
         return revision
     }
@@ -203,7 +233,10 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     suspend fun awaitCurrent() {
-        val revision = synchronized(revisionLock) { requested }
+        awaitRevision(synchronized(revisionLock) { required })
+    }
+
+    suspend fun awaitRevision(revision: Long) {
         current.first { (it?.revision ?: 0L) >= revision }
     }
 
@@ -228,8 +261,9 @@ internal class ManagedRestrictions private constructor(private val app: Context)
 
     /**
      * Approve work against the loaded configuration, not a later one. A refresh with
-     * identical values preserves the approval. While a newer read is pending, policy
-     * mutations must wait or decline rather than use the stale snapshot.
+     * identical values preserves the approval. While an invalidating refresh is
+     * pending, policy mutations must wait or decline rather than use the stale
+     * snapshot.
      */
     fun captureConfigurationApproval(): () -> Boolean {
         val approved = checkNotNull(current.value).configurationRevision
@@ -237,7 +271,7 @@ internal class ManagedRestrictions private constructor(private val app: Context)
             synchronized(revisionLock) {
                 val snapshot = current.value
                 snapshot != null &&
-                    snapshot.revision == requested &&
+                    snapshot.revision >= required &&
                     snapshot.configurationRevision == approved
             }
         }

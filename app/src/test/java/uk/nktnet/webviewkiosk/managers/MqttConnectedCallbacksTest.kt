@@ -8,6 +8,7 @@ import java.util.Collections
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -320,18 +321,18 @@ class MqttConnectedCallbacksTest {
         val deliveries = mutableListOf<String>()
         field("client").set(manager, oldClient.api)
 
-        manager.dispatchSubscriptionIfActive(oldClient.api) {
+        dispatchAndAwait(oldClient.api) {
             deliveries.add("old:initial")
         }
         assertEquals(listOf("old:initial"), deliveries)
 
         field("client").set(manager, replacement.api)
         repeat(3) {
-            manager.dispatchSubscriptionIfActive(oldClient.api) {
+            dispatchAndAwait(oldClient.api) {
                 deliveries.add("old:late")
             }
         }
-        manager.dispatchSubscriptionIfActive(replacement.api) {
+        dispatchAndAwait(replacement.api) {
             deliveries.add("new:initial")
         }
         assertEquals(listOf("old:initial", "new:initial"), deliveries)
@@ -342,8 +343,7 @@ class MqttConnectedCallbacksTest {
         val fake = FakeClient(MqttClientState.CONNECTED)
         field("client").set(manager, fake.api)
         var delivered = 0
-        fun deliver() =
-            manager.dispatchSubscriptionIfActive(fake.api) { delivered++ }
+        fun deliver() = dispatchAndAwait(fake.api) { delivered++ }
 
         cancellation().set(true)
         repeat(3) { deliver() }
@@ -372,11 +372,17 @@ class MqttConnectedCallbacksTest {
         var delivered = 0
         fake.onStateRead = { cancellation().set(true) }
 
-        manager.dispatchSubscriptionIfActive(fake.api) { delivered++ }
+        dispatchAndAwait(fake.api) { delivered++ }
 
         assertEquals(0, delivered)
         assertTrue(cancellation().get())
         assertTrue(fake.operations().isEmpty())
+    }
+
+    private fun dispatchAndAwait(client: Mqtt5AsyncClient, delivery: () -> Unit) {
+        runBlocking {
+            manager.dispatchSubscriptionIfActive(client) { delivery() }?.join()
+        }
     }
 
     private fun setPendingDisconnect(fake: FakeClient) {

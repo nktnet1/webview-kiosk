@@ -263,7 +263,9 @@ object RemoteMessageManager {
         emitOrdered(
             requestsFlow,
             requestsMutex,
-            RemoteMessage(request, source, mqttRequestSession),
+            RemoteMessage(request, source, mqttRequestSession) {
+                MqttManager.isRequestSessionCurrent(mqttRequestSession)
+            },
         )
     }
 

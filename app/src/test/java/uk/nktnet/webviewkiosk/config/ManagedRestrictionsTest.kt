@@ -2,6 +2,8 @@ package uk.nktnet.webviewkiosk.config
 
 import android.app.Application
 import android.app.Service
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.RestrictionsManager
@@ -16,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -44,6 +47,7 @@ import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
@@ -227,6 +231,87 @@ class ManagedRestrictionsTest {
         BlockingRestrictionsShadow.onRead = { Bundle() }
         runBlocking { store.refresh() }
         assertFalse(settings.isRestricted(key))
+    }
+
+    @Test
+    fun warmLaunchHonoursLockEnabledByAnInFlightManagedRefresh() {
+        checkWarmLaunchLock(enabled = true, refreshBeforeCreation = true)
+    }
+
+    @Test
+    fun firstResumeChecksForNewLockPolicyBeforeTheBroadcastArrives() {
+        checkWarmLaunchLock(enabled = true, refreshBeforeCreation = false)
+    }
+
+    @Test
+    fun warmLaunchDoesNotLockUsingAStaleEnabledValue() {
+        checkWarmLaunchLock(enabled = false, refreshBeforeCreation = true)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkWarmLaunchLock(
+        enabled: Boolean,
+        refreshBeforeCreation: Boolean,
+    ) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        shadowOf(policy)
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        fun settings(lock: Boolean) =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, lock)
+            }
+        BlockingRestrictionsShadow.onRead = { settings(!enabled) }
+        runBlocking { store.refresh() }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            settings(enabled)
+        }
+        if (refreshBeforeCreation) {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            activity.onWindowFocusChanged(true)
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+            }
+            // A delayed refresh may outlast the policy timeout. Keep processing
+            // main-thread work without starting the old lock or admitting content.
+            shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+            assertFalse(activity.launchLockReady)
+            assertFalse(shadowOf(activity).isLockTask)
+            assertNull(ReflectionHelpers.getField<Job?>(activity, "launchLockJob"))
+
+            release.countDown()
+            awaitMainThreadCondition { activity.launchLockReady }
+            assertEquals(enabled, UserSettings(app).lockOnLaunch)
+            assertEquals(enabled, shadowOf(activity).isLockTask)
+            if (enabled) {
+                activity.stopLockTask()
+                activity.onWindowFocusChanged(false)
+                controller.pause().resume()
+                runBlocking { store.awaitCurrent() }
+                activity.onWindowFocusChanged(true)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(activity.launchLockReady)
+                assertFalse(shadowOf(activity).isLockTask)
+            }
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test
