@@ -266,8 +266,7 @@ class DeviceOwnerWorkerTest {
 
         override fun startLockTask() {
             val manager =
-                getSystemService(Context.DEVICE_POLICY_SERVICE)
-                    as DevicePolicyManager
+                getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
             permittedAtStart = manager.isLockTaskPermitted(packageName)
         }
     }
