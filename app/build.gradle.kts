@@ -1,4 +1,6 @@
 import com.android.build.api.variant.HostTestBuilder
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -8,6 +10,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.android.retrofix)
+    alias(libs.plugins.shadow) apply false
 }
 
 val releaseSigningVariables =
@@ -205,6 +208,42 @@ afterEvaluate {
     }
 }
 
+// Resolve each older client separately so version conflict resolution cannot
+// replace it with the current AAR. Only the current AAR contributes a manifest.
+fun legacyDhizuku(
+    platform: String,
+    client: Provider<MinimalExternalModuleDependency>,
+): FileCollection {
+    val classes =
+        configurations.create("dhizuku$platform") {
+            isCanBeConsumed = false
+            isTransitive = false
+            attributes.attribute(
+                ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,
+                "android-classes-jar",
+            )
+        }
+    dependencies.add(classes.name, client)
+    val jar =
+        tasks.register<ShadowJar>("relocateDhizuku$platform") {
+            archiveFileName.set("dhizuku-$platform.jar")
+            destinationDirectory.set(layout.buildDirectory.dir("dhizuku"))
+            configurations.set(listOf(classes))
+            relocate(
+                "com.rosan.dhizuku",
+                "com.rosan.dhizuku.${platform.lowercase()}",
+            ) {
+                // Binder descriptors, provider authorities and intent actions are
+                // part of the server protocol and must keep their original names.
+                skipStringConstants = true
+            }
+        }
+    return files(jar)
+}
+
+val dhizukuLollipop = legacyDhizuku("Lollipop", libs.dhizuku.lollipop)
+val dhizukuMarshmallow = legacyDhizuku("Marshmallow", libs.dhizuku.marshmallow)
+
 dependencies {
     implementation(project(":adblock"))
     implementation(libs.androidx.appcompat)
@@ -233,6 +272,8 @@ dependencies {
     retrofix(libs.android.retrostreams)
     retrofix(libs.android.retrofuture)
     implementation(libs.dhizuku.api)
+    implementation(dhizukuLollipop)
+    implementation(dhizukuMarshmallow)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(libs.hiddenapibypass)

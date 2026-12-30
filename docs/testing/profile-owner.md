@@ -5,8 +5,8 @@ Robolectric runtimes with injected service permission failures and a fake
 Dhizuku transport. Tests exercise the production manager, permission callbacks,
 allowlist edits, feature dependencies, and locking utilities. A separate
 compatibility suite runs on Android 6, 7, 8, and 8.1 runtimes.
-Android 5 gates are exercised against a newer runtime. Those are version-guard
-tests, not Android 5 emulation. The recording activity does not emulate
+The Dhizuku tests also run on Android 5.0 and 5.1 Robolectric runtimes.
+The recording activity does not emulate
 ActivityTaskManager. Provisioning-result tests verify fully
 managed mode selection and cancellation of unsupported work-profile-only flows
 on Android 10, 13, and 17.
@@ -114,9 +114,17 @@ commands on Android 12+, and no setup-state changes on Android 6–11. Before
 Android 6, verify that the provider is disabled and the activation action is
 absent.
 
-`DhizukuVersionCompatibilityTest` covers Android 6 and 9 transport gates,
-permission callbacks, and native-owner priority. Test the real Dhizuku service
-on both versions before claiming device-level compatibility.
+`DhizukuVersionCompatibilityTest` covers shared ownership, permission callbacks
+and native-owner priority on SDKs 21, 22, 23, 24 and 28. `DhizukuBridgeTest`
+exercises the packaged clients on SDKs 21–24 with a simulated provider and
+Binder server. It checks the client version, permission intent and result,
+policy forwarding and Lock Task listener support.
+
+Install the same optimised APK on each Android version in the
+[Dhizuku setup table](../content/docs/activation/dhizuku.mdx). Test both
+permission on launch and the manual request. Confirm polling on SDKs 21–22
+and listener registration on SDK 23+ with a server that supports it.
+Check that server restarts and permission revocation leave polling active.
 
 The real-device Shizuku matrix must not be reported as passed without running it.
 

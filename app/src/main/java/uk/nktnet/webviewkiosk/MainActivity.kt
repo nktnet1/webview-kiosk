@@ -770,10 +770,7 @@ open class MainActivity : AppCompatActivity() {
                 ownerReadyForLock = true
                 startPendingLaunchLockIfFocused()
                 val mode =
-                    if (
-                        initialMode == DeviceOwnerMode.None &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                    ) {
+                    if (initialMode == DeviceOwnerMode.None) {
                         DeviceOwnerManager.initWithDhizukuRetry(applicationContext)
                     } else {
                         initialMode

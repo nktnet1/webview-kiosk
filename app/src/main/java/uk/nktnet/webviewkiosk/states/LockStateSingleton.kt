@@ -28,7 +28,7 @@ object LockStateSingleton {
     private lateinit var activityManager: ActivityManager
     private var callbackGeneration = 0L
 
-    // Dhizuku requires API 23+. Do not load its listener on Android 5.x.
+    // The Android 5.x Dhizuku client only supports polling.
     private val dhizukuMonitor by lazy {
         DhizukuLockTaskModeMonitor(onChanged = ::onLockTaskModeChanged)
     }

@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -19,14 +18,20 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
-import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 
 /** Exercises production version gates with a fake Dhizuku transport. */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P],
+    sdk =
+        [
+            Build.VERSION_CODES.LOLLIPOP,
+            Build.VERSION_CODES.LOLLIPOP_MR1,
+            Build.VERSION_CODES.M,
+            Build.VERSION_CODES.N,
+            Build.VERSION_CODES.P,
+        ],
     shadows = [LockTaskAuthorityShadow::class],
 )
 class DhizukuVersionCompatibilityTest {
@@ -52,7 +57,7 @@ class DhizukuVersionCompatibilityTest {
     }
 
     @Test
-    fun sharedDeviceOwnerWorksFromAndroid6AndPreservesFeatureGates() {
+    fun sharedDeviceOwnerPreservesFeatureGates() {
         connect()
         assertEquals(DeviceOwnerMode.Dhizuku, DeviceOwnerManager.status.value.mode)
         assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
@@ -66,14 +71,14 @@ class DhizukuVersionCompatibilityTest {
     }
 
     @Test
-    fun permissionCanBeRequestedOnAndroid6() {
+    fun permissionCanBeRequestedAndRechecked() {
         bridge.granted = false
         connect()
         var approved = 0
         DeviceOwnerManager.requestDhizukuPermission(app, onGranted = { approved++ })
         assertEquals(1, bridge.requests)
         bridge.granted = true
-        bridge.listener!!.onRequestPermission(PackageManager.PERMISSION_GRANTED)
+        bridge.listener!!(PackageManager.PERMISSION_GRANTED)
         assertEquals(1, approved)
         assertTrue(DeviceOwnerManager.hasOwnerPermission(app))
     }
@@ -95,34 +100,17 @@ class DhizukuVersionCompatibilityTest {
     }
 
     @Test
-    @Config(sdk = [Build.VERSION_CODES.M])
-    fun platformBridgeDoesNotNeedHiddenApiBypassOnAndroid6() {
-        // No configured owner is an expected, clean false from the real API.
-        assertFalse(original.init(app))
-    }
-
-    @Test
-    @Config(sdk = [Build.VERSION_CODES.P])
-    fun android5StillCannotUseDhizuku() {
-        val sdk = Build.VERSION.SDK_INT
-        try {
-            ReflectionHelpers.setStaticField(
-                Build.VERSION::class.java,
-                "SDK_INT",
+    @Config(
+        sdk =
+            [
                 Build.VERSION_CODES.LOLLIPOP,
-            )
-            bridge.available = true
-            bridge.initializations = 0
-            DeviceOwnerManager.initBlocking(app)
-            assertEquals(DeviceOwnerMode.None, DeviceOwnerManager.status.value.mode)
-            assertEquals(0, bridge.initializations)
-        } finally {
-            ReflectionHelpers.setStaticField(
-                Build.VERSION::class.java,
-                "SDK_INT",
-                sdk,
-            )
-        }
+                Build.VERSION_CODES.LOLLIPOP_MR1,
+                Build.VERSION_CODES.M,
+                Build.VERSION_CODES.N,
+            ],
+    )
+    fun platformBridgeHandlesMissingOwnerBeforeHiddenApiRestrictions() {
+        assertFalse(original.init(app))
     }
 
     private fun connect() {
@@ -140,7 +128,7 @@ class DhizukuVersionCompatibilityTest {
         var granted = true
         var initializations = 0
         var requests = 0
-        var listener: DhizukuRequestPermissionListener? = null
+        var listener: ((Int) -> Unit)? = null
 
         override fun init(context: Context): Boolean {
             initializations++
@@ -151,7 +139,7 @@ class DhizukuVersionCompatibilityTest {
 
         override fun permissionGranted() = granted
 
-        override fun requestPermission(listener: DhizukuRequestPermissionListener) {
+        override fun requestPermission(listener: (Int) -> Unit) {
             requests++
             this.listener = listener
         }
