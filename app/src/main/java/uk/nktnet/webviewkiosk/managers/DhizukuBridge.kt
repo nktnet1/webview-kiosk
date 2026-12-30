@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.managers
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.app.admin.IDevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.os.IBinder
@@ -67,7 +68,8 @@ internal sealed class DhizukuBridge : DeviceOwnerManager.SharedOwnerBridge {
     private object Lollipop : DhizukuBridge() {
         override fun init(context: Context) = LollipopApi.init(context)
 
-        override fun ownerComponent() = LollipopApi.getOwnerComponent()
+        override fun ownerComponent(): ComponentName =
+            LollipopApi.getOwnerComponent()
 
         override fun permissionGranted() = LollipopApi.isPermissionGranted()
 
@@ -80,17 +82,14 @@ internal sealed class DhizukuBridge : DeviceOwnerManager.SharedOwnerBridge {
             )
 
         override fun wrapBinder(binder: IBinder): IBinder =
-            if (binder is LollipopBinder) {
-                binder
-            } else {
-                LollipopApi.binderWrapper(binder)
-            }
+            binder as? LollipopBinder ?: LollipopApi.binderWrapper(binder)
     }
 
     private object Marshmallow : DhizukuBridge() {
         override fun init(context: Context) = MarshmallowApi.init(context)
 
-        override fun ownerComponent() = MarshmallowApi.getOwnerComponent()
+        override fun ownerComponent(): ComponentName =
+            MarshmallowApi.getOwnerComponent()
 
         override fun permissionGranted() = MarshmallowApi.isPermissionGranted()
 
@@ -103,11 +102,7 @@ internal sealed class DhizukuBridge : DeviceOwnerManager.SharedOwnerBridge {
             )
 
         override fun wrapBinder(binder: IBinder): IBinder =
-            if (binder is MarshmallowBinder) {
-                binder
-            } else {
-                MarshmallowApi.binderWrapper(binder)
-            }
+            binder as? MarshmallowBinder ?: MarshmallowApi.binderWrapper(binder)
 
         override fun lockTaskListener(
             onChanged: (Boolean) -> Unit,
@@ -127,16 +122,13 @@ internal sealed class DhizukuBridge : DeviceOwnerManager.SharedOwnerBridge {
     private object NougatAndLater : DhizukuBridge() {
         override fun init(context: Context): Boolean {
             // Non-SDK restrictions only apply from Android 9.
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                    !HiddenApiBypass.setHiddenApiExemptions("")
-            ) {
-                return false
-            }
-            return Dhizuku.init(context)
+            val hiddenApisAvailable =
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+                    HiddenApiBypass.setHiddenApiExemptions("")
+            return hiddenApisAvailable && Dhizuku.init(context)
         }
 
-        override fun ownerComponent() = Dhizuku.getOwnerComponent()
+        override fun ownerComponent(): ComponentName = Dhizuku.getOwnerComponent()
 
         override fun permissionGranted() = Dhizuku.isPermissionGranted()
 
@@ -149,11 +141,7 @@ internal sealed class DhizukuBridge : DeviceOwnerManager.SharedOwnerBridge {
             )
 
         override fun wrapBinder(binder: IBinder): IBinder =
-            if (binder is DhizukuBinderWrapper) {
-                binder
-            } else {
-                Dhizuku.binderWrapper(binder)
-            }
+            binder as? DhizukuBinderWrapper ?: Dhizuku.binderWrapper(binder)
 
         override fun lockTaskListener(
             onChanged: (Boolean) -> Unit,

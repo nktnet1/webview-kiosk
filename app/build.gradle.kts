@@ -212,7 +212,7 @@ afterEvaluate {
 // replace it with the current AAR. Only the current AAR contributes a manifest.
 fun legacyDhizuku(
     platform: String,
-    client: Provider<MinimalExternalModuleDependency>,
+    clientVersion: Provider<String>,
 ): FileCollection {
     val classes =
         configurations.create("dhizuku$platform") {
@@ -223,9 +223,15 @@ fun legacyDhizuku(
                 "android-classes-jar",
             )
         }
-    dependencies.add(classes.name, client)
+    dependencies {
+        classes(libs.dhizuku.api) {
+            version { strictly(clientVersion.get()) }
+        }
+    }
     val jar =
         tasks.register<ShadowJar>("relocateDhizuku$platform") {
+            group = "build"
+            description = "Relocate the Dhizuku client for Android $platform."
             archiveFileName.set("dhizuku-$platform.jar")
             destinationDirectory.set(layout.buildDirectory.dir("dhizuku"))
             configurations.set(listOf(classes))
@@ -241,8 +247,9 @@ fun legacyDhizuku(
     return files(jar)
 }
 
-val dhizukuLollipop = legacyDhizuku("Lollipop", libs.dhizuku.lollipop)
-val dhizukuMarshmallow = legacyDhizuku("Marshmallow", libs.dhizuku.marshmallow)
+val dhizukuLollipop = legacyDhizuku("Lollipop", libs.versions.dhizukuLollipop)
+val dhizukuMarshmallow =
+    legacyDhizuku("Marshmallow", libs.versions.dhizukuMarshmallow)
 
 dependencies {
     implementation(project(":adblock"))
