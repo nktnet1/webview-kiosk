@@ -15,6 +15,7 @@ import com.rosan.dhizuku.aidl.IDhizukuClient
 import com.rosan.dhizuku.aidl.IDhizukuLockTaskModeListener
 import com.rosan.dhizuku.aidl.IDhizukuRequestPermissionListener
 import com.rosan.dhizuku.shared.DhizukuVariables
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,6 +53,11 @@ class DhizukuBridgeTest {
         )
     private val resolver = Shadow.extract<DhizukuResolver>(app.contentResolver)
     private val bridge = DhizukuBridge.current
+
+    @After
+    fun disconnect() {
+        resolver.disconnect()
+    }
 
     @Test
     fun selectedClientUsesTheServerProtocolForPermissionsAndPolicyCalls() {
@@ -127,9 +133,15 @@ class DhizukuBridgeTest {
 @Implements(ContentResolver::class)
 class DhizukuResolver : ShadowContentResolver() {
     lateinit var client: IBinder
-    var granted = false
+    @Volatile var granted = false
     var forwarded: IBinder? = null
     var lockTask: IBinder? = null
+    @Volatile private var connected = true
+
+    // The client caches a live Binder across tests using the same SDK sandbox.
+    fun disconnect() {
+        connected = false
+    }
 
     @Implementation
     override fun call(
@@ -153,6 +165,8 @@ class DhizukuResolver : ShadowContentResolver() {
                 // Force a proxy even though the server is in the test process.
                 attachInterface(null, "com.rosan.dhizuku.aidl.IDhizuku")
             }
+
+            override fun pingBinder() = connected
 
             override fun onTransact(
                 code: Int,

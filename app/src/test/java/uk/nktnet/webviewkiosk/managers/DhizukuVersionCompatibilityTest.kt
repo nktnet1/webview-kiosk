@@ -19,6 +19,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 
 /** Exercises production version gates with a fake Dhizuku transport. */
@@ -54,6 +55,15 @@ class DhizukuVersionCompatibilityTest {
     fun tearDown() {
         DeviceOwnerManager.sharedOwnerBridge = original
         DeviceOwnerManager.status.value = DeviceOwnerManager.Status()
+    }
+
+    @Test
+    fun launchWithoutDhizukuDoesNotWaitForTheConnectionTimer() {
+        // Leave the paused main looper's clock unchanged throughout discovery.
+        bridge.initializations = 0
+        val mode = awaitMainThreadResult { DeviceOwnerManager.initForLaunch(app) }
+        assertEquals(DeviceOwnerMode.None, mode)
+        assertEquals(1, bridge.initializations)
     }
 
     @Test

@@ -824,7 +824,7 @@ open class MainActivity : AppCompatActivity() {
     private suspend fun prepareOwnerForHost(): DeviceOwnerMode {
         while (true) {
             try {
-                val mode = DeviceOwnerManager.init(applicationContext)
+                val mode = DeviceOwnerManager.initForLaunch(applicationContext)
                 DeviceOwnerManager.withPolicy {
                     if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
                         setupLockTaskPackage(applicationContext)

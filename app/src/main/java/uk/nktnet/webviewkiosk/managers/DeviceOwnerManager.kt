@@ -112,6 +112,24 @@ object DeviceOwnerManager {
         status.value.mode
     }
 
+    /** A settling Dhizuku connection can still allowlist the kiosk before launch. */
+    internal suspend fun initForLaunch(context: Context): DeviceOwnerMode {
+        val [mode, connectedAt] =
+            withPolicy {
+                initBlocking(context.applicationContext)
+                status.value.mode to dhizukuBinderAvailableSince
+            }
+        if (mode != DeviceOwnerMode.None || connectedAt == 0L) {
+            return mode
+        }
+
+        // Release the policy lock while waiting, then recheck live ownership.
+        // Starting Lock Task too early can trigger screen pinning instead.
+        val readyAt = connectedAt + DHIZUKU_SETTLE_TIME_MS
+        delay((readyAt - SystemClock.elapsedRealtime()).milliseconds)
+        return init(context)
+    }
+
     @WorkerThread
     @Synchronized
     internal fun initBlocking(context: Context) {

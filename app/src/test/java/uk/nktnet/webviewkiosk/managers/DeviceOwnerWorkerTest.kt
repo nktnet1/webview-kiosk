@@ -197,6 +197,55 @@ class DeviceOwnerWorkerTest {
     }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun launchLockWaitsForAnAlreadyGrantedDhizukuOwner() {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager =
+            app.getSystemService(Context.DEVICE_POLICY_SERVICE)
+                as DevicePolicyManager
+        val owner = ComponentName("external.dpc", "external.dpc.Admin")
+        shadowOf(manager).setDeviceOwner(owner)
+        UserSettings(app).lockOnLaunch = true
+        val original = DeviceOwnerManager.sharedOwnerBridge
+        DeviceOwnerManager.sharedOwnerBridge =
+            object : DeviceOwnerManager.SharedOwnerBridge by original {
+                override fun init(context: Context) = true
+
+                override fun policyManager(context: Context) = manager
+
+                override fun permissionGranted() = true
+
+                override fun ownerComponent() = owner
+            }
+        val controller = Robolectric.buildActivity(LaunchLockActivity::class.java)
+        try {
+            controller.create().start().resume()
+            val activity = controller.get()
+            activity.onWindowFocusChanged(true)
+            awaitMainThreadCondition {
+                shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+                activity.permittedAtStart != null
+            }
+            assertEquals(true, activity.permittedAtStart)
+        } finally {
+            controller.pause().stop().destroy()
+            DeviceOwnerManager.sharedOwnerBridge = original
+        }
+    }
+
+    class LaunchLockActivity : MainActivity() {
+        var permittedAtStart: Boolean? = null
+
+        override fun startLockTask() {
+            val manager =
+                getSystemService(Context.DEVICE_POLICY_SERVICE)
+                    as DevicePolicyManager
+            permittedAtStart = manager.isLockTaskPermitted(packageName)
+        }
+    }
+
+    @Test
     fun android6AuthenticatedUnlockOutlivesTheWaitingEffect() {
         withAuthenticatedUnlockWaiting(revokeApproval = false)
     }
