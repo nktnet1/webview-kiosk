@@ -1074,16 +1074,22 @@ open class MainActivity : AppCompatActivity() {
                     delay(1.seconds)
                 }
             }
-            // Interrupted attempts and an enforced launch lock must never
-            // silently admit web content. Keep ordinary pinning failures
-            // recoverable from local settings as before.
-            if (
-                interruptedByRefresh ||
-                    (pendingLockOnLaunch &&
-                        userSettings.isRestricted(
-                            UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH,
-                        ))
-            ) {
+            // A reused Android 6 kiosk task has consumed its original launch.
+            // The forwarded lock can run during a refresh, but deciding whether
+            // a failed lock may admit web content needs the current policy.
+            if (!restrictions.isCurrent) {
+                awaitLaunchSettings(restrictions)
+                if (!canStartLaunchLock()) {
+                    return@launch
+                }
+            }
+            val managedLock =
+                restrictions
+                    .snapshot()
+                    .getBoolean(
+                        UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH,
+                    )
+            if (interruptedByRefresh || managedLock) {
                 ownerReadyForLock = false
                 ownerPreparationIssue = OwnerPreparationIssue.FAILED
             } else {

@@ -1570,22 +1570,15 @@ fun createCustomWebview(
                                     if (isRedirect != true) {
                                         systemSettings.history.onLoadStarted()
                                     }
-                                    navigation.mainFrameNavigation(
-                                        requestUrl,
-                                        isRedirect,
-                                    )
+                                    val startsDocument =
+                                        navigation.mainFrameNavigation(
+                                            requestUrl,
+                                            isRedirect,
+                                            currentUrl = view?.url,
+                                            hasFrameMetadata = method != null,
+                                        )
                                     clearPdfNavigation()
-                                    // Without frame metadata, onPageStarted is
-                                    // responsible for progress and retry state.
-                                    // Fragment-only changes do not load a document.
-                                    val currentUrl = view?.url
-                                    if (
-                                        method != null &&
-                                            (currentUrl == null ||
-                                                requestUrl == currentUrl ||
-                                                requestUrl.substringBefore('#') !=
-                                                    currentUrl.substringBefore('#'))
-                                    ) {
+                                    if (startsDocument) {
                                         config.onNavigationStarted(requestUrl)
                                         startLoadingProgress()
                                     }

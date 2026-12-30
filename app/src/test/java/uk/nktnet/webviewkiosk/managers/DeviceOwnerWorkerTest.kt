@@ -48,6 +48,8 @@ import uk.nktnet.webviewkiosk.Android6KioskActivity
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
+import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -714,6 +716,79 @@ class DeviceOwnerWorkerTest {
         checkExhaustedLaunchRetries(managed = true)
     }
 
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    fun reusedAndroid6KioskChecksCurrentPolicyAfterForwardedLockFails() {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.getSystemService(DevicePolicyManager::class.java))
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        val controller =
+            Robolectric.buildActivity(Android6KioskActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                activity.launchLockReady &&
+                    ReflectionHelpers.getField(activity, "ownerReadyForLock")
+            }
+            assertFalse(shadowOf(activity).isLockTask)
+            controller.pause()
+            controller.newIntent(
+                Intent(app, Android6KioskActivity::class.java).apply {
+                    putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, true)
+                },
+            )
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle().apply {
+                    putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, true)
+                }
+            }
+            val queries = AtomicInteger()
+            BlockingOwnerShadow.onQuery = {
+                queries.incrementAndGet()
+                error("Owner service unavailable")
+            }
+            controller.resume()
+            // Explicit requests still run while the resume refresh is pending.
+            awaitMainThreadCondition {
+                shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+                queries.get() == 3
+            }
+            assertFalse(activity.launchLockReady)
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Job?>(activity, "launchLockJob")
+                    ?.isCompleted == true
+            }
+            assertFalse(shadowOf(activity).isLockTask)
+            assertFalse(activity.launchLockReady)
+            assertEquals(
+                MainActivity.OwnerPreparationIssue.FAILED,
+                activity.ownerPreparationIssue,
+            )
+            BlockingOwnerShadow.onQuery = null
+            activity.retryOwnerPreparation()
+            awaitMainThreadCondition { activity.launchLockReady }
+            assertTrue(shadowOf(activity).isLockTask)
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
+            BlockingRestrictionsShadow.onRead = null
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun checkExhaustedLaunchRetries(managed: Boolean) {
         WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
@@ -803,7 +878,7 @@ class DeviceOwnerWorkerTest {
         val second = Robolectric.buildActivity(HomeActivity::class.java).create()
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField<Boolean>(activity, "ownerReadyForLock") &&
+                ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
                     ManagedRestrictions.get(app).isCurrent
             }
             BlockingOwnerShadow.onQuery = {
@@ -918,7 +993,7 @@ class DeviceOwnerWorkerTest {
         val release = CountDownLatch(1)
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField<Boolean>(activity, "ownerReadyForLock") &&
+                ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
                     ManagedRestrictions.get(app).isCurrent
             }
             BlockingOwnerShadow.onQuery = {
