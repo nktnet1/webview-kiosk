@@ -4,16 +4,25 @@ description: Share an activated owner's permissions with the kiosk.
 ---
 
 Use [Dhizuku](https://github.com/iamr0s/Dhizuku) when several apps need to share
-an existing owner's permissions. Requires Android 6+ with both apps installed
-in the same Android user.
+an existing owner's permissions. Install both apps in the same Android user.
 
-Follow the steps below:
+The same {APP_NAME} APK works on Android 5.0 and later. It selects the Dhizuku
+client automatically. Choose a compatible release of the separate Dhizuku app.
+
+| Android | Dhizuku app example | Client API in {APP_NAME} |
+| --- | --- | --- |
+| 5.0–5.1 (SDK 21–22) | [2.10.1](https://github.com/iamr0s/Dhizuku/releases/tag/v2.10.1) | 2.5.3 |
+| 6.0 (SDK 23) | [2.13.1](https://github.com/iamr0s/Dhizuku/releases/tag/v2.13.1) | 2.8.0 |
+| 7.0+ (SDK 24+) | [2.14.0](https://github.com/iamr0s/Dhizuku/releases/tag/v2.14.0) | 2.9.0 |
+
+On Android 5.x the kiosk polls for lock changes. Android cannot distinguish
+screen pinning from Lock Task through the public state API on those versions.
 
 <Steps>
 
 <Step>
 
-Install Dhizuku in the same user as {APP_NAME}.
+Install the Dhizuku app for your Android version.
 
 </Step>
 

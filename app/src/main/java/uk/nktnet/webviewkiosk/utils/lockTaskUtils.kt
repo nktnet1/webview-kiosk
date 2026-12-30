@@ -72,10 +72,15 @@ private fun canUseLockActivity(
 private suspend fun <T> prepareLockTaskPolicy(
     activity: Activity,
     @StringRes failureMessage: Int,
+    request: DeviceOwnerManager.LockTaskRequest? = null,
     action: () -> T,
 ): T? =
     try {
-        DeviceOwnerManager.withPolicy(action)
+        if (request != null) {
+            DeviceOwnerManager.withLockTaskOwner(activity, request, action)
+        } else {
+            DeviceOwnerManager.withPolicy(action)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -286,10 +291,12 @@ private suspend fun prepareAndroid6LockTask(
 }
 
 // canDispatch may run on the policy worker. canUseActivity is evaluated on the UI.
-suspend fun tryLockTask(
+internal suspend fun tryLockTask(
     activity: Activity?,
     canDispatch: () -> Boolean = { true },
     canUseActivity: () -> Boolean = { true },
+    request: DeviceOwnerManager.LockTaskRequest =
+        DeviceOwnerManager.LockTaskRequest(),
 ): Boolean {
     val caller = currentCoroutineContext()
     val canProceed = {
@@ -306,11 +313,14 @@ suspend fun tryLockTask(
     // External DPC allowlisting works without shared owner permission. If this
     // app manages the policy, do not silently pin after an allowlisting failure.
     val permitted =
-        prepareLockTaskPolicy(activity, R.string.ui_failed_to_lock_value) {
+        prepareLockTaskPolicy(
+            activity,
+            R.string.ui_failed_to_lock_value,
+            request = request,
+        ) {
             if (!canProceed()) {
                 return@prepareLockTaskPolicy false
             }
-            DeviceOwnerManager.initBlocking(activity.applicationContext)
             val capabilities = DeviceOwnerManager.getCapabilities(activity)
             val platformDpm =
                 activity.getSystemService(Context.DEVICE_POLICY_SERVICE)
@@ -326,6 +336,11 @@ suspend fun tryLockTask(
                     // A native or shared device owner with an unreadable policy
                     // must not fall back to ordinary screen pinning.
                     platformDpm.isLockTaskPermitted(activity.packageName)
+                // Dhizuku can disappear between launch retries or during the
+                // capability check. An existing platform allowlist still works.
+                status.mode == DeviceOwnerMode.None &&
+                    request.sawDhizuku &&
+                    !platformDpm.isLockTaskPermitted(activity.packageName) -> null
                 else -> true
             }
         } ?: return false

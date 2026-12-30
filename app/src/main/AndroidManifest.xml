@@ -39,6 +39,13 @@
         android:maxSdkVersion="28"
     />
     <uses-permission android:name="com.rosan.dhizuku.permission.API" />
+    <!-- The kiosk only uses Dhizuku's general owner permission. -->
+    <uses-permission
+        android:name="com.rosan.dhizuku.permission.BUGREPORT"
+        tools:node="remove" />
+    <uses-permission
+        android:name="com.rosan.dhizuku.permission.SECURITY_LOG"
+        tools:node="remove" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <application

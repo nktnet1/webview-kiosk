@@ -57,6 +57,9 @@ gradle.beforeProject { project ->
                     'debugRuntimeClasspath',
                     'debugUnitTestCompileClasspath',
                     'debugUnitTestRuntimeClasspath',
+                    // These AARs are resolved separately before relocation.
+                    'dhizukuLollipop',
+                    'dhizukuMarshmallow',
                     // The API 21-23 suite has its own Robolectric 4.15.1 classpath.
                     'legacyRobolectricRuntimeClasspath',
                     // AGP supplies lint through this separate configuration.

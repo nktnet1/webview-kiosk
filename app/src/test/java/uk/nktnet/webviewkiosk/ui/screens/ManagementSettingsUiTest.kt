@@ -1,10 +1,13 @@
 package uk.nktnet.webviewkiosk.ui.screens
 
+import android.app.admin.DevicePolicyManager
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.RestrictionsManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
 import android.os.Binder
 import android.os.Build
@@ -32,6 +35,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.navigation.NavController
+import com.rosan.dhizuku.aidl.IDhizukuRequestPermissionListener
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +58,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
@@ -59,6 +66,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.activation.ActivationResult
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.data.ManagementCapabilities
 import uk.nktnet.webviewkiosk.config.data.ManagementOwner
@@ -66,6 +74,7 @@ import uk.nktnet.webviewkiosk.config.data.ManagementUserType
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
+import uk.nktnet.webviewkiosk.managers.DhizukuResolver
 import uk.nktnet.webviewkiosk.ui.components.setting.ManagementStatusCard
 import uk.nktnet.webviewkiosk.ui.components.setting.ShizukuActivationSection
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.owner.locktaskfeature.LockTaskFeatureBlockActivityStartInTaskSetting
@@ -456,6 +465,94 @@ class ManagementSettingsUiTest {
     }
 
     @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.LOLLIPOP_MR1],
+        shadows = [DhizukuResolver::class],
+    )
+    fun lollipopDevicePoliciesTracksDhizukuPermission() {
+        val app = RuntimeEnvironment.getApplication()
+        val dpm =
+            app.getSystemService(Context.DEVICE_POLICY_SERVICE)
+                as DevicePolicyManager
+        val owner =
+            ComponentName(
+                "com.rosan.dhizuku",
+                "com.rosan.dhizuku.server.DhizukuDAReceiver",
+            )
+        val server = Shadow.extract<DhizukuResolver>(app.contentResolver)
+        val original = DeviceOwnerManager.sharedOwnerBridge
+        // Exercise the real client and permission callback. Robolectric supplies
+        // a local policy manager in place of the system service Binder.
+        DeviceOwnerManager.sharedOwnerBridge =
+            object : DeviceOwnerManager.SharedOwnerBridge by original {
+                override fun policyManager(context: Context) = dpm
+            }
+        try {
+            val navigation = NavController(controller.get())
+            render { SettingsDeviceOwnerScreen(navigation) }
+            assertText(message(R.string.ui_dhizuku))
+            assertText(message(R.string.ui_request_permission_on_launch))
+            assertNoText(message(R.string.ui_activate_with_shizuku))
+            assertNoText(message(R.string.ui_request_dhizuku_permission))
+            assertNoText(message(R.string.ui_open_dhizuku))
+
+            shadowOf(dpm).setDeviceOwner(owner)
+            awaitPolicyText(R.string.ui_request_dhizuku_permission)
+            assertText(message(R.string.ui_open_dhizuku))
+            assertText(message(R.string.ui_lock_task_dhizuku_permission_required))
+            click(message(R.string.ui_request_dhizuku_permission))
+            awaitPolicyChange { shadowOf(app).peekNextStartedActivity() != null }
+            val intent = shadowOf(app).nextStartedActivity
+            assertEquals(owner.packageName, intent.`package`)
+            val callback = intent.extras!!.getBinder("request_permission_binder")
+            server.granted = true
+            IDhizukuRequestPermissionListener.Stub.asInterface(callback)
+                .onRequestPermission(PackageManager.PERMISSION_GRANTED)
+
+            awaitPolicyText(R.string.ui_management_lock_task_available)
+            assertText(message(R.string.about_app_device_owner))
+            assertText(message(R.string.ui_open_dhizuku))
+            assertNoText(message(R.string.ui_request_dhizuku_permission))
+            assertNoText(message(R.string.ui_deactivate_device_owner))
+
+            server.granted = false
+            awaitPolicyText(R.string.ui_request_dhizuku_permission)
+            assertText(message(R.string.ui_lock_task_dhizuku_permission_required))
+            assertNoText(message(R.string.ui_management_lock_task_available))
+
+            openField(message(R.string.ui_request_permission_on_launch))
+            click(message(R.string.ui_info))
+            assertText(
+                controller
+                    .get()
+                    .getString(
+                        R.string.setting_info_dhizuku_request_permission_on_launch,
+                        message(R.string.app_name),
+                    ),
+            )
+        } finally {
+            view.disposeComposition()
+            server.disconnect()
+            DeviceOwnerManager.sharedOwnerBridge = original
+            DeviceOwnerManager.status.value = DeviceOwnerManager.Status()
+        }
+    }
+
+    private fun awaitPolicyText(id: Int) {
+        val expected = message(id)
+        awaitPolicyChange { nodes().any { expected in text(it) } }
+    }
+
+    private fun awaitPolicyChange(condition: () -> Boolean) {
+        // Advance the screen's discovery retries and periodic permission checks.
+        awaitMainThreadCondition {
+            shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+            frames()
+            condition()
+        }
+    }
+
+    @Test
     fun cardSeparatesOwnerSourceAndScopeForNativeAndDhizukuModes() {
         for ([mode, owner] in
             listOf(
@@ -728,7 +825,9 @@ class ManagementSettingsUiTest {
     private fun click(label: String) {
         fun findButton() =
             nodes(merged = true).firstOrNull {
-                label in text(it) &&
+                val descriptions =
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)
+                (label in text(it) || label in descriptions.orEmpty()) &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
         // Dialog roots can attach on a later frame under CI load. Advance the

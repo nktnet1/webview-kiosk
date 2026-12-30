@@ -197,6 +197,131 @@ class DeviceOwnerWorkerTest {
     }
 
     @Test
+    fun cancelledOwnerDiscoveryCannotStartAPolicyAction() {
+        val app = RuntimeEnvironment.getApplication()
+        val ran = AtomicBoolean(false)
+        BlockingOwnerShadow.onQuery = { scope.cancel() }
+        val job = scope.launch {
+            DeviceOwnerManager.withLockTaskOwner(app) { ran.set(true) }
+        }
+        awaitMainThreadCondition { job.isCompleted }
+        assertTrue(job.isCancelled)
+        assertFalse(ran.get())
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun launchLockWaitsForAnAlreadyGrantedDhizukuOwner() {
+        checkDhizukuLaunchLock { true }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun launchLockWaitsIfDhizukuAppearsAfterInitialDiscovery() {
+        checkDhizukuLaunchLock { check -> check > 1 }
+    }
+
+    @Test
+    @Config(
+        sdk =
+            [
+                Build.VERSION_CODES.LOLLIPOP,
+                Build.VERSION_CODES.M,
+                Build.VERSION_CODES.N,
+                Build.VERSION_CODES.P,
+            ],
+    )
+    fun launchLockWaitsForDhizukuAfterDisconnectDuringHostPreparation() {
+        // The first lookup sees the service. It disappears while the host is
+        // waiting and returns after the first launch lock attempt.
+        checkDhizukuLaunchLock { check -> check == 1 || check >= 5 }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun launchLockRetriesDoNotPinAfterLosingALateDhizukuConnection() {
+        // Discovery and the lock request both see a late connection. The
+        // service then stays down through the remaining launch retries.
+        checkDhizukuLaunchLock(expectedPermission = null) { check -> check in 2..3 }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun launchLockStillAllowsPinningWhenDhizukuWasNeverAvailable() {
+        checkDhizukuLaunchLock(expectedPermission = false) { false }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun launchLockHonoursPlatformAllowlistingAfterDhizukuDisconnects() {
+        checkDhizukuLaunchLock(allowlisted = true) { check -> check == 1 }
+    }
+
+    private fun checkDhizukuLaunchLock(
+        expectedPermission: Boolean? = true,
+        allowlisted: Boolean = false,
+        available: (Int) -> Boolean,
+    ) {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager =
+            app.getSystemService(Context.DEVICE_POLICY_SERVICE)
+                as DevicePolicyManager
+        val owner = ComponentName("external.dpc", "external.dpc.Admin")
+        shadowOf(manager).setDeviceOwner(owner)
+        if (allowlisted) {
+            manager.setLockTaskPackages(owner, arrayOf(app.packageName))
+        }
+        UserSettings(app).lockOnLaunch = true
+        val original = DeviceOwnerManager.sharedOwnerBridge
+        DeviceOwnerManager.sharedOwnerBridge =
+            object : DeviceOwnerManager.SharedOwnerBridge by original {
+                private var checks = 0
+
+                override fun init(context: Context): Boolean {
+                    checks++
+                    return available(checks)
+                }
+
+                override fun policyManager(context: Context) = manager
+
+                override fun permissionGranted() = true
+
+                override fun ownerComponent() = owner
+            }
+        val controller = Robolectric.buildActivity(LaunchLockActivity::class.java)
+        try {
+            controller.create().start().resume()
+            val activity = controller.get()
+            activity.onWindowFocusChanged(true)
+            awaitMainThreadCondition {
+                shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+                ReflectionHelpers.getField<Job?>(activity, "launchLockJob")
+                    ?.isCompleted == true
+            }
+            assertEquals(expectedPermission, activity.permittedAtStart)
+            if (expectedPermission == null) {
+                // A separate manual request can still use ordinary pinning.
+                assertTrue(awaitMainThreadResult { tryLockTask(activity) })
+                assertEquals(false, activity.permittedAtStart)
+            }
+        } finally {
+            controller.pause().stop().destroy()
+            DeviceOwnerManager.sharedOwnerBridge = original
+        }
+    }
+
+    class LaunchLockActivity : MainActivity() {
+        var permittedAtStart: Boolean? = null
+
+        override fun startLockTask() {
+            val manager =
+                getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            permittedAtStart = manager.isLockTaskPermitted(packageName)
+        }
+    }
+
+    @Test
     fun android6AuthenticatedUnlockOutlivesTheWaitingEffect() {
         withAuthenticatedUnlockWaiting(revokeApproval = false)
     }

@@ -1,13 +1,13 @@
 package uk.nktnet.webviewkiosk.states
 
 import android.os.Build
-import com.rosan.dhizuku.api.DhizukuLockTaskModeListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import uk.nktnet.webviewkiosk.managers.DhizukuBridge
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -16,14 +16,16 @@ class DhizukuLockTaskModeMonitorTest {
     private val events = mutableListOf<Boolean>()
     private var now = 0L
     private val monitor =
-        DhizukuLockTaskModeMonitor(registry, { now }) { events.add(it) }
+        DhizukuLockTaskModeMonitor(registry::createListener, { now }) {
+            events.add(it)
+        }
 
     @Test
     fun callbacksAreForwardedAndPeriodicRegistrationIsIdempotent() {
         monitor.refresh(allowed = true)
         val listener = registry.listener!!
-        listener.onLockTaskModeChanged(true, "other.package")
-        listener.onLockTaskModeChanged(false, null)
+        listener(true)
+        listener(false)
         assertEquals(listOf(true, false), events)
 
         now = 9999L
@@ -43,13 +45,13 @@ class DhizukuLockTaskModeMonitorTest {
         val oldListener = registry.listener!!
         monitor.refresh(allowed = false)
         assertEquals(1, registry.removeCalls)
-        oldListener.onLockTaskModeChanged(true, "other.package")
+        oldListener(true)
         assertEquals(emptyList<Boolean>(), events)
 
         now = 1000L
         monitor.refresh(allowed = true)
         assertEquals(2, registry.addCalls)
-        oldListener.onLockTaskModeChanged(true, "other.package")
+        oldListener(true)
         assertEquals(listOf(true), events)
     }
 
@@ -67,7 +69,7 @@ class DhizukuLockTaskModeMonitorTest {
         now = 60_000L
         monitor.refresh(allowed = true)
         assertEquals(2, registry.addCalls)
-        registry.listener!!.onLockTaskModeChanged(true, "other.package")
+        registry.listener!!(true)
         assertEquals(listOf(true), events)
     }
 
@@ -89,29 +91,30 @@ class DhizukuLockTaskModeMonitorTest {
         val listener = registry.listener!!
         registry.removeError = IllegalStateException("server disconnected")
         monitor.refresh(allowed = false)
-        listener.onLockTaskModeChanged(true, "other.package")
+        listener(true)
         assertEquals(emptyList<Boolean>(), events)
     }
 
-    private class FakeRegistry : DhizukuLockTaskModeMonitor.Registry {
+    private class FakeRegistry {
         var addCalls = 0
         var removeCalls = 0
-        var listener: DhizukuLockTaskModeListener? = null
+        var listener: ((Boolean) -> Unit)? = null
         var addError: Exception? = null
         var removeError: Exception? = null
 
-        override fun add(listener: DhizukuLockTaskModeListener) {
-            addCalls++
-            addError?.let { throw it }
-            this.listener = listener
-        }
+        fun createListener(onChanged: (Boolean) -> Unit) =
+            object : DhizukuBridge.LockTaskListener {
+                override fun register() {
+                    addCalls++
+                    addError?.let { throw it }
+                    listener = onChanged
+                }
 
-        override fun remove(listener: DhizukuLockTaskModeListener) {
-            removeCalls++
-            removeError?.let { throw it }
-            if (this.listener === listener) {
-                this.listener = null
+                override fun unregister() {
+                    removeCalls++
+                    removeError?.let { throw it }
+                    listener = null
+                }
             }
-        }
     }
 }

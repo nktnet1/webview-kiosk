@@ -130,6 +130,7 @@ open class MainActivity : AppCompatActivity() {
     private var pendingDhizukuPermissionRequest = false
     private var deviceOwnerInitJob: Job? = null
     private var launchLockJob: Job? = null
+    private var launchLockRequest = DeviceOwnerManager.LockTaskRequest()
     private var ownerReadyForLock = false
     private var restrictionBinding: AutoCloseable? = null
     private var unregisterMqttCommandHost: (() -> Unit)? = null
@@ -770,10 +771,7 @@ open class MainActivity : AppCompatActivity() {
                 ownerReadyForLock = true
                 startPendingLaunchLockIfFocused()
                 val mode =
-                    if (
-                        initialMode == DeviceOwnerMode.None &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                    ) {
+                    if (initialMode == DeviceOwnerMode.None) {
                         DeviceOwnerManager.initWithDhizukuRetry(applicationContext)
                     } else {
                         initialMode
@@ -827,15 +825,17 @@ open class MainActivity : AppCompatActivity() {
     private suspend fun prepareOwnerForHost(): DeviceOwnerMode {
         while (true) {
             try {
-                val mode = DeviceOwnerManager.init(applicationContext)
-                DeviceOwnerManager.withPolicy {
+                return DeviceOwnerManager.withLockTaskOwner(
+                    applicationContext,
+                    launchLockRequest,
+                ) {
                     if (DeviceOwnerManager.hasOwnerPermission(applicationContext)) {
                         setupLockTaskPackage(applicationContext)
                     } else {
                         applyLockTaskFeatures(applicationContext)
                     }
-                }
-                return mode
+                    DeviceOwnerManager.status.value.mode
+                } ?: DeviceOwnerMode.None
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -929,6 +929,7 @@ open class MainActivity : AppCompatActivity() {
                         this@MainActivity,
                         canDispatch = { resumedForLockTask && stillRequested() },
                         canUseActivity = ::canStartLaunchLock,
+                        request = launchLockRequest,
                     )
                 if (locked) {
                     // Do not replay a successful request on later focus changes,
@@ -1061,6 +1062,9 @@ open class MainActivity : AppCompatActivity() {
                 return
             }
             if (consumeAndroid6LockRequest(intent)) {
+                if (!pendingLockOnLaunch && !pendingAndroid6LockRequest) {
+                    launchLockRequest = DeviceOwnerManager.LockTaskRequest()
+                }
                 pendingAndroid6LockRequest = true
             }
         }

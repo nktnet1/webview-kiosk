@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
-import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -167,7 +166,7 @@ class ProfileOwnerManagementTest {
         var granted = 0
         DeviceOwnerManager.requestDhizukuPermission(app, onGranted = { granted++ })
         bridge.granted = true
-        bridge.listener!!.onRequestPermission(PackageManager.PERMISSION_GRANTED)
+        bridge.listener!!(PackageManager.PERMISSION_GRANTED)
 
         assertEquals(1, granted)
         assertEquals(
@@ -308,7 +307,7 @@ class ProfileOwnerManagementTest {
         DeviceOwnerManager.requestDhizukuPermission(app, onGranted = { callbacks++ })
         bridge.granted = true
         bridge.onInit = {
-            bridge.listener!!.onRequestPermission(PackageManager.PERMISSION_GRANTED)
+            bridge.listener!!(PackageManager.PERMISSION_GRANTED)
         }
         DeviceOwnerManager.initBlocking(app)
         assertEquals(1, callbacks)
@@ -323,7 +322,7 @@ class ProfileOwnerManagementTest {
         prepareSharedOwner(profileOwner = true, granted = false)
         var denied = 0
         DeviceOwnerManager.requestDhizukuPermission(app, onDenied = { denied++ })
-        bridge.listener!!.onRequestPermission(PackageManager.PERMISSION_DENIED)
+        bridge.listener!!(PackageManager.PERMISSION_DENIED)
         assertEquals(1, denied)
         assertFalse(DeviceOwnerManager.getCapabilities(app).lockTaskPackages)
         bridge.available = false
@@ -343,7 +342,7 @@ class ProfileOwnerManagementTest {
         bridge.failPermissionCheck = true
         assertFalse(DeviceOwnerManager.hasOwnerPermission(app))
         assertEquals(DeviceOwnerMode.None, DeviceOwnerManager.status.value.mode)
-        bridge.listener!!.onRequestPermission(PackageManager.PERMISSION_GRANTED)
+        bridge.listener!!(PackageManager.PERMISSION_GRANTED)
         assertEquals(0, callbacks)
     }
 
@@ -645,7 +644,7 @@ class ProfileOwnerManagementTest {
         var granted = true
         var failPermissionCheck = false
         var initCalled = false
-        var listener: DhizukuRequestPermissionListener? = null
+        var listener: ((Int) -> Unit)? = null
         var onInit: (() -> Unit)? = null
 
         override fun init(context: Context): Boolean {
@@ -665,7 +664,7 @@ class ProfileOwnerManagementTest {
             return granted
         }
 
-        override fun requestPermission(listener: DhizukuRequestPermissionListener) {
+        override fun requestPermission(listener: (Int) -> Unit) {
             this.listener = listener
         }
 

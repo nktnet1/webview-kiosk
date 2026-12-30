@@ -2,40 +2,23 @@ package uk.nktnet.webviewkiosk.states
 
 import android.os.SystemClock
 import android.util.Log
-import com.rosan.dhizuku.api.Dhizuku
-import com.rosan.dhizuku.api.DhizukuLockTaskModeListener
+import uk.nktnet.webviewkiosk.managers.DhizukuBridge
 
 /**
  * Registers for Dhizuku callbacks without making the polling fallback depend on
  * Binder.
  */
 internal class DhizukuLockTaskModeMonitor(
-    private val registry: Registry = PlatformRegistry,
+    createListener: ((Boolean) -> Unit) -> DhizukuBridge.LockTaskListener? =
+        DhizukuBridge.current::lockTaskListener,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
-    private val onChanged: (Boolean) -> Unit,
+    onChanged: (Boolean) -> Unit,
 ) {
-    interface Registry {
-        fun add(listener: DhizukuLockTaskModeListener)
-
-        fun remove(listener: DhizukuLockTaskModeListener)
-    }
-
-    private object PlatformRegistry : Registry {
-        override fun add(listener: DhizukuLockTaskModeListener) =
-            Dhizuku.addLockTaskModeListener(listener)
-
-        override fun remove(listener: DhizukuLockTaskModeListener) =
-            Dhizuku.removeLockTaskModeListener(listener)
-    }
-
-    private val listener =
-        object : DhizukuLockTaskModeListener() {
-            override fun onLockTaskModeChanged(entering: Boolean, pkg: String?) {
-                if (enabled) {
-                    onChanged(entering)
-                }
-            }
+    private val listener = createListener { entering ->
+        if (enabled) {
+            onChanged(entering)
         }
+    }
 
     @Volatile private var enabled = false
     private var registered = false
@@ -43,11 +26,12 @@ internal class DhizukuLockTaskModeMonitor(
 
     /** Called from a single coroutine, separately from the one-second state poll. */
     fun refresh(allowed: Boolean) {
+        val listener = listener ?: return
         enabled = allowed
         if (!allowed) {
             if (registered) {
                 try {
-                    registry.remove(listener)
+                    listener.unregister()
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to remove Dhizuku lock task listener", e)
                 }
@@ -65,7 +49,7 @@ internal class DhizukuLockTaskModeMonitor(
         try {
             // The server deduplicates registrations by listener Binder. Refreshing
             // also re-registers after a Dhizuku server restart.
-            registry.add(listener)
+            listener.register()
             registered = true
         } catch (e: UnsupportedOperationException) {
             // Older Dhizuku servers have no listener endpoint. Polling continues.

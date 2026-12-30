@@ -3,21 +3,16 @@ package uk.nktnet.webviewkiosk.managers
 import android.annotation.SuppressLint
 import android.app.admin.DeviceAdminInfo
 import android.app.admin.DevicePolicyManager
-import android.app.admin.IDevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.os.Build
-import android.os.RemoteException
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.annotation.WorkerThread
-import com.rosan.dhizuku.api.Dhizuku
-import com.rosan.dhizuku.api.DhizukuBinderWrapper
-import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -28,7 +23,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
@@ -39,8 +33,8 @@ import uk.nktnet.webviewkiosk.config.data.ManagementOwner
 import uk.nktnet.webviewkiosk.config.data.ManagementUserType
 
 object DeviceOwnerManager {
-    private const val DHIZUKU_MIN_SDK = Build.VERSION_CODES.M
     private const val DHIZUKU_SETTLE_TIME_MS = 1000L
+    private const val MAX_DHIZUKU_SETTLE_WAITS = 2
     private val DHIZUKU_RETRY_DELAYS_MS = longArrayOf(100L, 250L, 650L, 1000L, 1000L)
 
     lateinit var DPM: DevicePolicyManager
@@ -60,39 +54,12 @@ object DeviceOwnerManager {
 
         fun permissionGranted(): Boolean
 
-        fun requestPermission(listener: DhizukuRequestPermissionListener)
+        fun requestPermission(listener: (Int) -> Unit)
 
         fun policyManager(context: Context): DevicePolicyManager?
     }
 
-    internal var sharedOwnerBridge: SharedOwnerBridge =
-        object : SharedOwnerBridge {
-            override fun init(context: Context): Boolean {
-                if (Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK) {
-                    return false
-                }
-                // The API supports Android 6. Hidden API exemptions are only
-                // needed from Android 9, when non-SDK restrictions were added.
-                if (
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                        !HiddenApiBypass.setHiddenApiExemptions("")
-                ) {
-                    return false
-                }
-                return Dhizuku.init(context)
-            }
-
-            override fun ownerComponent() = Dhizuku.getOwnerComponent()
-
-            override fun permissionGranted() = Dhizuku.isPermissionGranted()
-
-            override fun requestPermission(
-                listener: DhizukuRequestPermissionListener,
-            ) = Dhizuku.requestPermission(listener)
-
-            override fun policyManager(context: Context) =
-                binderWrapperDevicePolicyManager(context)
-        }
+    internal var sharedOwnerBridge: SharedOwnerBridge = DhizukuBridge.current
 
     // Keep transport (native/Dhizuku) separate from the authority it provides.
     data class Status(
@@ -146,6 +113,54 @@ object DeviceOwnerManager {
         status.value.mode
     }
 
+    // Host preparation and retries for one launch share this state. Only the
+    // policy worker reads or writes it, and each manual lock gets a fresh request.
+    internal class LockTaskRequest {
+        var sawDhizuku = false
+    }
+
+    /**
+     * Allow the first connection and one replacement to settle. Return null without
+     * running the action if the connection drops or keeps changing.
+     */
+    internal suspend fun <T> withLockTaskOwner(
+        context: Context,
+        request: LockTaskRequest = LockTaskRequest(),
+        action: () -> T,
+    ): T? {
+        val app = context.applicationContext
+        val caller = currentCoroutineContext()
+        var waits = 0
+        while (true) {
+            var readyAt = 0L
+            val result = withPolicy {
+                initBlocking(app)
+                // The activity may have stopped during a blocking owner check.
+                caller.ensureActive()
+                val since = dhizukuBinderAvailableSince
+                if (since != 0L) {
+                    request.sawDhizuku = true
+                }
+                when {
+                    status.value.mode != DeviceOwnerMode.None -> action()
+                    since != 0L -> {
+                        readyAt = since + DHIZUKU_SETTLE_TIME_MS
+                        null
+                    }
+                    waits == 0 -> action()
+                    else -> null
+                }
+            }
+            if (readyAt == 0L || waits == MAX_DHIZUKU_SETTLE_WAITS) {
+                return result
+            }
+
+            // Other discovery can replace the connection while the lock is free.
+            waits++
+            delay((readyAt - SystemClock.elapsedRealtime()).milliseconds)
+        }
+    }
+
     @WorkerThread
     @Synchronized
     internal fun initBlocking(context: Context) {
@@ -164,14 +179,12 @@ object DeviceOwnerManager {
             } catch (e: Exception) {
                 // The transport may have changed before the live authority
                 // check failed. Do not leave an earlier owner status published.
-                pendingPermissionRequests.invalidate()
-                dhizukuBinderAvailableSince = 0L
+                resetDhizukuConnection()
                 updateStatus(DeviceOwnerMode.None)
                 throw e
             }
         if (nativeMode != DeviceOwnerMode.None) {
-            pendingPermissionRequests.invalidate()
-            dhizukuBinderAvailableSince = 0L
+            resetDhizukuConnection()
             val owner =
                 if (nativeMode == DeviceOwnerMode.DeviceOwner) {
                     ManagementOwner.DeviceOwner
@@ -182,14 +195,9 @@ object DeviceOwnerManager {
             return
         }
 
-        if (Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK) {
-            updateStatus(DeviceOwnerMode.None)
-            return
-        }
-
         try {
             if (!sharedOwnerBridge.init(context)) {
-                dhizukuBinderAvailableSince = 0L
+                resetDhizukuConnection()
                 updateStatus(DeviceOwnerMode.None)
                 return
             }
@@ -207,6 +215,7 @@ object DeviceOwnerManager {
 
             val dpm = sharedOwnerBridge.policyManager(context)
             if (dpm == null) {
+                resetDhizukuConnection()
                 updateStatus(DeviceOwnerMode.None)
                 return
             }
@@ -224,9 +233,7 @@ object DeviceOwnerManager {
 
     suspend fun initWithDhizukuRetry(context: Context): DeviceOwnerMode {
         var mode = init(context)
-        if (
-            mode != DeviceOwnerMode.None || Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK
-        ) {
+        if (mode != DeviceOwnerMode.None) {
             return mode
         }
 
@@ -255,10 +262,15 @@ object DeviceOwnerManager {
         }
     }
 
-    @Synchronized
-    private fun invalidateDhizuku(context: Context) {
+    private fun resetDhizukuConnection() {
+        // A permission result belongs to the connection that opened the prompt.
         pendingPermissionRequests.invalidate()
         dhizukuBinderAvailableSince = 0L
+    }
+
+    @Synchronized
+    private fun invalidateDhizuku(context: Context) {
+        resetDhizukuConnection()
         resetToPlatformDpm(context)
     }
 
@@ -274,10 +286,7 @@ object DeviceOwnerManager {
                     }
                     DeviceOwnerMode.ProfileOwner ->
                         DPM.isProfileOwnerApp(context.packageName)
-                    DeviceOwnerMode.Dhizuku -> {
-                        Build.VERSION.SDK_INT >= DHIZUKU_MIN_SDK &&
-                            sharedOwnerBridge.permissionGranted()
-                    }
+                    DeviceOwnerMode.Dhizuku -> sharedOwnerBridge.permissionGranted()
                     else -> {
                         false
                     }
@@ -554,10 +563,7 @@ object DeviceOwnerManager {
     ) {
         // Claim ownership before any Dhizuku preflight can reenter or suspend.
         val request = pendingPermissionRequests.replace()
-        if (
-            Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK ||
-                status.value.mode != DeviceOwnerMode.Dhizuku
-        ) {
+        if (status.value.mode != DeviceOwnerMode.Dhizuku) {
             if (pendingPermissionRequests.consume(request)) {
                 deliverDhizukuPermissionResult(context, false, onGranted, onDenied)
             }
@@ -592,27 +598,21 @@ object DeviceOwnerManager {
             return
         }
         try {
-            sharedOwnerBridge.requestPermission(
-                object : DhizukuRequestPermissionListener() {
-                    @Throws(RemoteException::class)
-                    override fun onRequestPermission(grantResult: Int) {
-                        if (!pendingPermissionRequests.consume(request)) {
-                            return
-                        }
-                        // The owner or its permission may have changed while the
-                        // dialog was open.
-                        if (status.value.mode != DeviceOwnerMode.Dhizuku) {
-                            return
-                        }
-                        deliverDhizukuPermissionResult(
-                            context,
-                            grantResult == PackageManager.PERMISSION_GRANTED,
-                            onGranted,
-                            onDenied,
-                        )
-                    }
-                },
-            )
+            sharedOwnerBridge.requestPermission { grantResult ->
+                if (!pendingPermissionRequests.consume(request)) {
+                    return@requestPermission
+                }
+                // The owner may have changed while the dialog was open.
+                if (status.value.mode != DeviceOwnerMode.Dhizuku) {
+                    return@requestPermission
+                }
+                deliverDhizukuPermissionResult(
+                    context,
+                    grantResult == PackageManager.PERMISSION_GRANTED,
+                    onGranted,
+                    onDenied,
+                )
+            }
         } catch (e: Throwable) {
             // A replaced or already completed request must not invalidate its
             // successor.
@@ -651,42 +651,5 @@ object DeviceOwnerManager {
 
     private fun updateStatus(mode: DeviceOwnerMode) {
         status.value = Status(mode)
-    }
-
-    @SuppressLint("PrivateApi")
-    private fun binderWrapperDevicePolicyManager(
-        appContext: Context,
-    ): DevicePolicyManager? {
-        if (Build.VERSION.SDK_INT < DHIZUKU_MIN_SDK) {
-            return null
-        }
-        try {
-            val context =
-                appContext.createPackageContext(
-                    Dhizuku.getOwnerComponent().packageName,
-                    Context.CONTEXT_IGNORE_SECURITY,
-                )
-            val manager =
-                context.getSystemService(Context.DEVICE_POLICY_SERVICE)
-                    as DevicePolicyManager
-            val field = manager.javaClass.getDeclaredField("mService")
-            field.isAccessible = true
-            val oldInterface = field[manager] as IDevicePolicyManager
-            if (oldInterface is DhizukuBinderWrapper) {
-                return manager
-            }
-            val oldBinder = oldInterface.asBinder()
-            val newBinder = Dhizuku.binderWrapper(oldBinder)
-            val newInterface = IDevicePolicyManager.Stub.asInterface(newBinder)
-            field[manager] = newInterface
-            return manager
-        } catch (e: Exception) {
-            Log.e(
-                javaClass.simpleName,
-                "Failed to create Dhizuku binder wrapper",
-                e,
-            )
-        }
-        return null
     }
 }

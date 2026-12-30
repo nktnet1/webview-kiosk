@@ -3,7 +3,7 @@ agp = "9.5.3"
 androidRetrofix = "1.1.0"
 androidRetrostreams = "1.7.4"
 connector = "3.3.6"
-dhizukuApi = "2.8.0"
+
 detekt = "1.23.8"
 hiddenapibypass = "6.2"
 hivemqMqttClient = "1.4.2"
@@ -20,11 +20,17 @@ swiperefreshlayout = "1.2.0"
 spotless = "8.12.0"
 slf4j = "2.0.20"
 shizuku = "13.1.5"
+shadow = "9.6.1"
 
 # Used directly from app/build.gradle.kts for the Android 5.0-6.0 test suite.
 #noinspection UnusedVersionCatalogEntry
 robolectricLegacy = "4.15.1"
 robolectric = "4.18.1"
+
+# The app pins the last compatible releases for its two relocated clients.
+dhizukuLollipop = "2.5.3"
+dhizukuMarshmallow = "2.8.0"
+dhizukuApi = "2.9.0"
 
 #noinspection GradleDependency
 activityCompose = "1.11.0"
@@ -91,4 +97,5 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlinSerializationPlugin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
