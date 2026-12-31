@@ -62,6 +62,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.WebViewBlocker
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -990,6 +991,10 @@ fun WebviewScreen(navController: NavController) {
                 command,
                 canDispatch ->
                 val canHandleCommand = { canDispatch() && isCurrentWebView() }
+                val awaitSettings: suspend () -> Boolean = {
+                    val restrictions = ManagedRestrictions.get(context)
+                    restrictions.isCurrent || restrictions.awaitCurrentForPolicy()
+                }
                 // Navigation fades can keep both the outgoing and incoming WebViews
                 // composed.
                 when (command) {
@@ -998,6 +1003,7 @@ fun WebviewScreen(navController: NavController) {
                                 ::customLoadUrl,
                                 systemSettings,
                                 canHandleCommand,
+                                awaitApproval = awaitSettings,
                             )
                             .await()
                     is InboundGoForwardCommand ->
@@ -1005,6 +1011,7 @@ fun WebviewScreen(navController: NavController) {
                                 ::customLoadUrl,
                                 systemSettings,
                                 canHandleCommand,
+                                awaitApproval = awaitSettings,
                             )
                             .await()
                     is InboundGoHomeCommand ->

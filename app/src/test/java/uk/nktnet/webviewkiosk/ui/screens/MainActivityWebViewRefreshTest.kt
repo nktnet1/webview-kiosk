@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
 import android.view.View
@@ -33,23 +34,29 @@ import androidx.navigation.NavHostController
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewClientCompat
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -66,14 +73,17 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowWebView
+import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.FilterListStore
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.HistoryTestApplication
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -84,10 +94,14 @@ import uk.nktnet.webviewkiosk.config.option.ImmersiveModeOption
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
 import uk.nktnet.webviewkiosk.config.option.RefreshOnNetworkAvailableOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
+import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
+import uk.nktnet.webviewkiosk.services.LoopbackMqttBroker
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.utils.WEBVIEW_RECREATION_REQUEST_KEY
 import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
@@ -2184,6 +2198,185 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun mqttBackSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.MQTT, back = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun mqttForwardSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.MQTT, back = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushBackSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.UNIFIEDPUSH, back = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushForwardSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.UNIFIEDPUSH, back = false)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun remoteBackCannotNavigateAfterPushIsDisabledDuringHistoryLookup() {
+        checkRemoteNavigation(Source.UNIFIEDPUSH, back = true, disable = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun remoteForwardCannotOverrideANewerLoadWhileWaitingForSettings() {
+        checkRemoteNavigation(Source.MQTT, back = false, supersede = true)
+    }
+
+    private fun checkRemoteNavigation(
+        source: Source,
+        back: Boolean,
+        disable: Boolean = false,
+        supersede: Boolean = false,
+    ) {
+        val app = activity.application
+        val preferences = UserSettings(app)
+        val settings = SystemSettings(app)
+        val view = webView()
+        val pages = listOf("https://example.invalid/a", "https://example.invalid/b")
+        val start =
+            if (back) {
+                1
+            } else {
+                0
+            }
+        val target = 1 - start
+        view.loadUrl(pages[start])
+        view.webViewClient.onPageStarted(view, pages[start], null)
+        view.webViewClient.onPageFinished(view, pages[start])
+        settings.historyStack = pages.map { HistoryEntry(url = it) }
+        settings.historyIndex = start
+        frames()
+        assertEquals(pages[start], settings.currentUrl)
+        val broker =
+            if (source == Source.MQTT) {
+                LoopbackMqttBroker()
+            } else {
+                null
+            }
+        val release = CountDownLatch(1)
+        val completed =
+            scope.async(start = CoroutineStart.UNDISPATCHED) {
+                RemoteMessageManager.commandsFlow.first {
+                    it.message.messageId == "navigate"
+                }
+            }
+        try {
+            val connection = broker?.let {
+                preferences.apply {
+                    mqttUseForegroundService = false
+                    mqttServerHost = "127.0.0.1"
+                    mqttServerPort = it.port
+                    mqttClientId = "webview-navigation"
+                    mqttUseTls = false
+                    mqttUseWebSocket = false
+                    mqttAutomaticReconnect = false
+                    mqttSubscribeCommandTopic = "test/navigation"
+                    mqttEnabled = true
+                }
+                MqttManager.connect(app)
+                it.awaitConnection().also { socket ->
+                    socket.acknowledgeConnect()
+                    awaitCondition { "test/navigation" in socket.subscriptions }
+                }
+            }
+            val payload =
+                JSONObject()
+                    .put("messageId", "navigate")
+                    .put(
+                        "command",
+                        if (back) {
+                            "go_back"
+                        } else {
+                            "go_forward"
+                        },
+                    )
+                    .put("interact", false)
+            withPausedHistoryWorker { queued ->
+                if (connection != null) {
+                    connection.publish("test/navigation", payload.toString())
+                } else {
+                    preferences.unifiedPushEnabled = true
+                    preferences.unifiedPushInstance = "navigation"
+                    payload.put("type", "command")
+                    runBlocking {
+                        UnifiedPushManager.handleMessage(
+                            app,
+                            PushMessage(
+                                payload.toString().toByteArray(),
+                                decrypted = true,
+                            ),
+                            "navigation",
+                        )
+                    }
+                }
+                awaitCondition { queued.isNotEmpty() }
+                assertFalse(completed.isCompleted)
+                activityController.pause()
+                BlockingRestrictionsShadow.onRead = {
+                    check(release.await(10, TimeUnit.SECONDS))
+                    Bundle()
+                }
+                activityController.resume()
+                assertFalse(ManagedRestrictions.get(app).isCurrent)
+            }
+            // The lookup returned while the unchanged settings read is pending.
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(completed.isCompleted)
+            assertEquals(start, settings.historyIndex)
+            if (disable) {
+                preferences.unifiedPushEnabled = false
+            }
+            if (supersede) {
+                settings.history.onLoadStarted()
+            }
+            release.countDown()
+            awaitCondition { completed.isCompleted }
+            assertEquals(source, runBlocking { completed.await() }.source)
+            assertSame(view, webView())
+            val expected =
+                if (disable || supersede) {
+                    start
+                } else {
+                    target
+                }
+            assertEquals(pages[expected], shadowOf(view).lastLoadedUrl)
+            assertEquals(pages[expected], settings.currentUrl)
+            assertEquals(expected, settings.historyIndex)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            completed.cancel()
+            if (broker != null) {
+                MqttManager.disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
+                broker.close()
+            }
+        }
+    }
+
+    @Test
     @Config(shadows = [CompletedProgressWebView::class])
     fun untrackedMainFramePageStartSupersedesPendingTraversal() {
         val previous = "https://example.invalid/previous"
@@ -2255,14 +2448,14 @@ class MainActivityWebViewRefreshTest {
         @Suppress("unused") @Implementation fun getProgress(): Int = reportedProgress
     }
 
-    private fun <T> withPausedHistoryWorker(action: () -> T): T {
+    private fun <T> withPausedHistoryWorker(action: (ArrayDeque<Runnable>) -> T): T {
         val application =
             RuntimeEnvironment.getApplication() as HistoryTestApplication
         val queued = ArrayDeque<Runnable>()
         val previous = application.historyWorker
         application.historyWorker = Executor(queued::addLast)
         return try {
-            action()
+            action(queued)
         } finally {
             application.historyWorker = previous
             while (queued.isNotEmpty()) {

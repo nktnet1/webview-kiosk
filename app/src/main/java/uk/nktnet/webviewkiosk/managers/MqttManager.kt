@@ -35,12 +35,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.json.JSONObject
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
@@ -94,7 +94,6 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundVolumeChangedEvent
 import uk.nktnet.webviewkiosk.utils.BaseJson
 import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
 import uk.nktnet.webviewkiosk.utils.boundedTextPreview
-import uk.nktnet.webviewkiosk.utils.filterSettingsJson
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 import uk.nktnet.webviewkiosk.utils.isValidMqttSubscribeTopic
@@ -198,18 +197,44 @@ object MqttManager {
     internal var serviceStartGeneration = 0L
         private set
 
-    @Volatile private var connectedGeneration = -1L
+    @Volatile private var handoffGeneration = -1L
+    private var serviceStartQueued = false
     private var startingService: (() -> Boolean)? = null
 
     // A new host can adopt the outstanding restart while its disconnect
     // finishes. Keep the original completion callbacks and a single CONNECT.
     private class RestartRequest(var requestId: Long) {
         var canStart: (() -> Boolean)? = null
-        @Volatile var afterServiceStart: (() -> Unit)? = null
+        @Volatile
+        var afterServiceStart: (() -> Unit)? = null
+            private set
+
+        private var startTimeout: Job? = null
+
+        fun waitForService(awaitingDelivery: Boolean, resume: () -> Unit) {
+            afterServiceStart = resume
+            if (awaitingDelivery) {
+                // An accepted intent might never be delivered. After delivery
+                // the service owns the wait for managed settings.
+                startTimeout = scope.launch {
+                    delay(5.seconds)
+                    synchronized(MqttManager) {
+                        if (
+                            pendingRestart === this@RestartRequest &&
+                                startingService == null
+                        ) {
+                            resumeIfWaiting()
+                        }
+                    }
+                }
+            }
+        }
 
         fun resumeIfWaiting() {
             val resume = afterServiceStart ?: return
             afterServiceStart = null
+            startTimeout?.cancel()
+            startTimeout = null
             resume()
         }
     }
@@ -866,6 +891,10 @@ object MqttManager {
                     addDebugLog("connect failed", e.message)
                 }
             }
+        // A new connection request supersedes an earlier manual stop. The
+        // last activity can leave during policy verification or before CONNACK.
+        // A later Stop still invalidates this generation.
+        handoffGeneration = serviceStartGeneration
         connectionCheck = ConnectionCheck(check, forHost = waitForSettings)
         check.invokeOnCompletion {
             if (!handedOff) {
@@ -973,14 +1002,18 @@ object MqttManager {
             cause = cause,
             onDisconnected = {
                 synchronized(this) {
-                    // A fast PUBACK can beat the foreground service's policy
-                    // read. Let that start adopt or decline this restart first.
+                    // A fast PUBACK can precede even onStartCommand. Only
+                    // defer to a queued start if the activity has already left.
+                    val awaitingDelivery =
+                        serviceStartQueued &&
+                            restart.requestId != disconnectRequestId &&
+                            effectiveSettings?.mqttUseForegroundService == true
                     if (
                         pendingRestart === restart &&
                             restart.canStart == null &&
-                            startingService?.invoke() == true
+                            (startingService?.invoke() == true || awaitingDelivery)
                     ) {
-                        restart.afterServiceStart = ::reconnect
+                        restart.waitForService(awaitingDelivery, ::reconnect)
                     } else {
                         reconnect()
                     }
@@ -1044,18 +1077,12 @@ object MqttManager {
 
         connection = rb.applyRestrictions()
 
-        val generation = serviceStartGeneration
         @SuppressLint("NewApi")
         connection.send().whenComplete { _, throwable ->
             handleConnectResult(
                 c,
                 throwable,
-                onConnected = {
-                    // A successful connection supersedes a previous manual
-                    // stop even if Android still holds the old service intent.
-                    connectedGeneration = generation
-                    onConnected?.invoke()
-                },
+                onConnected = onConnected,
                 onError = onError,
                 subscribe = { subscribeToTopics(c) },
             ) {
@@ -1302,7 +1329,7 @@ object MqttManager {
 
     fun publishSettingsResponse(
         settingsRequest: InboundSettingsRequest,
-        settings: JSONObject,
+        settings: JsonObject,
         requestSession: RequestSession? = null,
     ) {
         val c = responseClient(requestSession) ?: return
@@ -1313,14 +1340,7 @@ object MqttManager {
                 appInstanceId = config.appInstanceId,
                 requestMessageId = settingsRequest.messageId,
                 correlationData = settingsRequest.correlationData,
-                data =
-                    OutboundSettingsResponse.SettingsResponseData(
-                        filterSettingsJson(
-                            checkNotNull(effectiveSettings).context,
-                            settings,
-                            settingsRequest.data.settings,
-                        ),
-                    ),
+                data = OutboundSettingsResponse.SettingsResponseData(settings),
             )
         publishResponseMessage(
             c,
@@ -2084,6 +2104,14 @@ object MqttManager {
         pendingDisconnect?.allowServiceHandoff
             ?: (pendingRestart != null || getState() == MqttClientState.DISCONNECTED)
 
+    @Synchronized
+    internal fun recordServiceStart(queued: Boolean) {
+        serviceStartQueued = queued
+        if (!queued && startingService == null) {
+            pendingRestart?.resumeIfWaiting()
+        }
+    }
+
     // A manual stop can finish before a service waiting for policy gets
     // to claim its host. A fresh start or a later connection can restore it.
     @Synchronized
@@ -2098,8 +2126,9 @@ object MqttManager {
                 pendingDisconnect?.allowServiceHandoff != false
         val approved = {
             val current = serviceStartGeneration
-            (allowed && generation == current) || connectedGeneration == current
+            (allowed && generation == current) || handoffGeneration == current
         }
+        serviceStartQueued = false
         startingService = approved
         return approved
     }

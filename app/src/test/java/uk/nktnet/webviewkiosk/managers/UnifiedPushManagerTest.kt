@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.managers
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.RestrictionsManager
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.takeWhile
@@ -43,6 +45,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.data.PublicKeySet
@@ -63,8 +67,10 @@ import uk.nktnet.webviewkiosk.config.remote.inbound.InboundGoBackCommand
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushPublicKeySet
+import uk.nktnet.webviewkiosk.handlers.normaliseActivityName
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
+import uk.nktnet.webviewkiosk.states.RacingLockTaskActivityManager
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -177,6 +183,125 @@ class UnifiedPushManagerTest {
         assertEquals(listOf("second"), settings.historyStack.map { it.id })
         assertEquals(0, settings.historyIndex)
     }
+
+    @Test
+    fun launchPackageStillAcceptsBareAndRelativeActivityNames() {
+        val id = "example.application"
+        assertNull(normaliseActivityName(id, " "))
+        assertEquals("$id.Main", normaliseActivityName(id, "Main"))
+        assertEquals("$id.ui.Main", normaliseActivityName(id, ".ui.Main"))
+        assertEquals("$id.Main", normaliseActivityName(id, "$id.Main"))
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun launchPackagePreservesAnExplicitActivityOutsideTheApplicationId() {
+        val app = RuntimeEnvironment.getApplication()
+        val launcher =
+            requireNotNull(
+                app.packageManager
+                    .getLaunchIntentForPackage(app.packageName)
+                    ?.component,
+            )
+        // The debug application ID has a suffix that is absent from the class name.
+        assertFalse(launcher.className.startsWith(app.packageName + "."))
+        dispatchCommands { send(launchPayload(launcher.className)) }
+        assertEquals(launcher, shadowOf(app).nextStartedActivity?.component)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows =
+            [
+                RacingLockTaskActivityManager::class,
+                BlockingRestrictionsShadow::class,
+            ],
+    )
+    fun launchPackageSurvivesUnchangedRefreshDuringLockModeLookup() {
+        checkLaunchDuringRefresh(disable = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows =
+            [
+                RacingLockTaskActivityManager::class,
+                BlockingRestrictionsShadow::class,
+            ],
+    )
+    fun launchPackageRejectsDisablementDuringLockModeLookup() {
+        checkLaunchDuringRefresh(disable = true)
+    }
+
+    private fun checkLaunchDuringRefresh(disable: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager =
+            app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val shadow = Shadow.extract<RacingLockTaskActivityManager>(manager)
+        val store = ManagedRestrictions.get(app)
+        val release = CountDownLatch(1)
+        val reading = CountDownLatch(1)
+        val waiters =
+            ReflectionHelpers.getField<MutableStateFlow<*>>(store, "current")
+                .subscriptionCount
+        shadow.afterRead = {
+            assertFalse(Looper.myLooper() == Looper.getMainLooper())
+            BlockingRestrictionsShadow.onRead = {
+                reading.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle().apply {
+                    if (disable) {
+                        putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+                    }
+                }
+            }
+            store.requestRefresh()
+        }
+        try {
+            dispatchCommands {
+                send(launchPayload())
+                withTimeout(5.seconds) {
+                    while (reading.count != 0L || waiters.value == 0) {
+                        shadowOf(Looper.getMainLooper()).idle()
+                        delay(1.milliseconds)
+                    }
+                }
+                assertNull(shadowOf(app).nextStartedActivity)
+                release.countDown()
+            }
+            if (!disable) {
+                val launcher =
+                    requireNotNull(
+                        app.packageManager
+                            .getLaunchIntentForPackage(app.packageName)
+                            ?.component,
+                    )
+                assertEquals(launcher, shadowOf(app).nextStartedActivity?.component)
+            }
+            assertNull(shadowOf(app).nextStartedActivity)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            shadow.afterRead = null
+        }
+    }
+
+    private fun launchPayload(activityName: String? = null) = buildJsonObject {
+        put("type", "command")
+        put("command", "launch_package")
+        put("messageId", "launch")
+        put("interact", false)
+        putJsonObject("data") {
+            put("packageName", context.packageName)
+            if (activityName != null) {
+                put("activityName", activityName)
+            }
+        }
+    }
+        .toString()
 
     @Test
     fun plaintextCommandIsRejectedWithoutOptIn() {

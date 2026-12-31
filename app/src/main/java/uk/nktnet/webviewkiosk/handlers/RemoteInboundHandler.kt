@@ -36,6 +36,7 @@ import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
+import uk.nktnet.webviewkiosk.utils.filterSettingsJson
 import uk.nktnet.webviewkiosk.utils.getMediaVolumePercentage
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.getSystemInfo
@@ -209,6 +210,7 @@ object RemoteInboundHandler {
                         command.data.activityName,
                     ),
                     canDispatch = approval.canDispatch,
+                    awaitApproval = approval::awaitCurrent,
                 )
             }
             // Webview-related commands are handled in WebviewScreen.kt
@@ -312,7 +314,15 @@ object RemoteInboundHandler {
                 }
             }
             is InboundSettingsRequest -> {
-                reply(UserSettings(context).exportJson()) {
+                // Variable expansion can outlast the original approval. Check
+                // the request session after building the complete response.
+                val settings =
+                    filterSettingsJson(
+                        context.applicationContext,
+                        UserSettings(context).exportJson(),
+                        request.data.settings,
+                    )
+                reply(settings) {
                     MqttManager.publishSettingsResponse(request, it, session)
                 }
             }
@@ -370,8 +380,9 @@ fun normaliseActivityName(packageName: String, activityName: String?): String? {
         return null
     }
     return when {
-        activityName.startsWith(packageName) -> activityName
         activityName.startsWith(".") -> packageName + activityName
+        // The application's ID can differ from the activity's Java package.
+        '.' in activityName -> activityName
         else -> "$packageName.$activityName"
     }
 }

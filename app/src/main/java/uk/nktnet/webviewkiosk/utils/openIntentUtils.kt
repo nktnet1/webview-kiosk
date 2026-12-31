@@ -268,6 +268,7 @@ internal suspend fun openPackageAsync(
     activityName: String? = null,
     intent: Intent? = null,
     canDispatch: () -> Boolean = { true },
+    awaitApproval: suspend () -> Boolean = { true },
 ) =
     withContext(Dispatchers.Main.immediate) {
         val caller = currentCoroutineContext()
@@ -288,7 +289,9 @@ internal suspend fun openPackageAsync(
                     canProceed,
                 ) ?: return@withContext
 
-            if (!canProceed()) {
+            // A resume can start a managed refresh during the lock-mode
+            // query. Suspend outside the owner mutex, then recheck the caller.
+            if (!awaitApproval() || !canProceed()) {
                 return@withContext
             }
             val launchIntent =
@@ -304,7 +307,7 @@ internal suspend fun openPackageAsync(
             if (launchIntent != null) {
                 // Recheck the current mode and approved settings after the
                 // worker returns and immediately before dispatch.
-                if (!policy.canDispatch()) {
+                if (!awaitApproval() || !policy.canDispatch()) {
                     return@withContext
                 }
                 if (policy.isLocked) {

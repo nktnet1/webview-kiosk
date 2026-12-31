@@ -8,9 +8,13 @@ import androidx.annotation.VisibleForTesting
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
@@ -69,8 +73,12 @@ internal class HistoryRepository(
         val isActive: () -> Boolean,
         val load: (String) -> Unit,
         val completion: CompletableDeferred<Unit>?,
+        val awaitApproval: (suspend () -> Boolean)?,
     )
 
+    private val selectionScope by lazy {
+        CoroutineScope(SupervisorJob() + main.asCoroutineDispatcher())
+    }
     private val selections = ArrayDeque<Selection>()
     private var selecting = false
     private var selectionGeneration = 0L
@@ -307,10 +315,18 @@ internal class HistoryRepository(
         index: (HistorySnapshot) -> Int,
         expectedId: String? = null,
         isActive: () -> Boolean,
+        awaitApproval: (suspend () -> Boolean)? = null,
         load: (String) -> Unit,
     ): Deferred<Unit> =
         CompletableDeferred<Unit>().also { completion ->
-            enqueueSelection(index, expectedId, isActive, load, completion)
+            enqueueSelection(
+                index,
+                expectedId,
+                isActive,
+                load,
+                completion,
+                awaitApproval,
+            )
         }
 
     // UI callbacks enqueue navigation without waiting for disk or the loader.
@@ -328,8 +344,11 @@ internal class HistoryRepository(
         isActive: () -> Boolean,
         load: (String) -> Unit,
         completion: CompletableDeferred<Unit>?,
+        awaitApproval: (suspend () -> Boolean)? = null,
     ) {
-        selections.addLast(Selection(index, expectedId, isActive, load, completion))
+        selections.addLast(
+            Selection(index, expectedId, isActive, load, completion, awaitApproval),
+        )
         pumpSelections()
     }
 
@@ -339,6 +358,26 @@ internal class HistoryRepository(
     private fun Selection.canLoad(generation: Long): Boolean =
         state.value.available && generation == selectionGeneration && isPending()
 
+    private fun Selection.afterLookup(apply: (Boolean) -> Unit) {
+        val verify = awaitApproval
+        if (verify == null) {
+            main.execute { apply(true) }
+            return
+        }
+        // Keep this selection's place in the queue while a remote command
+        // waits for policy. No history lock or storage worker is held.
+        selectionScope.launch {
+            val ready =
+                try {
+                    verify()
+                } catch (e: Exception) {
+                    completion?.completeExceptionally(e)
+                    false
+                }
+            apply(ready)
+        }
+    }
+
     private fun pumpSelections() {
         if (selecting) {
             return
@@ -346,7 +385,12 @@ internal class HistoryRepository(
         while (selections.isNotEmpty()) {
             val selection = selections.removeFirst()
             val snapshot = state.value
-            if (!snapshot.ready || !snapshot.available || !selection.isPending()) {
+            if (
+                !snapshot.ready ||
+                    !snapshot.available ||
+                    selection.completion?.isActive == false ||
+                    (selection.awaitApproval == null && !selection.isActive())
+            ) {
                 selection.completion?.complete(Unit)
                 continue
             }
@@ -366,12 +410,12 @@ internal class HistoryRepository(
                         selection.completion?.completeExceptionally(error)
                         null
                     }
-                main.execute {
+                selection.afterLookup { ready ->
                     synchronized(this) {
                         selecting = false
                         var retry = false
                         try {
-                            if (!selection.canLoad(generation)) {
+                            if (!ready || !selection.canLoad(generation)) {
                                 return@synchronized
                             }
                             val current = state.value

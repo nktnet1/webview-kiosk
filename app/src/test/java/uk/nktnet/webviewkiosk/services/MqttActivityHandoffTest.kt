@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -41,6 +43,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -129,6 +132,9 @@ class MqttActivityHandoffTest {
                     "pendingDisconnect",
                     "disconnectRequestId",
                     "reconnectCancellation",
+                    "serviceStartGeneration",
+                    "handoffGeneration",
+                    "serviceStartQueued",
                 )
                 .associateWith { mqttField(it).get(MqttManager) }
         savedCancellation =
@@ -545,6 +551,82 @@ class MqttActivityHandoffTest {
     }
 
     @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class, MqttWebSettingsShadow::class],
+    )
+    fun settingsReplySurvivesResumeWhileEvaluatingTheUserAgent() {
+        checkSettingsReplyDuringRefresh(replaceSession = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class, MqttWebSettingsShadow::class],
+    )
+    fun settingsReplyCannotCrossSessionsWhileEvaluatingTheUserAgent() {
+        checkSettingsReplyDuringRefresh(replaceSession = true)
+    }
+
+    private fun checkSettingsReplyDuringRefresh(replaceSession: Boolean) {
+        settings.userAgent = $$"test-${DEFAULT_USER_AGENT}"
+        val host = createActivity(visible = false)
+        connect()
+        val reading = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        MqttWebSettingsShadow.whenReading = {
+            reading.countDown()
+            check(resume.await(10, TimeUnit.SECONDS))
+        }
+        try {
+            val key = UserSettingsKeys.WebEngine.USER_AGENT
+            val filter = JSONObject().put("key", key).put("evaluateVariables", true)
+            val request =
+                JSONObject()
+                    .put("requestType", "get_settings")
+                    .put("messageId", "evaluate")
+                    .put(
+                        "data",
+                        JSONObject().put("settings", JSONArray().put(filter)),
+                    )
+            connection.publish("handoff/requests", request.toString())
+            awaitCondition { reading.count == 0L }
+            host.controller.pause()
+            holdRefresh {
+                host.controller.resume()
+                val store = ManagedRestrictions.get(context)
+                assertFalse(store.isCurrent)
+                // Finish the filter while the refresh is still held. Wait for
+                // the response worker to suspend before releasing the read.
+                val waiters =
+                    ReflectionHelpers.getField<MutableStateFlow<*>>(store, "current")
+                        .subscriptionCount
+                val before = waiters.value
+                resume.countDown()
+                awaitCondition { waiters.value > before }
+                assertTrue(responses("evaluate").isEmpty())
+                if (replaceSession) {
+                    (mqttField("subscriptionEpoch").get(MqttManager) as AtomicLong)
+                        .incrementAndGet()
+                }
+            }
+            publishRequest("follow-up")
+            awaitResponse("follow-up")
+            assertConnectionReused()
+            val replies = responses("evaluate")
+            if (replaceSession) {
+                assertTrue(replies.isEmpty())
+            } else {
+                assertEquals(1, replies.size)
+                assertTrue(replies.single().payload.contains("test-Test WebView"))
+            }
+        } finally {
+            resume.countDown()
+            MqttWebSettingsShadow.whenReading = null
+        }
+    }
+
+    @Test
     fun actualActivityCollectorsReplyToARealMqttRequestWithoutAService() {
         createConnectedActivity()
 
@@ -767,6 +849,39 @@ class MqttActivityHandoffTest {
         assertTrue(wakeLock.isHeld)
         assertTrue(settings.mqttUseForegroundService)
         assertConnectionReused()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun rejectedRepeatedStartClosesTheUnownedSubscriptionAndAllowsActivityReconnect() {
+        settings.mqttUseForegroundService = true
+        settings.mqttAutomaticReconnect = true
+        val host = createActivity(visible = false)
+        connect()
+        startService()
+        awaitCondition { MqttForegroundService.isHandlingMessages() }
+        host.destroy()
+        publishRequest("before-denial")
+        awaitResponse("before-denial")
+        val service = requireNotNull(serviceController).get()
+        shadowOf(service)
+            .setThrowInStartForeground(SecurityException("foreground revoked"))
+        assertEquals(Service.START_NOT_STICKY, service.onStartCommand(null, 0, 2))
+        assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+        assertFalse(MqttForegroundService.isHandlingMessages())
+        destroyService()
+        awaitSubscriptions(0)
+        awaitCondition {
+            connection.disconnected.count == 0L &&
+                MqttManager.getState() == MqttClientState.DISCONNECTED
+        }
+        assertTrue(settings.mqttUseForegroundService)
+        createActivity(visible = false)
+        connect()
+        publishRequest("after-denial")
+        awaitResponse("after-denial")
+        assertEquals(2, broker.connectionCount)
+        assertEquals(1, responses("after-denial").size)
     }
 
     @Test
@@ -1044,6 +1159,114 @@ class MqttActivityHandoffTest {
         awaitResponse("restored")
         assertEquals(1, responses("restored").size)
         assertEquals(3, broker.connectionCount)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun queuedServiceRestoresManualReconnectStoppedBeforeConnack() {
+        checkManualReconnectDuringHandshake(cancel = false)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun queuedServiceHonoursCancellationOfTheSecondHandshake() {
+        checkManualReconnectDuringHandshake(cancel = true)
+    }
+
+    private fun checkManualReconnectDuringHandshake(cancel: Boolean) {
+        settings.mqttUseForegroundService = true
+        settings.mqttAutomaticReconnect = true
+        val host = createActivity(visible = false)
+        connect()
+        val queued = requireNotNull(shadowOf(context).nextStartedService)
+        val closed = CountDownLatch(1)
+        MqttManager.disconnect(
+            DisconnectCause.USER_INITIATED_DISCONNECT,
+            onDisconnected = { closed.countDown() },
+        )
+        awaitCondition { connection.disconnected.count == 0L && closed.count == 0L }
+
+        MqttManager.connect(context)
+        val retry = broker.awaitConnection()
+        if (cancel) {
+            assertTrue(MqttManager.cancelConnect())
+        }
+        host.stop()
+        retry.acknowledgeConnect()
+        awaitCondition {
+            retry.disconnected.count == 0L &&
+                mqttField("pendingDisconnect").get(MqttManager) == null
+        }
+        assertTrue(retry.subscriptions.isEmpty())
+        val service = createService().get()
+        assertEquals(Service.START_STICKY, service.onStartCommand(queued, 0, 1))
+        if (cancel) {
+            assertServiceStaysDisconnected(expectedConnections = 2)
+            return
+        }
+        awaitCondition { MqttForegroundService.isHandlingMessages() }
+        connect()
+        publishRequest("reconnected")
+        awaitResponse("reconnected")
+        assertEquals(1, responses("reconnected").size)
+        assertEquals(3, broker.connectionCount)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun restartAcknowledgedBeforeAndroidDeliversTheStartIntentReportsSuccessOnce() {
+        checkRestartBeforeDelivery(cancel = false)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun restartCanBeCancelledWhileAndroidHoldsTheStartIntent() {
+        checkRestartBeforeDelivery(cancel = true)
+    }
+
+    private fun checkRestartBeforeDelivery(cancel: Boolean) {
+        settings.mqttUseForegroundService = true
+        val host = createActivity(visible = false)
+        connect()
+        val queued = requireNotNull(shadowOf(context).nextStartedService)
+        val first = connection
+        first.shouldAcknowledge = { !it.isDisconnectEvent() }
+        val errors = CopyOnWriteArrayList<String?>()
+        val successes = AtomicInteger()
+        MqttManager.restart(
+            context,
+            DisconnectCause.USER_INITIATED_RESTART,
+            onConnected = { successes.incrementAndGet() },
+            onError = errors::add,
+        )
+        host.stop()
+        awaitCondition { first.publications.any { it.isDisconnectEvent() } }
+        first.acknowledgePublication(
+            first.publications.first { it.isDisconnectEvent() },
+        )
+        awaitCondition {
+            first.disconnected.count == 0L &&
+                (errors.isNotEmpty() ||
+                    MqttManager.getState() == MqttClientState.CONNECTING)
+        }
+        assertTrue(errors.isEmpty())
+        assertEquals(0, successes.get())
+        assertEquals(1, broker.connectionCount)
+        if (cancel) {
+            assertTrue(MqttManager.cancelConnect())
+        }
+        val service = createService().get()
+        assertEquals(Service.START_STICKY, service.onStartCommand(queued, 0, 1))
+        if (cancel) {
+            assertServiceStaysDisconnected(expectedConnections = 1)
+            assertEquals(listOf("MQTT restart cancelled."), errors.toList())
+            assertEquals(0, successes.get())
+            return
+        }
+        awaitCondition { MqttForegroundService.isHandlingMessages() }
+        assertServiceRestoresMqtt(first)
+        assertEquals(emptyList<String?>(), errors.toList())
+        assertEquals(1, successes.get())
     }
 
     @Test
@@ -1989,12 +2212,14 @@ class DeniedMqttServiceActivity : MainActivity() {
 class MqttWebSettingsShadow {
     companion object {
         val unsafeLookups = AtomicInteger()
+        @Volatile var whenReading: (() -> Unit)? = null
 
         // Robolectric invokes the static WebSettings method reflectively.
         @Suppress("unused")
         @JvmStatic
         @Implementation
         fun getDefaultUserAgent(context: Context): String {
+            whenReading?.invoke()
             if (
                 !WebViewStartup.ready.value ||
                     Looper.myLooper() == Looper.getMainLooper() ||

@@ -16,7 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -493,7 +493,7 @@ class MqttOperationStateTest {
                 {
                     manager.publishSettingsResponse(
                         InboundSettingsRequest(),
-                        JSONObject(),
+                        buildJsonObject {},
                     )
                 },
             ),

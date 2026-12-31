@@ -267,16 +267,22 @@ internal class ManagedRestrictions private constructor(private val app: Context)
      * Approve work against the loaded configuration, not a later one. A refresh with
      * identical values preserves the approval. While an invalidating refresh is
      * pending, policy mutations must wait or decline rather than use the stale
-     * snapshot.
+     * snapshot. Multi-step setup can require an uninterrupted approval so a skipped
+     * step is retried even after the same values have returned.
      */
-    fun captureConfigurationApproval(): () -> Boolean {
-        val approved = checkNotNull(current.value).configurationRevision
+    fun captureConfigurationApproval(
+        requireUninterrupted: Boolean = false,
+    ): () -> Boolean {
+        val initial = checkNotNull(current.value)
+        val approved = initial.configurationRevision
+        val revision = initial.revision
         return {
             synchronized(revisionLock) {
                 val snapshot = current.value
                 snapshot != null &&
                     snapshot.revision >= required &&
-                    snapshot.configurationRevision == approved
+                    snapshot.configurationRevision == approved &&
+                    (!requireUninterrupted || revision >= required)
             }
         }
     }

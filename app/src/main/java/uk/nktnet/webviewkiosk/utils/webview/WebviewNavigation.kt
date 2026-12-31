@@ -35,10 +35,12 @@ object WebViewNavigation {
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
         isActive: () -> Boolean = { true },
+        awaitApproval: (suspend () -> Boolean)? = null,
     ) =
         systemSettings.history.navigate(
             ::backIndex,
             isActive = isActive,
+            awaitApproval = awaitApproval,
             load = customLoadUrl,
         )
 
@@ -57,10 +59,12 @@ object WebViewNavigation {
         customLoadUrl: (newUrl: String) -> Unit,
         systemSettings: SystemSettings,
         isActive: () -> Boolean = { true },
+        awaitApproval: (suspend () -> Boolean)? = null,
     ) =
         systemSettings.history.navigate(
             ::forwardIndex,
             isActive = isActive,
+            awaitApproval = awaitApproval,
             load = customLoadUrl,
         )
 

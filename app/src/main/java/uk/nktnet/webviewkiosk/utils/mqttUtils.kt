@@ -170,15 +170,19 @@ fun initMqttForegroundService(context: Context, start: Boolean) {
                 MqttForegroundService.EXTRA_START_GENERATION,
                 MqttManager.serviceStartGeneration,
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            val component =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            MqttManager.recordServiceStart(queued = component != null)
         } else {
+            MqttManager.recordServiceStart(queued = false)
             context.stopService(intent)
         }
     } catch (e: Exception) {
+        MqttManager.recordServiceStart(queued = false)
         val errorMessage =
             "Failed to ${if (start) {
 "start"

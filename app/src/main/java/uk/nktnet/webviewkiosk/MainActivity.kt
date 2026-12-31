@@ -885,11 +885,12 @@ open class MainActivity : AppCompatActivity() {
         val configured: Boolean,
     )
 
-    // Called on the policy worker. A refresh can begin during any owner query.
+    // Setup can skip the feature write during a refresh. Retry outside
+    // the policy worker even if that refresh finished before the final check.
     private fun configureOwner(): Boolean {
         val approved =
             ManagedRestrictions.get(applicationContext)
-                .captureConfigurationApproval()
+                .captureConfigurationApproval(requireUninterrupted = true)
         if (!approved()) {
             return false
         }

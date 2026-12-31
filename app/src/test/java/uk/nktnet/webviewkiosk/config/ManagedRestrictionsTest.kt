@@ -61,6 +61,7 @@ import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.services.UnifiedPushService
+import uk.nktnet.webviewkiosk.utils.applyLockTaskFeatures
 import uk.nktnet.webviewkiosk.utils.requestManualLock
 import uk.nktnet.webviewkiosk.utils.updateDeviceSettings
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
@@ -461,6 +462,48 @@ class ManagedRestrictionsTest {
             release.countDown()
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun ownerSetupCannotReportSuccessAfterAnIdenticalRefreshSkippedHome() {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        shadowOf(policy).setDeviceOwner(admin)
+        policy.setLockTaskPackages(admin, arrayOf(app.packageName))
+        policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+        UserSettings(app).lockTaskFeatureHome = true
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val approved =
+            store.captureConfigurationApproval(requireUninterrupted = true)
+        // A routine message delivery check does not interrupt owner setup.
+        runBlocking { store.awaitRevision(store.requestDeliveryCheck()) }
+        assertTrue(approved())
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            store.requestRefresh()
+            awaitMainThreadResult {
+                DeviceOwnerManager.withPolicy {
+                    applyLockTaskFeatures(app, approved)
+                }
+            }
+            assertEquals(0, policy.getLockTaskFeatures(admin) and home)
+        } finally {
+            release.countDown()
+        }
+        // The same policy is current again before the worker checks completion.
+        runBlocking { store.awaitCurrent() }
+        assertFalse("Owner preparation must retry the missed write", approved())
+        val retry = store.captureConfigurationApproval(requireUninterrupted = true)
+        awaitMainThreadResult {
+            DeviceOwnerManager.withPolicy { applyLockTaskFeatures(app, retry) }
+        }
+        assertTrue(retry())
+        assertEquals(home, policy.getLockTaskFeatures(admin) and home)
     }
 
     @Test

@@ -318,12 +318,12 @@ class MqttForegroundService : Service() {
 
     @Suppress("SameReturnValue")
     private fun stopAfterRejectedStart(startId: Int): Int {
-        stopProcessing()
+        stopProcessing(rejectedStart = true)
         stopSelf(startId)
         return START_NOT_STICKY
     }
 
-    private fun stopProcessing() {
+    private fun stopProcessing(rejectedStart: Boolean = false) {
         isServiceActive = false
         startupJob?.cancel()
         startupJob = null
@@ -331,9 +331,9 @@ class MqttForegroundService : Service() {
         if (
             messageHost.compareAndSet(this, null) && !MainActivity.hasStartedHost()
         ) {
-            if (!UserSettings(this).mqttUseForegroundService) {
-                // An opt-out can arrive through MQTT with no activity to
-                // take over. Retire the socket, including a late CONNACK.
+            if (rejectedStart || !UserSettings(this).mqttUseForegroundService) {
+                // A failed promotion or opt-out leaves no handler for this
+                // subscription. Retire the socket, including a late CONNACK.
                 MqttManager.disconnect(DisconnectCause.SYSTEM_ACTIVITY_STOPPED)
             } else {
                 MqttManager.cancelPendingHostConnection()
