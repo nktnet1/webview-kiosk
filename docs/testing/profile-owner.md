@@ -176,6 +176,54 @@ kiosk activity. Release the query. Verify that the stopped host sends no
 launch intent and starts no Lock Task service. Repeat without leaving the
 kiosk and verify that the selected app launches once.
 
+### Kiosk actions during an unchanged settings refresh
+
+On Android 9 and 13, use a device owner with Lock on Launch off and the
+Lock Task Home feature on. Allowlist the kiosk and a second launchable app.
+Wait for the WebView and owner setup. Run each case once without a refresh.
+Restore the starting state before testing the overlap.
+
+1. In `MainActivityWebViewRefreshTest`, hold the action's first
+   `DevicePolicyManager.getLockTaskPackages` call on the policy worker.
+2. Deliver `ACTION_APPLICATION_RESTRICTIONS_CHANGED` without changing any
+   values. Hold the read with `BlockingRestrictionsShadow.onRead`. For remote
+   commands, also try starting the read by pausing and resuming the same
+   activity without stopping it.
+3. Once the read starts, release the policy call. Let the worker return and
+   drain the main looper before releasing the unchanged settings. Keep the
+   UI responsive and finish both reads before the timeout.
+4. Check the actual result once settings are current. A command completion
+   event alone does not prove the action ran.
+
+- Tap Lock, then test `lock` separately over MQTT and UnifiedPush. Each
+  attempt should enter Lock Task once without a second tap or command.
+- Start locked. Test local Unlock both without a prompt and after successful
+  custom authentication. Test `unlock` over each transport. Each attempt
+  should exit Lock Task once.
+- With the device awake and unlocked, send `lock_device` over each transport.
+  Verify one `lockNow()` call. On a device, verify Android itself locks.
+- In Lock Task, select the second app locally, then exercise `launch_package`
+  over each transport. Verify one launch intent for the intended component.
+
+Repeat with the remote source disabled by the refresh or the local activity
+stopped while waiting. Confirm the pending action cannot run later.
+
+### Lock Task package edits during an unchanged refresh
+
+Test adding and removing a package with the same owner and an authorised
+settings session. Keep an unrelated entry on the list. For each edit, run
+an uninterrupted control and repeat the unchanged refresh at two points.
+
+1. Hold the package read used to compute the new list, after the capability
+   check and before the write.
+2. Separately, let Android apply `setLockTaskPackages` and hold the return
+   from that call before the app verifies the result.
+
+In each run, release the policy call before the settings read. Check that
+`changeLockTaskPackage` reports success, the open list matches Android
+without reopening the dialog and the unrelated entry survives. Count writes
+to make sure an edit already applied by Android is not repeated.
+
 ### MQTT disablement
 
 1. Connect the foreground service to the loopback broker in
@@ -256,6 +304,26 @@ Check for exactly one history entry, the updated home URL and one reply with
 the original request ID. Send a follow-up request to verify the connection
 still works. Repeat without a refresh and compare outcomes. In a separate
 run, disable MQTT during the refresh and verify the pending work is dropped.
+
+### MQTT replies during activity recreation
+
+Use `MqttActivityHandoffTest` on Android 9 and 13 with foreground service
+mode off. Repeat the following sequence on one connection with unique
+request IDs for every cycle.
+
+1. Wait for subscriptions, then destroy the activity for a configuration
+   change. Confirm the original broker connection stays open.
+2. Send `get_settings` and wait for its ID on `requestsFlow` before creating
+   the replacement activity. Let the replacement resume with unchanged
+   settings, then send a second request.
+3. Check the broker's `requestMessageId` values. Both replies must arrive
+   once, in order, without reconnecting or resubscribing. Record missing
+   replies separately from late or duplicate replies.
+
+For a controlled overlap, start the resume refresh after the handler checks
+the session but before the final publish check. Let the unchanged read finish
+and verify the first reply still arrives. Repeat with the session replaced.
+The new connection must never receive the old request's reply.
 
 ### MQTT while Android holds the foreground service start
 
