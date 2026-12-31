@@ -53,6 +53,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -166,7 +167,12 @@ open class MainActivity : AppCompatActivity() {
         private const val PENDING_WEBVIEW_LAUNCH = "pendingWebViewLaunch"
         private const val PENDING_HOME_NAVIGATION = "pendingHomeNavigation"
         private val createdHosts = mutableSetOf<MainActivity>()
-        private val startedHosts = mutableSetOf<MainActivity>()
+        // The MQTT worker only needs to know whether any activity is started.
+        // Keep task ordering for lifecycle handoffs on main.
+        private val startedHosts = CopyOnWriteArraySet<MainActivity>()
+
+        internal fun hasStartedHost(): Boolean = startedHosts.isNotEmpty()
+
         private var activeEventHost by mutableStateOf<MainActivity?>(null)
         @Volatile private var policyEventHost: MainActivity? = null
 
@@ -298,7 +304,7 @@ open class MainActivity : AppCompatActivity() {
                 }
             }
             lifecycleScope.launch {
-                restrictions.awaitReady()
+                restrictions.awaitCurrent()
                 if (isFinishing || isDestroyed) {
                     return@launch
                 }
@@ -683,13 +689,14 @@ open class MainActivity : AppCompatActivity() {
             return null
         }
         val approval = AuthenticationManager.captureApproval() ?: return null
+        val session = captureResumedSessionApproval()
         // Consuming the result changes the LaunchedEffect key. Run the entire
         // suspending action in the activity scope, not the cancelling effect.
         return lifecycleScope.launch {
             val unlocked =
                 tryUnlockTask(
                     this@MainActivity,
-                    canDispatch = { resumedForLockTask && approval() },
+                    canDispatch = { session() && approval() },
                     canUseActivity = ::isApplicationEventHost,
                 )
             if (unlocked) {
@@ -740,10 +747,7 @@ open class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
             RemoteMessageManager.requestsFlow.collect { request ->
                 if (
-                    canHandleMqttMessages() &&
-                        request.source ==
-                            RemoteMessageManager.RemoteMessage.Source.MQTT &&
-                        request.tryClaim()
+                    request.tryClaimMqtt(this@MainActivity, ::canHandleMqttMessages)
                 ) {
                     RemoteInboundHandler.handleInboundMqttRequest(
                         this@MainActivity,
@@ -755,10 +759,7 @@ open class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
             RemoteMessageManager.settingsFlow.collect { settings ->
                 if (
-                    canHandleMqttMessages() &&
-                        settings.source ==
-                            RemoteMessageManager.RemoteMessage.Source.MQTT &&
-                        settings.tryClaim()
+                    settings.tryClaimMqtt(this@MainActivity, ::canHandleMqttMessages)
                 ) {
                     RemoteInboundHandler.handleInboundSettings(
                         this@MainActivity,
@@ -797,10 +798,10 @@ open class MainActivity : AppCompatActivity() {
         startedHosts.add(this)
         activateEventHost(this)
         super.onStart()
+        // The application may have started a read before this activity existed.
+        // Invalidate it even while activity initialization is suspended.
+        ManagedRestrictions.get(applicationContext).requestRefresh()
         if (this::userSettings.isInitialized) {
-            // Owner preparation starts before resume. Invalidate the warm
-            // snapshot before a worker can apply its feature flags.
-            ManagedRestrictions.get(applicationContext).requestRefresh()
             startReadyHost(isFirstStartedHost)
         }
     }
@@ -811,15 +812,16 @@ open class MainActivity : AppCompatActivity() {
         }
         updateLocalDeviceSettings(this)
         startOwnerPreparation()
-        if (userSettings.mqttEnabled) {
-            MqttManager.connect(applicationContext)
-            if (
-                isFirstStartedHost &&
-                    userSettings.mqttUseForegroundService &&
-                    MqttManager.isConnected()
-            ) {
-                MqttManager.publishAppForegroundEvent()
-            }
+        // onStart invalidated the previous settings. A managed enablement can
+        // arrive after this host resumes, even without a foreground service.
+        MqttForegroundService.connectForHost(applicationContext)
+        if (
+            isFirstStartedHost &&
+                userSettings.mqttEnabled &&
+                userSettings.mqttUseForegroundService &&
+                MqttManager.isConnected()
+        ) {
+            MqttManager.publishAppForegroundEvent()
         }
         logWindowLifecycle("onStart completed")
     }
@@ -984,10 +986,10 @@ open class MainActivity : AppCompatActivity() {
                 AuthenticationManager.init(this)
             }
         }
+        // A start read may already have captured the old policy, including
+        // when we are still waiting for the first snapshot.
+        ManagedRestrictions.get(applicationContext).requestRefresh()
         if (ready) {
-            // An in-flight start read may already have captured the old policy.
-            // Supersede it before deciding whether to admit content or lock.
-            ManagedRestrictions.get(applicationContext).requestRefresh()
             resumeReadyHost()
         }
     }

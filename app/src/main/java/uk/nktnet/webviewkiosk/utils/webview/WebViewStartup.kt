@@ -155,6 +155,12 @@ internal object WebViewStartup {
         }
     }
 
+    // Provider-only callers do not need the content blocker to finish loading.
+    suspend fun awaitProviderReady(context: Context) {
+        start(context)
+        (testGate ?: gate).awaitReady()
+    }
+
     suspend fun awaitReady(context: Context) {
         start(context)
         ready.first { it }

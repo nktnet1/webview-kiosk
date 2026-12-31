@@ -22,8 +22,12 @@ class SslErrorRequest(
     val error: SslError?,
     private val onProceed: () -> Unit,
     private val onCancel: () -> Unit,
+    internal val policyApproval: (() -> Boolean)? = null,
 ) {
     private val completed = AtomicBoolean(false)
+
+    internal val isPending: Boolean
+        get() = !completed.get()
 
     fun proceed() {
         if (completed.compareAndSet(false, true)) {

@@ -275,8 +275,10 @@ internal class LoopbackMqttBroker : AutoCloseable {
                                             byteArrayOf(0) +
                                             grants.toByteArray(),
                                     )
-                                    subscriptions.addAll(topics)
+                                    // Tests use the topic set as their readiness
+                                    // signal, then check the count for duplicates.
                                     subscriptionCount.addAndGet(topics.size)
+                                    subscriptions.addAll(topics)
                                 }
                                 12 -> send(0xD0, byteArrayOf())
                                 14 -> {

@@ -57,6 +57,23 @@ object RemoteMessageManager {
 
         // Activity/service collectors share this claim for settings and requests.
         fun tryClaim(): Boolean = canDispatch() && claimed.compareAndSet(false, true)
+
+        // A resume can invalidate the snapshot between broker acceptance and
+        // collection. Keep the FIFO slot, then recheck the host and the original
+        // session before either collector takes ownership.
+        internal suspend fun tryClaimMqtt(
+            context: Context,
+            canHandle: () -> Boolean,
+        ): Boolean {
+            if (source != Source.MQTT || claimed.get()) {
+                return false
+            }
+            val restrictions = ManagedRestrictions.get(context)
+            if (!restrictions.isCurrent && !restrictions.awaitCurrentForPolicy()) {
+                return false
+            }
+            return canHandle() && tryClaim()
+        }
     }
 
     val commandsFlow: SharedFlow<RemoteMessage<InboundCommandMessage>>
@@ -143,7 +160,11 @@ object RemoteMessageManager {
                     if (!approval.awaitCurrent()) {
                         return@withContext
                     }
-                    var nativeContext = appContext
+                    // MQTT supplies its application context for policy checks.
+                    // Only a live activity or service can host its native work.
+                    var nativeContext = appContext.takeUnless {
+                        source == RemoteMessage.Source.MQTT
+                    }
 
                     fun reportFailure(e: Exception) {
                         Log.e(

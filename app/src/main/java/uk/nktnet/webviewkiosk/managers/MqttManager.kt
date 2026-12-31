@@ -42,6 +42,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -97,6 +98,7 @@ import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.isValidMqttPublishTopic
 import uk.nktnet.webviewkiosk.utils.isValidMqttSubscribeTopic
 import uk.nktnet.webviewkiosk.utils.resolveMqttVariables
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 
 data class MqttLogEntry(
     val timestamp: Date,
@@ -150,6 +152,8 @@ object MqttManager {
         private var count = 0
         private var bytes = 0L
 
+        @Synchronized fun isEmpty() = count == 0
+
         @Synchronized
         fun reserve(size: Int): Boolean {
             if (count >= 100 || (count != 0 && bytes + size > MAX_BYTES)) {
@@ -166,6 +170,9 @@ object MqttManager {
             bytes -= size
         }
     }
+
+    internal val hasPendingDeliveries: Boolean
+        get() = !PendingDeliveries.isEmpty()
 
     @Volatile private var homeAssistantSession: HomeAssistantMqttSession? = null
 
@@ -184,7 +191,10 @@ object MqttManager {
 
     @Volatile private var pendingDisconnect: DisconnectOperation? = null
     private var disconnectRequestId = 0L
-    @Volatile private var checkingConnection = false
+
+    private class ConnectionCheck(val job: Job, val forHost: Boolean)
+
+    @Volatile private var connectionCheck: ConnectionCheck? = null
     @SuppressLint("NewApi")
     private var reconnectCancellation = CompletableFuture<Void>()
 
@@ -231,7 +241,7 @@ object MqttManager {
     @Synchronized
     private fun disconnectIfDisabled() {
         if (
-            (client != null || checkingConnection) &&
+            (client != null || connectionCheck != null) &&
                 effectiveSettings?.mqttEnabled == false
         ) {
             disconnect(
@@ -242,7 +252,6 @@ object MqttManager {
     }
 
     @Synchronized
-    @SuppressLint("NewApi")
     fun updateConfig(
         context: Context,
         rebuildClient: Boolean = true,
@@ -262,41 +271,12 @@ object MqttManager {
             // disconnect/restart.
             return
         }
+        // Activity creation only needs the saved templates. Building the
+        // transport here could synchronously initialise the WebView provider.
         config = readConfig(context, userSettings)
         if (rebuildClient) {
-            pendingCancelConnect.set(false)
-            reconnectCancellation = CompletableFuture()
+            client = null
             configurationError = null
-            client =
-                if (!config.enabled) {
-                    null
-                } else {
-                    try {
-                        require(
-                            !config.homeAssistantEnabled ||
-                                HomeAssistantDiscovery.isValidPrefix(
-                                    config.homeAssistantDiscoveryPrefix,
-                                ),
-                        ) {
-                            "Invalid Home Assistant discovery prefix."
-                        }
-                        require(
-                            config.homeAssistantEnabled ||
-                                isValidMqttPublishTopic(
-                                    mqttVariableReplacement(config.willTopic),
-                                ),
-                        ) {
-                            "Invalid MQTT will topic after variable replacement."
-                        }
-                        buildClient(context)
-                    } catch (e: Exception) {
-                        configurationError =
-                            e.message ?: "Invalid MQTT configuration."
-                        addDebugLog("configuration invalid", configurationError)
-                        Log.e(javaClass.simpleName, "Failed to build MQTT client", e)
-                        null
-                    }
-                }
         }
     }
 
@@ -375,10 +355,42 @@ object MqttManager {
         )
     }
 
+    private fun MqttConfig.needsWebViewProvider(): Boolean {
+        val placeholder = $$"${$${GlobalVariableName.DEFAULT_USER_AGENT.name}}"
+        return clientId.contains(placeholder) ||
+            publishEventTopic.contains(placeholder) ||
+            publishResponseTopic.contains(placeholder) ||
+            subscribeCommandTopic.contains(placeholder) ||
+            subscribeSettingsTopic.contains(placeholder) ||
+            subscribeRequestTopic.contains(placeholder) ||
+            (!homeAssistantEnabled &&
+                (willTopic.contains(placeholder) ||
+                    willPayload.contains(placeholder)))
+    }
+
     @SuppressLint("NewApi")
-    private fun buildClient(context: Context): Mqtt5AsyncClient {
+    private fun buildClient(
+        context: Context,
+        config: MqttConfig,
+        stopReconnect: CompletableFuture<Void>,
+    ): Mqtt5AsyncClient {
+        fun resolve(value: String) =
+            resolveMqttVariables(
+                context,
+                value,
+                config.username,
+                config.appInstanceId,
+            )
+
+        require(
+            !config.homeAssistantEnabled ||
+                HomeAssistantDiscovery.isValidPrefix(
+                    config.homeAssistantDiscoveryPrefix,
+                ),
+        ) {
+            "Invalid Home Assistant discovery prefix."
+        }
         lateinit var builtClient: Mqtt5AsyncClient
-        val stopReconnect = reconnectCancellation
         var builder =
             MqttClient.builder()
                 .useMqttVersion5()
@@ -408,7 +420,7 @@ object MqttManager {
         }
 
         if (config.clientId.isNotEmpty()) {
-            builder = builder.identifier(mqttVariableReplacement(config.clientId))
+            builder = builder.identifier(resolve(config.clientId))
         }
 
         builder =
@@ -439,13 +451,14 @@ object MqttManager {
             } else {
                 null
             }
+        val willTopic = ha?.availabilityTopic ?: resolve(config.willTopic)
+        require(isValidMqttPublishTopic(willTopic)) {
+            "Invalid MQTT will topic after variable replacement."
+        }
         var will =
             builder
                 .willPublish()
-                .topic(
-                    ha?.availabilityTopic
-                        ?: mqttVariableReplacement(config.willTopic),
-                )
+                .topic(willTopic)
                 .qos(
                     if (ha == null) {
                         config.willQos.toMqttQos()
@@ -465,7 +478,7 @@ object MqttManager {
                 .contentType("text/plain")
                 .payload(
                     (if (ha == null) {
-                            mqttVariableReplacement(config.willPayload)
+                            resolve(config.willPayload)
                         } else {
                             "offline"
                         })
@@ -688,17 +701,26 @@ object MqttManager {
         onError: ((String?) -> Unit)? = null,
         canStart: () -> Boolean = { true },
         verifiedRevision: Long? = null,
+        waitForSettings: Boolean = false,
     ) {
-        if (!observeEnablement(context).mqttEnabled) {
+        val app = context.applicationContext
+        val restrictions = ManagedRestrictions.get(app)
+        // A connect queued behind shutdown may resume after its last host left.
+        if (waitForSettings && !canStart()) {
+            return
+        }
+        val settings = observeEnablement(app)
+        if ((!waitForSettings || restrictions.isCurrent) && !settings.mqttEnabled) {
             disconnectIfDisabled()
-            onError?.invoke("MQTT is not enabled in app settings.")
-            addDebugLog("connect failed", "MQTT is not enabled in settings")
+            if (!waitForSettings) {
+                onError?.invoke("MQTT is not enabled in app settings.")
+                addDebugLog("connect failed", "MQTT is not enabled in settings")
+            }
             return
         }
         val operation = pendingDisconnect
         if (operation != null) {
             val requestId = disconnectRequestId
-            val appContext = context.applicationContext
             operation.completion.whenComplete { _, throwable ->
                 synchronized(this) {
                     if (requestId != disconnectRequestId) {
@@ -706,13 +728,19 @@ object MqttManager {
                     } else if (throwable != null) {
                         onError?.invoke(throwable.message)
                     } else {
-                        connect(appContext, onConnected, onError, canStart)
+                        connect(
+                            app,
+                            onConnected,
+                            onError,
+                            canStart,
+                            waitForSettings = waitForSettings,
+                        )
                     }
                 }
             }
             return
         }
-        if (checkingConnection) {
+        if (connectionCheck != null) {
             onError?.invoke(
                 "An MQTT connection or cancellation is already in progress.",
             )
@@ -732,58 +760,95 @@ object MqttManager {
             }
             return
         }
-        // The first start can precede both onResume and Android's change
-        // notification. Build the client only from a verified configuration.
-        // Release the manager monitor while the restrictions worker reads it.
-        val app = context.applicationContext
-        val restrictions = ManagedRestrictions.get(app)
+        // A foreground host stays interested until stop or cancellation. A
+        // one-off request still has a bounded wait for managed settings.
         val requestId = disconnectRequestId
-        checkingConnection = true
-        scope.launch {
-            var handedOff = false
-            try {
-                val revision =
-                    verifiedRevision ?: restrictions.requestDeliveryCheck()
-                while (restrictions.awaitCurrentForPolicy(revision)) {
-                    synchronized(this@MqttManager) {
-                        if (requestId != disconnectRequestId || !canStart()) {
+        var handedOff = false
+        val check =
+            scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val revision =
+                        verifiedRevision ?: restrictions.requestDeliveryCheck()
+                    while (true) {
+                        if (waitForSettings) {
+                            restrictions.awaitRevision(revision)
+                        } else if (!restrictions.awaitCurrentForPolicy(revision)) {
                             return@launch
                         }
                         val approved = restrictions.captureConfigurationApproval()
                         if (!approved()) {
-                            return@synchronized
+                            continue
                         }
-                        if (effectiveSettings?.mqttEnabled == true) {
-                            updateConfig(app)
-                        }
-                        // A lifecycle refresh may supersede the read during setup.
-                        if (!approved()) {
-                            return@synchronized
-                        }
-                        if (requestId != disconnectRequestId || !canStart()) {
+                        if (!settings.mqttEnabled || !canStart()) {
                             return@launch
                         }
-                        checkingConnection = false
-                        handedOff = true
-                        startConnection(app, onConnected, onError)
-                        return@launch
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                addDebugLog("connect failed", e.message)
-            } finally {
-                if (!handedOff) {
-                    synchronized(this@MqttManager) {
-                        if (requestId == disconnectRequestId) {
-                            checkingConnection = false
+                        // Never hold the manager lock over provider work. Stop and
+                        // cancellation must stay responsive even if warm-up stalls.
+                        val candidate = readConfig(app, settings)
+                        if (candidate.needsWebViewProvider()) {
+                            WebViewStartup.awaitProviderReady(app)
+                            if (!approved()) {
+                                continue
+                            }
+                        }
+                        val stopReconnect = CompletableFuture<Void>()
+                        var error: Exception? = null
+                        val prepared =
+                            try {
+                                buildClient(app, candidate, stopReconnect)
+                            } catch (e: Exception) {
+                                error = e
+                                null
+                            }
+                        if (candidate != readConfig(app, settings)) {
+                            continue
+                        }
+                        synchronized(this@MqttManager) {
+                            if (requestId != disconnectRequestId || !canStart()) {
+                                return@launch
+                            }
+                            if (!approved()) {
+                                return@synchronized
+                            }
+                            config = candidate
+                            reconnectCancellation = stopReconnect
+                            pendingCancelConnect.set(false)
+                            client = prepared
+                            configurationError = error?.let {
+                                val message =
+                                    it.message ?: "Invalid MQTT configuration."
+                                addDebugLog("configuration invalid", message)
+                                Log.e(
+                                    javaClass.simpleName,
+                                    "Failed to build MQTT client",
+                                    it,
+                                )
+                                message
+                            }
+                            connectionCheck = null
+                            handedOff = true
+                            startConnection(app, onConnected, onError)
+                            return@launch
                         }
                     }
-                    onError?.invoke("MQTT connection cancelled.")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    addDebugLog("connect failed", e.message)
                 }
             }
+        connectionCheck = ConnectionCheck(check, forHost = waitForSettings)
+        check.invokeOnCompletion {
+            if (!handedOff) {
+                synchronized(this) {
+                    if (connectionCheck?.job === check) {
+                        connectionCheck = null
+                    }
+                }
+                onError?.invoke("MQTT connection cancelled.")
+            }
         }
+        check.start()
     }
 
     private fun startConnection(
@@ -1729,6 +1794,7 @@ object MqttManager {
                 RemoteMessageManager.emitCommand(
                     command,
                     RemoteMessageManager.RemoteMessage.Source.MQTT,
+                    context = effectiveSettings?.context,
                     canDispatch = canDispatch,
                 )
             } else {
@@ -1742,6 +1808,7 @@ object MqttManager {
             RemoteMessageManager.emitCommand(
                 InboundErrorCommand(e.message ?: e.toString()),
                 RemoteMessageManager.RemoteMessage.Source.MQTT,
+                context = effectiveSettings?.context,
                 canDispatch = canDispatch,
             )
             val messageId = getValueFromPrimitiveJson(payloadStr, "messageId")
@@ -1924,17 +1991,33 @@ object MqttManager {
     fun isConnected(): Boolean = client?.state?.isConnected ?: false
 
     fun getState() =
-        if (checkingConnection) {
+        if (connectionCheck != null) {
             MqttClientState.CONNECTING
         } else {
             client?.state ?: MqttClientState.DISCONNECTED
         }
 
+    private fun cancelConnectionCheck() {
+        val check = connectionCheck
+        connectionCheck = null
+        check?.job?.cancel()
+    }
+
+    // Service teardown may precede provider readiness. Cancel only the pending
+    // automatic check, leaving manual requests and live transports alone.
+    @Synchronized
+    internal fun cancelPendingHostConnection() {
+        if (connectionCheck?.forHost == true) {
+            disconnectRequestId++
+            cancelConnectionCheck()
+        }
+    }
+
     @Synchronized
     fun cancelConnect(): Boolean {
-        if (checkingConnection) {
+        if (connectionCheck != null) {
             disconnectRequestId++
-            checkingConnection = false
+            cancelConnectionCheck()
             return true
         }
         val c = client ?: return false
@@ -2055,7 +2138,7 @@ object MqttManager {
         // A later stop/disable cancels any connect deferred by an earlier foreground
         // start.
         disconnectRequestId++
-        checkingConnection = false
+        cancelConnectionCheck()
         val existingOperation = pendingDisconnect
         val c = existingOperation?.client ?: client
         if (

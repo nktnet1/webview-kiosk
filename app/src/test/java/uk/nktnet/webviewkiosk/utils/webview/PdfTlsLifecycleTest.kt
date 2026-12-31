@@ -1,21 +1,55 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
+import android.net.http.SslCertificate
 import android.net.http.SslError
+import android.net.http.X509TrustManagerExtensions
+import android.os.Bundle
 import android.webkit.ClientCertRequest
+import androidx.activity.ComponentActivity
+import java.net.URL
+import java.security.KeyStore
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.util.Date
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSession
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowDialog
+import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
+import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
+import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.utils.webview.handlers.cancelPdfSourceRequests
+import uk.nktnet.webviewkiosk.utils.webview.handlers.handleSslErrorPromptRequest
 import uk.nktnet.webviewkiosk.utils.webview.handlers.registerPdfSource
 
 /**
@@ -23,6 +57,16 @@ import uk.nktnet.webviewkiosk.utils.webview.handlers.registerPdfSource
  * state.
  */
 @RunWith(RobolectricTestRunner::class)
+@LooperMode(LooperMode.Mode.PAUSED)
+@Config(
+    sdk = [28],
+    shadows =
+        [
+            BlockingRestrictionsShadow::class,
+            PdfTrustExtensionsShadow::class,
+            PdfCertificateShadow::class,
+        ],
+)
 class PdfTlsLifecycleTest {
     private val createdTokens = mutableListOf<String>()
 
@@ -166,6 +210,226 @@ class PdfTlsLifecycleTest {
         assertTrue(stateFor(second).hasPendingRequests)
     }
 
+    @Test
+    fun firstPdfCertificateErrorShowsOneCancellableWarning() {
+        checkFirstWarning(Refresh.NONE)
+    }
+
+    @Test
+    fun firstPdfCertificateErrorWaitsForAnUnchangedRefresh() {
+        checkFirstWarning(Refresh.UNCHANGED)
+    }
+
+    @Test
+    fun policyChangeBeforeUiDeliveryDiscardsTheOriginalPdfWarning() {
+        checkFirstWarning(Refresh.CHANGED)
+    }
+
+    @Test
+    fun replacingPdfWhileItsFirstWarningWaitsDiscardsTheRequest() {
+        checkFirstWarning(Refresh.REPLACED)
+    }
+
+    @Test
+    fun pendingRefreshCannotUseACachedPdfApprovalOrProceedMode() {
+        val app = RuntimeEnvironment.getApplication()
+        val settings =
+            UserSettings(app).apply { sslErrorMode = SslErrorModeOption.PROMPT }
+        val store = ManagedRestrictions.get(app)
+        runBlocking { store.refresh() }
+        val state = PdfTlsState()
+        val connection = OfflinePdfConnection()
+        val session = mismatchedSession()
+        val requests = mutableListOf<SslErrorRequest>()
+        state.configureConnection(
+            connection,
+            app,
+            settings,
+            isActive = { true },
+            onClientCertificateRequired = {
+                error("Unexpected client certificate request")
+            },
+            onSslError = { requests.add(it) },
+            onApproved = {},
+        )
+        fun verify() =
+            connection.hostnameVerifier.verify(connection.url.host, session)
+        assertFalse(verify())
+        requests.single().proceed()
+        assertTrue(verify())
+
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle().apply {
+                putString(
+                    UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
+                    SslErrorModeOption.BLOCK.name,
+                )
+            }
+        }
+        try {
+            store.requestRefresh()
+            assertFalse(verify())
+            settings.sslErrorMode = SslErrorModeOption.PROCEED
+            assertFalse(verify())
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            BlockingRestrictionsShadow.onRead = null
+        }
+        assertFalse(verify())
+        assertEquals(1, requests.size)
+        assertFalse(state.hasPendingRequests)
+    }
+
+    private enum class Refresh {
+        NONE,
+        UNCHANGED,
+        CHANGED,
+        REPLACED,
+    }
+
+    private fun checkFirstWarning(refresh: Refresh) {
+        val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = host.get()
+        activity.setTheme(R.style.Theme_WebviewKiosk)
+        val dialogs = WebViewDialogController(activity)
+        val warnings = Job()
+        val store = ManagedRestrictions.get(activity)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            runBlocking { store.refresh() }
+            val settings =
+                UserSettings(activity).apply {
+                    sslErrorMode = SslErrorModeOption.PROMPT
+                }
+            val connection = OfflinePdfConnection()
+            val url = connection.url.toString()
+            val token = register(url)
+            val state = stateFor(token)
+            val requests = mutableListOf<SslErrorRequest>()
+            val session = mismatchedSession()
+            if (refresh != Refresh.NONE) {
+                BlockingRestrictionsShadow.onRead = {
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    Bundle().apply {
+                        if (refresh == Refresh.CHANGED) {
+                            // Keep PROMPT in effect under a different policy.
+                            putString(
+                                UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
+                                SslErrorModeOption.PROMPT.name,
+                            )
+                        }
+                    }
+                }
+                store.requestRefresh()
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+            }
+
+            state.configureConnection(
+                connection,
+                activity,
+                settings,
+                isActive = { true },
+                onClientCertificateRequired = {
+                    error("Unexpected client certificate request")
+                },
+                onSslError = { requests.add(it) },
+                onApproved = { error("Unexpected PDF retry") },
+            )
+            repeat(2) {
+                assertFalse(
+                    connection.hostnameVerifier.verify(connection.url.host, session),
+                )
+            }
+            assertTrue(state.hasPendingRequests)
+            val request = requests.single()
+            assertEquals(SslError.SSL_IDMISMATCH, request.error?.primaryError)
+            val before = ShadowDialog.getLatestDialog()
+            if (refresh == Refresh.CHANGED) {
+                release.countDown()
+                runBlocking { store.awaitCurrent() }
+            }
+
+            handleSslErrorPromptRequest(
+                activity,
+                settings,
+                request,
+                dialogs,
+                CoroutineScope(warnings + Dispatchers.Main.immediate),
+            )
+            if (!store.isCurrent) {
+                assertSame(before, ShadowDialog.getLatestDialog())
+                assertTrue(state.hasPendingRequests)
+            }
+            if (refresh == Refresh.REPLACED) {
+                register(url, token)
+            }
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            if (refresh == Refresh.REPLACED || refresh == Refresh.CHANGED) {
+                awaitMainThreadCondition { warnings.children.none() }
+                assertSame(before, ShadowDialog.getLatestDialog())
+            } else {
+                awaitMainThreadCondition {
+                    ShadowDialog.getLatestDialog() !== before
+                }
+                val warning = requireNotNull(ShadowDialog.getLatestDialog())
+                assertTrue(warning.isShowing)
+                warning.cancel()
+                awaitMainThreadCondition {
+                    !warning.isShowing && !state.hasPendingRequests
+                }
+            }
+            assertFalse(state.hasPendingRequests)
+            request.proceed()
+            assertTrue(approvals(state).isEmpty())
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            BlockingRestrictionsShadow.onRead = null
+            warnings.cancel()
+            dialogs.dispose()
+            host.pause().stop().destroy()
+        }
+    }
+
+    private class OfflinePdfConnection :
+        HttpsURLConnection(URL("https://reports.invalid/private.pdf")) {
+        override fun connect() = error("Network access is unexpected")
+
+        override fun disconnect() = Unit
+
+        override fun usingProxy() = false
+
+        override fun getCipherSuite() = error("No connection")
+
+        override fun getLocalCertificates() = null
+
+        override fun getServerCertificates() = error("No connection")
+    }
+
+    private fun mismatchedSession(): SSLSession {
+        // A local trust anchor provides real certificate bytes without a server.
+        val certificate =
+            TrustManagerFactory.getInstance(
+                    TrustManagerFactory.getDefaultAlgorithm(),
+                )
+                .apply { init(null as KeyStore?) }
+                .trustManagers
+                .filterIsInstance<X509TrustManager>()
+                .first()
+                .acceptedIssuers
+                .first()
+        return object :
+            SSLSession by SSLContext.getDefault().createSSLEngine().session {
+            override fun getPeerCertificates() = arrayOf(certificate)
+        }
+    }
+
     private fun register(url: String, previousToken: String? = null): String =
         registerPdfSource(url, previousToken).also(createdTokens::add)
 
@@ -291,4 +555,25 @@ class PdfTlsLifecycleTest {
 
         override fun cancel() = ignore()
     }
+}
+
+// JVM trust managers lack the Android host-aware extension. This fixture
+// exercises only the hostname verifier installed on the PDF connection.
+@Implements(X509TrustManagerExtensions::class)
+class PdfTrustExtensionsShadow {
+    @Implementation fun __constructor__(manager: X509TrustManager) = Unit
+}
+
+// Robolectric cannot parse the certificate display name using Android's
+// bundled provider. Keep the actual error, URL and certificate fingerprint.
+@Implements(SslCertificate::class)
+class PdfCertificateShadow {
+    @Implementation
+    fun __constructor__(
+        issuedTo: String,
+        issuedBy: String,
+        validNotBefore: Date,
+        validNotAfter: Date,
+        certificate: X509Certificate,
+    ) = Unit
 }

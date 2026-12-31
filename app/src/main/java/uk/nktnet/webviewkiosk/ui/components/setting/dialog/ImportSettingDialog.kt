@@ -49,11 +49,9 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
-import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeDialog as Dialog
-import uk.nktnet.webviewkiosk.utils.applyLockTaskFeatures
-import uk.nktnet.webviewkiosk.utils.updateLocalDeviceSettings
+import uk.nktnet.webviewkiosk.utils.updateDeviceSettings
 
 private const val MAX_IMPORT_FILE_BYTES = 1024 * 1024
 
@@ -127,10 +125,7 @@ fun ImportSettingsDialog(
                 userSettings.importJson(text)
             }
         if (success) {
-            updateLocalDeviceSettings(context)
-            activityScope.launch {
-                DeviceOwnerManager.withPolicy { applyLockTaskFeatures(context) }
-            }
+            activityScope.launch { updateDeviceSettings(context) }
             ToastManager.show(
                 context,
                 context.getString(R.string.ui_imported_settings_successfully),

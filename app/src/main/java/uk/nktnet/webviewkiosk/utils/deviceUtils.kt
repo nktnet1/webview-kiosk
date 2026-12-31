@@ -23,6 +23,7 @@ import kotlin.math.roundToInt
 import uk.nktnet.webviewkiosk.BuildConfig
 import uk.nktnet.webviewkiosk.activities.ScreenWakeActivity
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
@@ -159,7 +160,18 @@ fun updateLocalDeviceSettings(context: Context) {
 
 suspend fun updateDeviceSettings(context: Context) {
     updateLocalDeviceSettings(context)
-    DeviceOwnerManager.withPolicy { applyLockTaskFeatures(context) }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        return
+    }
+    // A saved change must reach Android even if the refresh returns identical
+    // values and therefore sends no notification. Never wait under the policy lock.
+    val restrictions = ManagedRestrictions.get(context)
+    do {
+        restrictions.awaitCurrent()
+        val update = DeviceOwnerManager.withPolicy {
+            applyLockTaskFeatures(context) { true }
+        }
+    } while (update == FeatureUpdate.REFRESH_PENDING)
 }
 
 @WorkerThread

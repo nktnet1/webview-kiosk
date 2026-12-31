@@ -91,23 +91,38 @@ private suspend fun <T> prepareLockTaskPolicy(
     }
 
 @WorkerThread
-fun applyLockTaskFeatures(context: Context) = applyLockTaskFeatures(context) { true }
+fun applyLockTaskFeatures(context: Context) {
+    applyLockTaskFeatures(context) { true }
+}
+
+// A refresh can interrupt the worker at any time. Report that separately
+// so a saved edit can be retried without retrying rejected platform writes.
+internal enum class FeatureUpdate {
+    COMPLETE,
+    REFRESH_PENDING,
+    FAILED,
+}
 
 @WorkerThread
-internal fun applyLockTaskFeatures(context: Context, canDispatch: () -> Boolean) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !canDispatch()) {
-        return
+internal fun applyLockTaskFeatures(
+    context: Context,
+    canDispatch: () -> Boolean,
+): FeatureUpdate {
+    if (!canDispatch()) {
+        return FeatureUpdate.FAILED
     }
-
-    if (!DeviceOwnerManager.getCapabilities(context).lockTaskFeatures) {
-        return
+    if (
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+            !DeviceOwnerManager.getCapabilities(context).lockTaskFeatures
+    ) {
+        return FeatureUpdate.COMPLETE
     }
 
     // Other callers, including the admin receiver, may also reach this
     // worker while Android is replacing the managed configuration.
     val restrictions = ManagedRestrictions.get(context)
     if (!restrictions.isCurrent) {
-        return
+        return FeatureUpdate.REFRESH_PENDING
     }
     val approved = restrictions.captureConfigurationApproval()
     val userSettings = UserSettings(context)
@@ -145,13 +160,18 @@ internal fun applyLockTaskFeatures(context: Context, canDispatch: () -> Boolean)
                 DevicePolicyManager.LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
     }
 
-    if (!canDispatch() || !approved()) {
-        return
+    if (!canDispatch()) {
+        return FeatureUpdate.FAILED
     }
-    try {
+    if (!approved()) {
+        return FeatureUpdate.REFRESH_PENDING
+    }
+    return try {
         DeviceOwnerManager.DPM.setLockTaskFeatures(DeviceOwnerManager.DAR, features)
+        FeatureUpdate.COMPLETE
     } catch (e: Exception) {
         Log.e(Constants.APP_SCHEME, "Failed to set lock task features", e)
+        FeatureUpdate.FAILED
     }
 }
 
@@ -322,15 +342,29 @@ internal suspend fun tryLockTask(
     request: DeviceOwnerManager.LockTaskRequest =
         DeviceOwnerManager.LockTaskRequest(),
 ): Boolean {
+    if (activity == null) {
+        return false
+    }
+    // Wait outside the policy worker. Skipping the write and locking with
+    // the previous Home flags would defeat an edit made before this tap.
+    val featureApproval =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val restrictions = ManagedRestrictions.get(activity)
+            if (!restrictions.awaitCurrentForPolicy()) {
+                return false
+            }
+            restrictions.captureConfigurationApproval()
+        } else {
+            null
+        }
     val caller = currentCoroutineContext()
     val canProceed = {
         caller.isActive &&
             canDispatch() &&
+            featureApproval?.invoke() != false &&
             (activity as? MainActivity)?.isPolicyEventHost() != false
     }
-    if (
-        activity == null || !canUseLockActivity(activity, canProceed, canUseActivity)
-    ) {
+    if (!canUseLockActivity(activity, canProceed, canUseActivity)) {
         return false
     }
 
@@ -414,13 +448,9 @@ internal suspend fun tryLockTask(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val prepared =
             prepareLockTaskPolicy(activity, R.string.ui_failed_to_lock_value) {
-                if (!canProceed()) {
-                    return@prepareLockTaskPolicy false
-                }
                 applyLockTaskFeatures(activity, canProceed)
-                true
-            } ?: return false
-        if (!prepared) {
+            }
+        if (prepared != FeatureUpdate.COMPLETE) {
             return false
         }
     }
@@ -679,6 +709,7 @@ fun unlockWithAuthIfRequired(activity: Activity) {
 }
 
 internal suspend fun unlockWithAuthIfRequiredAsync(activity: Activity) {
+    val session = (activity as? MainActivity)?.captureResumedSessionApproval()
     val restrictions = ManagedRestrictions.get(activity)
     if (!restrictions.awaitCurrentForPolicy()) {
         return
@@ -703,7 +734,7 @@ internal suspend fun unlockWithAuthIfRequiredAsync(activity: Activity) {
         } ?: return
     val canDispatch = {
         isResumed() &&
-            (activity as? MainActivity)?.isPolicyEventHost() != false &&
+            session?.invoke() != false &&
             configurationApproval() &&
             userSettings.unlockAuthRequirement == requirement
     }

@@ -24,7 +24,6 @@ import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.utils.handleKeyEvent
 import uk.nktnet.webviewkiosk.utils.webview.SslErrorRequest
 import uk.nktnet.webviewkiosk.utils.webview.WebViewDialogController
-import uk.nktnet.webviewkiosk.utils.webview.currentSslErrorMode
 
 fun handleSslErrorPromptRequest(
     context: Context,
@@ -35,14 +34,18 @@ fun handleSslErrorPromptRequest(
     isRequestCurrent: () -> Boolean = { true },
 ) {
     // A PDF can be replaced while the same WebView waits for managed settings.
-    fun isRequestActive() = dialogs.isActive() && isRequestCurrent()
+    fun isRequestActive() =
+        request.isPending && dialogs.isActive() && isRequestCurrent()
 
     val restrictions = ManagedRestrictions.get(context)
     if (!restrictions.isReady || !isRequestActive()) {
         request.cancel()
         return
     }
-    val approved = restrictions.captureConfigurationApproval()
+    // PDF connections post to the UI thread, so the originating policy
+    // can already have changed before this handler starts.
+    val approved =
+        request.policyApproval ?: restrictions.captureConfigurationApproval()
     scope.launch(start = CoroutineStart.UNDISPATCHED) {
         // Resume may start an identical refresh while the warning is visible.
         // Suspend only this decision, keeping it bound to the original policy.
@@ -51,12 +54,12 @@ fun handleSslErrorPromptRequest(
                 !isActive ||
                     (!restrictions.isCurrent &&
                         !restrictions.awaitCurrentForPolicy()) ||
-                    !isRequestActive() ||
-                    !approved()
+                    !isRequestActive()
             ) {
                 return SslErrorModeOption.BLOCK
             }
-            return userSettings.currentSslErrorMode
+            return userSettings.sslErrorMode.takeIf { approved() }
+                ?: SslErrorModeOption.BLOCK
         }
 
         var proceed = false

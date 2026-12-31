@@ -126,6 +126,9 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                 .first()
         val extendedTrust = X509TrustManagerExtensions(platformTrust)
 
+        val approved =
+            ManagedRestrictions.get(context).captureConfigurationApproval()
+
         fun allowCertificate(chain: Array<X509Certificate>, error: Int): Boolean {
             if (!active() || chain.isEmpty()) {
                 return false
@@ -138,12 +141,15 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     Base64.encodeToString(digest.digest(), Base64.NO_WRAP),
                     error,
                 )
-            return when (userSettings.currentSslErrorMode) {
+            // A pending refresh must never allow the handshake, even with a
+            // cached exception. A warning can still wait for the same policy
+            // on the UI coroutine without blocking this connection worker.
+            return when (userSettings.sslErrorMode) {
                 SslErrorModeOption.BLOCK -> false
-                SslErrorModeOption.PROCEED -> true
+                SslErrorModeOption.PROCEED -> approved()
                 SslErrorModeOption.PROMPT -> {
                     if (approvals.containsKey(approval)) {
-                        true
+                        approved()
                     } else {
                         lateinit var request: SslErrorRequest
                         request =
@@ -158,13 +164,15 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                                     if (
                                         active() &&
                                             userSettings.currentSslErrorMode ==
-                                                SslErrorModeOption.PROMPT
+                                                SslErrorModeOption.PROMPT &&
+                                            approved()
                                     ) {
                                         approvals[approval] = true
                                         onApproved()
                                     }
                                 },
                                 onCancel = { sslRequests.remove(approval, request) },
+                                policyApproval = approved,
                             )
                         if (sslRequests.putIfAbsent(approval, request) == null) {
                             if (active()) {
@@ -219,8 +227,6 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                 }
             }
 
-        val approved =
-            ManagedRestrictions.get(context).captureConfigurationApproval()
         val rule =
             parseMutualTlsRules(userSettings.mutualTls)?.firstOrNull {
                 it.siteKey == site

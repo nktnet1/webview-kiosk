@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
+import com.hivemq.client.mqtt.MqttClientState
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -22,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -53,9 +56,13 @@ import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
+import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.services.UnifiedPushService
+import uk.nktnet.webviewkiosk.utils.requestManualLock
+import uk.nktnet.webviewkiosk.utils.updateDeviceSettings
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
 import uk.nktnet.webviewkiosk.utils.webview.currentSslErrorMode
@@ -237,6 +244,64 @@ class ManagedRestrictionsTest {
     }
 
     @Test
+    fun coldLaunchLocksBeforeAdmissionWhenTheFirstReadCapturedDisabled() {
+        checkColdLaunchLock(initial = false, enabled = true)
+    }
+
+    @Test
+    fun coldLaunchDoesNotLockWhenTheFirstReadCapturedEnabled() {
+        checkColdLaunchLock(initial = true, enabled = false)
+    }
+
+    @Test
+    fun coldLaunchStillLocksAfterAnUnchangedRead() {
+        checkColdLaunchLock(initial = true, enabled = true)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkColdLaunchLock(initial: Boolean, enabled: Boolean) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        shadowOf(policy)
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        fun settings(value: Boolean) =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, value)
+            }
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            val captured = settings(initial)
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            captured
+        }
+        store = ManagedRestrictions.get(app)
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            BlockingRestrictionsShadow.onRead = { settings(enabled) }
+            val activity = controller.create().start().resume().get()
+            activity.onWindowFocusChanged(true)
+            assertFalse(store.isReady)
+            assertFalse(activity.launchLockReady)
+            release.countDown()
+            awaitMainThreadCondition { activity.launchLockReady }
+            // A later notification cannot undo a stale launch decision.
+            assertEquals(enabled, shadowOf(activity).isLockTask)
+            assertEquals(enabled, UserSettings(app).lockOnLaunch)
+            runBlocking { store.refresh() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(enabled, shadowOf(activity).isLockTask)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun warmLaunchHonoursLockEnabledByAnInFlightManagedRefresh() {
         checkWarmLaunchLock(enabled = true, refresh = LaunchRefresh.IN_FLIGHT)
     }
@@ -392,6 +457,121 @@ class ManagedRestrictionsTest {
             }
             assertEquals(enabled, UserSettings(app).lockTaskFeatureHome)
             assertEquals(enabled, policy.getLockTaskFeatures(admin) and home != 0)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun manualLockAppliesHomeChangeDuringAnUnchangedRefresh() {
+        checkHomeEdit(importing = false, holdRead = true)
+    }
+
+    @Test
+    fun importedHomeChangeReachesAndroidAfterAnUnchangedRefresh() {
+        checkHomeEdit(importing = true, holdRead = true)
+    }
+
+    @Test
+    fun manualLockAppliesHomeChangeAfterACompletedRefresh() {
+        checkHomeEdit(importing = false, holdRead = false)
+    }
+
+    @Test
+    fun importedHomeChangeReachesAndroidAfterACompletedRefresh() {
+        checkHomeEdit(importing = true, holdRead = false)
+    }
+
+    class FeatureLockActivity : MainActivity() {
+        val flagsAtLock = mutableListOf<Int>()
+
+        override fun startLockTask() {
+            val admin = ComponentName(this, WebviewKioskAdminReceiver::class.java)
+            flagsAtLock +=
+                getSystemService(DevicePolicyManager::class.java)
+                    .getLockTaskFeatures(admin)
+            super.startLockTask()
+        }
+    }
+
+    private fun checkHomeEdit(importing: Boolean, holdRead: Boolean) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        shadowOf(policy).setDeviceOwner(admin)
+        policy.setLockTaskPackages(admin, arrayOf(app.packageName))
+        val settings = UserSettings(app)
+        settings.lockOnLaunch = false
+        settings.lockTaskFeatureHome = true
+        val controller =
+            Robolectric.buildActivity(FeatureLockActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                activity.launchLockReady &&
+                    store.isCurrent &&
+                    MqttManager.getState() == MqttClientState.DISCONNECTED &&
+                    ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                        .isCompleted
+            }
+            assertEquals(home, policy.getLockTaskFeatures(admin) and home)
+            if (!importing) {
+                settings.lockTaskFeatureHome = false
+            }
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle()
+            }
+            controller.pause().resume()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            if (!holdRead) {
+                release.countDown()
+                runBlocking { store.awaitCurrent() }
+            }
+            val subscriptions =
+                ReflectionHelpers.getField<MutableStateFlow<*>>(store, "current")
+                    .subscriptionCount
+            val previous = subscriptions.value
+            val action =
+                if (importing) {
+                    val key = UserSettingsKeys.Device.Owner.LockTaskFeature.HOME
+                    assertTrue(settings.importJson("""{"$key":false}"""))
+                    activity.lifecycleScope.launch { updateDeviceSettings(activity) }
+                } else {
+                    activity.lifecycleScope.requestManualLock(
+                        activity,
+                        activity::isApplicationEventHost,
+                    )
+                }
+            if (holdRead) {
+                // Wait for the action to suspend or finish. Releasing the read
+                // as soon as an owner job is enqueued can hide the lost write.
+                awaitMainThreadCondition {
+                    action.isCompleted || subscriptions.value > previous
+                }
+                // The policy worker must remain available to other callers.
+                awaitMainThreadResult { DeviceOwnerManager.withPolicy { Unit } }
+                assertFalse(action.isCompleted)
+                assertTrue(activity.flagsAtLock.isEmpty())
+                assertEquals(home, policy.getLockTaskFeatures(admin) and home)
+                release.countDown()
+            }
+            awaitMainThreadCondition { store.isCurrent && action.isCompleted }
+            assertFalse(action.isCancelled)
+            assertFalse(settings.lockTaskFeatureHome)
+            assertEquals(0, policy.getLockTaskFeatures(admin) and home)
+            if (importing) {
+                assertTrue(activity.flagsAtLock.isEmpty())
+            } else {
+                assertEquals(0, activity.flagsAtLock.single() and home)
+            }
         } finally {
             release.countDown()
             controller.pause().stop().destroy()

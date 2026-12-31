@@ -6,8 +6,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
@@ -15,7 +17,10 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import com.hivemq.client.mqtt.MqttClientState
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.json.JSONObject
@@ -50,12 +56,16 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
@@ -69,6 +79,8 @@ import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.states.LockStateSingleton
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
 
 /**
  * Actual activity/Compose and service collectors, with real HiveMQ TCP deliveries.
@@ -201,9 +213,338 @@ class MqttActivityHandoffTest {
     }
 
     @Test
-    fun actualActivityCollectorsReplyToARealMqttRequestWithoutAService() {
-        createActivity()
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun returningActivityConnectsWhenManagedEnablementArrivesAfterResume() {
+        checkManagedEnablement(service = false, alreadyLoaded = false)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun returningActivityConnectsWithEnablementAlreadyLoaded() {
+        checkManagedEnablement(service = false, alreadyLoaded = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun lateManagedEnablementSharesOneConnectionWithTheRequestedService() {
+        checkManagedEnablement(service = true, alreadyLoaded = false)
+    }
+
+    private fun checkManagedEnablement(service: Boolean, alreadyLoaded: Boolean) {
+        val store = ManagedRestrictions.get(context)
+        settings.mqttUseForegroundService = service
+        BlockingRestrictionsShadow.onRead = {
+            Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) }
+        }
+        try {
+            runBlocking { store.refresh() }
+            val host = createActivity(visible = false)
+            runBlocking { store.awaitCurrent() }
+            pumpFrames()
+            assertFalse(settings.mqttEnabled)
+            host.stop()
+            assertEquals(0, broker.connectionCount)
+            if (alreadyLoaded) {
+                BlockingRestrictionsShadow.onRead = { Bundle() }
+                runBlocking { store.refresh() }
+                host.controller.start().resume()
+            } else {
+                holdRefresh {
+                    host.controller.start().resume()
+                    assertFalse(settings.mqttEnabled)
+                    assertEquals(0, broker.connectionCount)
+                }
+            }
+            if (service) {
+                awaitCondition {
+                    shadowOf(context).nextStartedService?.component?.className ==
+                        MqttForegroundService::class.java.name
+                }
+                startService()
+            }
+            connect()
+            assertTrue(settings.mqttEnabled)
+            assertConnectionReused()
+        } finally {
+            BlockingRestrictionsShadow.onRead = null
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun activityConnectionOutlivesTheOneOffPolicyTimeout() {
+        val store = ManagedRestrictions.get(context)
+        runBlocking { store.refresh() }
+        val approved = store.captureConfigurationApproval()
+        holdRefresh {
+            createActivity(visible = false)
+            assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+            // Let the real deadline expire without relying on a sleep or a
+            // simulated main looper clock to order background coroutines.
+            assertFalse(runBlocking { store.awaitCurrentForPolicy() })
+            assertFalse(store.isCurrent)
+            assertEquals(0, broker.connectionCount)
+        }
         connect()
+        assertTrue(approved())
+        assertConnectionReused()
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun stoppingTheLastHostCancelsAConnectionWaitingForSettings() {
+        runBlocking { ManagedRestrictions.get(context).refresh() }
+        holdRefresh {
+            val host = createActivity(visible = false)
+            assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+            host.stop()
+            assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
+        }
+        pumpFrames()
+        assertEquals(0, broker.connectionCount)
+        assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
+    }
+
+    private fun holdRefresh(action: () -> Unit) {
+        val store = ManagedRestrictions.get(context)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            action()
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            runBlocking { store.awaitCurrent() }
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun willTemplateWaitsForWebViewAndResolvesOffTheLifecycleThread() {
+        checkWillDuringWarmup(templated = true)
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun literalWillCanConnectWhileWebViewIsStillWarmingUp() {
+        checkWillDuringWarmup(templated = false)
+    }
+
+    private fun checkWillDuringWarmup(templated: Boolean) {
+        val gate = WebViewStartupGate(beginStartup = {})
+        WebViewStartup.setGateForTests(gate)
+        MqttWebSettingsShadow.unsafeLookups.set(0)
+        settings.mqttWillPayload =
+            if (templated) {
+                $$"${DEFAULT_USER_AGENT}"
+            } else {
+                "offline"
+            }
+        try {
+            assertFalse(MqttManager.isInitialized())
+            createActivity(visible = false)
+            assertTrue(MqttManager.isInitialized())
+            assertFalse(gate.ready.value)
+            assertEquals(0, MqttWebSettingsShadow.unsafeLookups.get())
+            if (templated) {
+                gate.complete()
+            }
+            connect()
+            assertEquals(
+                if (templated) {
+                    "Test WebView"
+                } else {
+                    "offline"
+                },
+                connection.will?.payload,
+            )
+            assertEquals(0, MqttWebSettingsShadow.unsafeLookups.get())
+        } finally {
+            gate.complete()
+            WebViewStartup.setGateForTests(null)
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun activityTakesOverAServiceConnectionWaitingForWebView() {
+        withPendingServiceConnection { gate ->
+            createActivity(visible = false)
+            awaitSubscriptions(2)
+            destroyService()
+            awaitSubscriptions(1)
+            gate.complete()
+            connect()
+            publishRequest("activity-takeover")
+            awaitResponse("activity-takeover")
+            assertConnectionReused()
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun closingTheOnlyServiceCancelsThePendingMqttConnection() {
+        withPendingServiceConnection { gate ->
+            destroyService()
+            awaitSubscriptions(0)
+            assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
+            gate.complete()
+            assertEquals(0, broker.connectionCount)
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun stoppedActivityCannotOpenASocketWhenTheLastServiceGoesAway() {
+        withHeldProvider { gate, _ ->
+            val host = createActivity(visible = false)
+            assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+            startService()
+            awaitSubscriptions(2)
+            host.stop()
+            assertTrue(MqttForegroundService.isHandlingMessages())
+            destroyService()
+            assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
+            gate.complete()
+            assertEquals(0, broker.connectionCount)
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun serviceKeepsAConnectionWaitingForWebViewAfterActivityStops() {
+        withHeldProvider { gate, _ ->
+            val host = createActivity(visible = false)
+            startService()
+            awaitSubscriptions(2)
+            host.stop()
+            gate.complete()
+            connect()
+            publishRequest("service-takeover")
+            awaitResponse("service-takeover")
+            assertConnectionReused()
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun manualCancellationWhileWarmingUpSurvivesAHostHandoff() {
+        withPendingServiceConnection { gate ->
+            createActivity(visible = false)
+            awaitSubscriptions(2)
+            assertTrue(MqttManager.cancelConnect())
+            destroyService()
+            gate.complete()
+            runBlocking { ManagedRestrictions.get(context).awaitCurrent() }
+            pumpFrames()
+            assertEquals(MqttClientState.DISCONNECTED, MqttManager.getState())
+            assertEquals(0, broker.connectionCount)
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun replacementServiceRetainsThePendingConnectionWhenTheOldServiceLeaves() {
+        withPendingServiceConnection { gate ->
+            val original = requireNotNull(serviceController)
+            val replacement = createService()
+            assertEquals(
+                Service.START_STICKY,
+                replacement.get().onStartCommand(null, 0, 2),
+            )
+            destroyService(original)
+            awaitSubscriptions(1)
+            gate.complete()
+            connect()
+            publishRequest("replacement-service")
+            awaitResponse("replacement-service")
+            assertConnectionReused()
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun closingTheServiceDoesNotCancelASeparateManualConnection() {
+        withPendingServiceConnection { gate ->
+            assertTrue(MqttManager.cancelConnect())
+            val errors = CopyOnWriteArrayList<String?>()
+            MqttManager.connect(context, onError = errors::add)
+            destroyService()
+            assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+            gate.complete()
+            connect()
+            assertTrue(errors.isEmpty())
+            assertConnectionReused()
+        }
+    }
+
+    @Test
+    @Config(
+        shadows = [MqttWebSettingsShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun serviceStillConnectsAfterASlowRefreshDuringWebViewStartup() {
+        withPendingServiceConnection { gate ->
+            holdRefresh {
+                gate.complete()
+                // Cross the five-second deadline used by one-off operations
+                // while the active service is still waiting for the new policy.
+                val store = ManagedRestrictions.get(context)
+                assertNull(
+                    runBlocking {
+                        withTimeoutOrNull(6.seconds) { store.awaitCurrent() }
+                    },
+                )
+                assertEquals(0, broker.connectionCount)
+                assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+            }
+            connect()
+            assertConnectionReused()
+        }
+    }
+
+    private fun withPendingServiceConnection(action: (WebViewStartupGate) -> Unit) {
+        withHeldProvider { gate, started ->
+            startService()
+            awaitCondition { started.count == 0L }
+            assertTrue(MqttForegroundService.isHandlingMessages())
+            assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+            assertEquals(0, broker.connectionCount)
+            action(gate)
+        }
+    }
+
+    private fun withHeldProvider(
+        action: (WebViewStartupGate, CountDownLatch) -> Unit,
+    ) {
+        settings.mqttUseForegroundService = true
+        settings.mqttWillPayload = $$"${DEFAULT_USER_AGENT}"
+        val started = CountDownLatch(1)
+        val gate = WebViewStartupGate(beginStartup = { started.countDown() })
+        MqttWebSettingsShadow.unsafeLookups.set(0)
+        WebViewStartup.setGateForTests(gate)
+        try {
+            action(gate, started)
+            assertEquals(0, MqttWebSettingsShadow.unsafeLookups.get())
+        } finally {
+            if (!gate.ready.value) {
+                // An assertion may have interrupted a still pending handshake.
+                MqttManager.cancelConnect()
+            }
+            gate.complete()
+            WebViewStartup.setGateForTests(null)
+        }
+    }
+
+    @Test
+    fun actualActivityCollectorsReplyToARealMqttRequestWithoutAService() {
+        createConnectedActivity()
 
         publishRequest("activity-request")
         awaitResponse("activity-request")
@@ -239,8 +580,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun acceptedServiceTakesOverWithBothActualHostsAliveAndNoDuplicateDeliveries() {
-        createActivity()
-        connect()
+        createConnectedActivity()
         assertBatchHandledOnce("activity")
 
         settings.mqttUseForegroundService = true
@@ -276,14 +616,11 @@ class MqttActivityHandoffTest {
     @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.Q])
     fun aDeniedPlatformStartRequestKeepsActualActivityHandlersAvailable() {
         settings.mqttUseForegroundService = true
-        val host =
-            createActivity(activityClass = DeniedMqttServiceActivity::class.java)
+        val host = createConnectedActivity(DeniedMqttServiceActivity::class.java)
         assertTrue(
             (host.controller.get() as DeniedMqttServiceActivity)
                 .deniedServiceStarts > 0,
         )
-        connect()
-
         assertBatchHandledOnce("denied-request")
 
         assertSubscriptions(1)
@@ -295,8 +632,7 @@ class MqttActivityHandoffTest {
     @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.Q])
     fun aDeniedForegroundPromotionHandsDeliveriesBackWithoutChangingThePreference() {
         settings.mqttUseForegroundService = true
-        createActivity()
-        connect()
+        createConnectedActivity()
         val service = createService().get()
         shadowOf(service)
             .setThrowInStartForeground(SecurityException("foreground denied"))
@@ -314,14 +650,7 @@ class MqttActivityHandoffTest {
     @Test
     fun aRejectedRepeatedStartReleasesOwnershipAndTheSameServiceCanRecover() {
         settings.mqttUseForegroundService = true
-        // Do not leave CONNACK gated while a cold Compose view attaches. UI setup
-        // can take
-        // longer than the loopback peer's bounded handshake on an overloaded test
-        // worker.
-        val host = createActivity(visible = false)
-        connect()
-        host.controller.visible()
-        pumpFrames()
+        val host = createConnectedActivity()
         startService()
         awaitSubscriptions(2)
         val service = serviceController!!.get()
@@ -348,8 +677,7 @@ class MqttActivityHandoffTest {
     @Test
     fun serviceDestructionReturnsToTheActivityAndAReplacementCanTakeOver() {
         settings.mqttUseForegroundService = true
-        createActivity()
-        connect()
+        createConnectedActivity()
         startService()
         awaitSubscriptions(2)
         val oldWakeLock = ShadowPowerManager.getLatestWakeLock()
@@ -370,8 +698,7 @@ class MqttActivityHandoffTest {
     @Test
     fun olderServiceCleanupCannotRevokeTheReplacementServiceConnection() {
         settings.mqttUseForegroundService = true
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         startService()
         val oldService = serviceController!!
         val replacement = createService()
@@ -395,8 +722,7 @@ class MqttActivityHandoffTest {
     @Test
     fun stoppingAFallbackActivityDisconnectsRejectsLateDeliveriesAndCanReconnect() {
         settings.mqttUseForegroundService = true
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
 
         host.stop()
         awaitCondition { MqttManager.getState() == MqttClientState.DISCONNECTED }
@@ -435,8 +761,7 @@ class MqttActivityHandoffTest {
     @Test
     fun configurationReplacementRemainsEligibleWhileTheServiceIsUnavailable() {
         settings.mqttUseForegroundService = true
-        val oldHost = createActivity()
-        connect()
+        val oldHost = createConnectedActivity()
         ReflectionHelpers.setField(
             oldHost.controller.get(),
             "mChangingConfigurations",
@@ -457,8 +782,7 @@ class MqttActivityHandoffTest {
     @Test
     fun disablingMqttPreventsAFallbackActivityFromClaimingQueuedDeliveries() {
         settings.mqttUseForegroundService = true
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         val service = createService().get()
         shadowOf(service)
             .setThrowInStartForeground(SecurityException("foreground denied"))
@@ -477,8 +801,7 @@ class MqttActivityHandoffTest {
     @Test
     fun disablingForegroundModeHandsMessagesBackToTheExistingActivity() {
         settings.mqttUseForegroundService = true
-        createActivity()
-        connect()
+        createConnectedActivity()
         startService()
         awaitSubscriptions(2)
         assertBatchHandledOnce("service")
@@ -498,8 +821,7 @@ class MqttActivityHandoffTest {
     @Test
     fun stoppingAndRestartingTheActivityKeepsAnAcceptedServiceConnectionAndOnePairOfCollectors() {
         settings.mqttUseForegroundService = true
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         startService()
         awaitSubscriptions(2)
 
@@ -517,8 +839,7 @@ class MqttActivityHandoffTest {
     @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.Q])
     fun destroyingTheLastActivityKeepsTheOptedInServiceAndConnectionAlive() {
         settings.mqttUseForegroundService = true
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         startService()
         awaitSubscriptions(2)
         clearStoppedServiceIntents()
@@ -553,8 +874,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun configurationRecreationSubscribesBeforeReusingTheExistingConnection() {
-        val oldHost = createActivity()
-        connect()
+        val oldHost = createConnectedActivity()
         ReflectionHelpers.setField(
             oldHost.controller.get(),
             "mChangingConfigurations",
@@ -576,8 +896,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun aDisabledActivityDoesNotClaimQueuedSettingsRequestsOrNativeCommands() {
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         settings.mqttEnabled = false
 
         assertInactiveDeliveriesAreUnclaimed("disabled", RemoteMessage.Source.MQTT)
@@ -588,8 +907,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun aStoppedActivityWithoutAServiceDoesNotClaimQueuedDeliveries() {
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         host.stop()
 
         assertInactiveDeliveriesAreUnclaimed("stopped", RemoteMessage.Source.MQTT)
@@ -597,8 +915,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun activityMqttCollectorsLeaveUnifiedPushEnvelopesUnclaimed() {
-        createActivity()
-        connect()
+        createConnectedActivity()
 
         assertInactiveDeliveriesAreUnclaimed(
             "unifiedpush",
@@ -608,8 +925,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun repeatedStartsSubscribeOnceAndDoNotDuplicateActivityDeliveries() {
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         repeat(3) { i ->
             // Preserve the connection across this stop so subscription ownership is
             // isolated.
@@ -636,8 +952,7 @@ class MqttActivityHandoffTest {
     @Test
     fun destroyingANonForegroundActivityDisconnectsAndRemovesItsCommandHost() {
         val initialCommandHosts = commandHostCount()
-        val host = createActivity()
-        connect()
+        val host = createConnectedActivity()
         assertEquals(initialCommandHosts + 1, commandHostCount())
         val toastCount = ShadowToast.shownToastCount()
 
@@ -652,8 +967,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun homeAndNormalLauncherTasksTransferMqttOwnershipWithoutDuplicates() {
-        val home = createActivity(activityClass = HomeActivity::class.java)
-        connect()
+        val home = createConnectedActivity(HomeActivity::class.java)
         assertTrue(home.controller.get().isApplicationEventHost())
         assertBatchHandledOnce("home-active")
 
@@ -672,8 +986,7 @@ class MqttActivityHandoffTest {
 
     @Test
     fun overlappingActivitiesShareOneClaimAndDestroyingTheOldHostKeepsTheNewHost() {
-        val oldHost = createActivity()
-        connect()
+        val oldHost = createConnectedActivity()
         createActivity()
         awaitSubscriptions(2)
         assertBatchHandledOnce("overlap")
@@ -683,6 +996,18 @@ class MqttActivityHandoffTest {
         assertBatchHandledOnce("remaining")
 
         assertConnectionReused()
+    }
+
+    // A cold Compose attachment can exceed the MQTT handshake deadline on
+    // busy workers. Acknowledge CONNECT before attaching the visible view.
+    private fun createConnectedActivity(
+        activityClass: Class<out MainActivity> = MainActivity::class.java,
+    ): ActivityHost {
+        val host = createActivity(visible = false, activityClass = activityClass)
+        connect()
+        host.controller.visible()
+        pumpFrames()
+        return host
     }
 
     private fun createActivity(
@@ -1074,5 +1399,25 @@ class DeniedMqttServiceActivity : MainActivity() {
             throw IllegalStateException("foreground service start denied")
         }
         return super.startForegroundService(service)
+    }
+}
+
+@Implements(WebSettings::class)
+class MqttWebSettingsShadow {
+    companion object {
+        val unsafeLookups = AtomicInteger()
+
+        @JvmStatic
+        @Implementation
+        fun getDefaultUserAgent(context: Context): String {
+            if (
+                !WebViewStartup.ready.value ||
+                    Looper.myLooper() == Looper.getMainLooper() ||
+                    Thread.holdsLock(MqttManager)
+            ) {
+                unsafeLookups.incrementAndGet()
+            }
+            return "Test WebView"
+        }
     }
 }

@@ -42,6 +42,20 @@ class MqttForegroundService : Service() {
 
         fun isHandlingMessages(): Boolean =
             messageHost.get()?.canHandleRemoteMessages() == true
+
+        // A single pending connection can outlive the host that requested it.
+        // Check current ownership again after settings or WebView warm-up.
+        internal fun connectForHost(
+            context: Context,
+            verifiedRevision: Long? = null,
+        ) {
+            MqttManager.connect(
+                context,
+                canStart = { MainActivity.hasStartedHost() || isHandlingMessages() },
+                verifiedRevision = verifiedRevision,
+                waitForSettings = true,
+            )
+        }
     }
 
     @Volatile private var isServiceActive = false
@@ -117,10 +131,10 @@ class MqttForegroundService : Service() {
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     RemoteMessageManager.settingsFlow.collect { settings ->
                         if (
-                            canHandleRemoteMessages() &&
-                                settings.source ==
-                                    RemoteMessageManager.RemoteMessage.Source.MQTT &&
-                                settings.tryClaim()
+                            settings.tryClaimMqtt(
+                                this@MqttForegroundService,
+                                ::canHandleRemoteMessages,
+                            )
                         ) {
                             RemoteInboundHandler.handleInboundSettings(
                                 this@MqttForegroundService,
@@ -136,10 +150,10 @@ class MqttForegroundService : Service() {
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     RemoteMessageManager.requestsFlow.collect { request ->
                         if (
-                            canHandleRemoteMessages() &&
-                                request.source ==
-                                    RemoteMessageManager.RemoteMessage.Source.MQTT &&
-                                request.tryClaim()
+                            request.tryClaimMqtt(
+                                this@MqttForegroundService,
+                                ::canHandleRemoteMessages,
+                            )
                         ) {
                             RemoteInboundHandler.handleInboundMqttRequest(
                                 this@MqttForegroundService,
@@ -231,11 +245,7 @@ class MqttForegroundService : Service() {
                         )
                     }
                 }
-                MqttManager.connect(
-                    applicationContext,
-                    canStart = { isHandlingMessages() },
-                    verifiedRevision = verifiedRevision,
-                )
+                connectForHost(applicationContext, verifiedRevision)
             } catch (e: Exception) {
                 Log.e(
                     javaClass.simpleName,
@@ -328,7 +338,11 @@ class MqttForegroundService : Service() {
         startupJob?.cancel()
         startupJob = null
         // A late cleanup must not revoke a replacement service's ownership.
-        messageHost.compareAndSet(this, null)
+        if (
+            messageHost.compareAndSet(this, null) && !MainActivity.hasStartedHost()
+        ) {
+            MqttManager.cancelPendingHostConnection()
+        }
         notificationGeneration++
         pollLockTaskModeJob?.cancel()
         pollLockTaskModeJob = null
