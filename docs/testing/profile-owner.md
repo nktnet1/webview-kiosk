@@ -224,6 +224,38 @@ In each run, release the policy call before the settings read. Check that
 without reopening the dialog and the unrelated entry survives. Count writes
 to make sure an edit already applied by Android is not repeated.
 
+### Saving Lock Task features and confirming owner changes
+
+Use Android 9 and 13 with an authorised settings session. Record ownership
+calls in a Robolectric device policy shadow so each case starts with the
+same owner. Run each action once without a refresh, then repeat it with
+the following timing.
+
+1. Tap Save or confirm the owner action. Pause the first
+   `getLockTaskPackages` call made by `getCapabilities` for that action.
+2. Send `ACTION_APPLICATION_RESTRICTIONS_CHANGED` with unchanged managed
+   settings. Wait for `BlockingRestrictionsShadow.onRead` to start.
+3. Release the capability query. Keep the settings read pending until a
+   second task can acquire the policy worker and the main looper has run.
+   Verify the UI stays responsive and no write has occurred.
+4. Return the unchanged settings before the timeout. Check the result
+   without tapping Save or confirming a second time.
+
+In `ManagementSettingsUiTest`, open each feature separately, change its value
+and check that the dialog closes and the saved value survives reopening.
+Cover Home, Overview, Global Actions, Notifications, System Info and Keyguard.
+Enable Home before testing Overview and Notifications. Include Block Activity
+Start in Task on Android 11 and later.
+
+In `DeviceOwnerWorkerTest`, exercise native device owner removal, full-user
+profile owner removal and transfer to a selected admin separately. Expect
+one call to the corresponding Android method with the original target.
+Verify the result reported to the caller as well as the call count.
+
+Repeat with the settings session replaced or the action cancelled during
+the read. No delayed write should occur. If Android has already received
+the write, a later refresh must never cause a second one.
+
 ### MQTT disablement
 
 1. Connect the foreground service to the loopback broker in
