@@ -30,26 +30,26 @@ internal fun LockTaskFeatureSettingField(
         disabledReason = disabledReason,
         onSave = onSave,
         requestSaveApproval = { _, approve ->
+            val settings = UserSettings(context)
             val approval =
-                AuthenticationManager.captureSettingsWriteApproval(
-                    UserSettings(context),
-                )
+                AuthenticationManager.captureSettingsWriteApproval(settings)
             if (approval != null) {
                 scope.launch {
-                    if (!ManagedRestrictions.get(context).awaitCurrentForPolicy()) {
-                        return@launch
-                    }
-                    val permitted = DeviceOwnerManager.withPolicy {
-                        DeviceOwnerManager.getCapabilities(context).lockTaskFeatures
-                    }
+                    val restrictions = ManagedRestrictions.get(context)
+                    val permitted =
+                        restrictions.withPolicyApproval(approval) { canDispatch ->
+                            val capable = DeviceOwnerManager.withPolicy {
+                                DeviceOwnerManager.getCapabilities(context)
+                                    .lockTaskFeatures
+                            }
+                            // Recheck on main after releasing the policy lock.
+                            canDispatch() && capable
+                        }
                     if (
-                        permitted &&
-                            approval() &&
+                        permitted == true &&
                             currentDisabledReason == null &&
-                            !UserSettings(context).isRestricted(settingKey)
+                            !settings.isRestricted(settingKey)
                     ) {
-                        // Approval rechecks the settings authentication session on
-                        // main, including expiration during a slow policy query.
                         approve()
                     }
                 }

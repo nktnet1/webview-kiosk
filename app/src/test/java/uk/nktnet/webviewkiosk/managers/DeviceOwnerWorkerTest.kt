@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.widget.FrameLayout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -44,6 +45,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDevicePolicyManager
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.Android6KioskActivity
@@ -1372,6 +1374,186 @@ class DeviceOwnerWorkerTest {
         assertTrue(manager.isLockTaskPermitted(app.packageName))
     }
 
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun deviceOwnerRemovalSurvivesRefreshDuringCapabilityRead() {
+        checkOwnerChange(OwnerChange.DEVICE_REMOVAL)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun profileOwnerRemovalSurvivesRefreshDuringCapabilityRead() {
+        checkOwnerChange(OwnerChange.PROFILE_REMOVAL)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun ownershipTransferSurvivesRefreshDuringCapabilityRead() {
+        checkOwnerChange(OwnerChange.TRANSFER)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun ownershipTransferIsNotRepeatedWhenRefreshStartsAfterWrite() {
+        checkOwnerChange(OwnerChange.TRANSFER, afterWrite = true)
+    }
+
+    @Test
+    @Config(
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun cancellingOwnerRemovalDuringRefreshPreventsDelayedWrite() {
+        checkAbandonedRemoval(cancel = true)
+    }
+
+    @Test
+    @Config(
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun replacingSettingsSessionDuringRefreshPreventsDelayedOwnerRemoval() {
+        checkAbandonedRemoval(cancel = false)
+    }
+
+    private fun checkAbandonedRemoval(cancel: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val policy = Shadow.extract<RecordingOwnerShadow>(manager)
+        policy.setDeviceOwner(
+            ComponentName(app, WebviewKioskAdminReceiver::class.java),
+        )
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val settings =
+            UserSettings(app).apply {
+                customAuthPassword = "test-password"
+                settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
+            }
+        val controller =
+            Robolectric.buildActivity(AuthTestActivity::class.java).setup()
+        try {
+            AuthenticationManager.init(controller.get())
+            authenticate()
+            val approval =
+                checkNotNull(
+                    AuthenticationManager.captureSettingsWriteApproval(settings),
+                )
+            val removal =
+                duringOwnerRefresh(
+                    app,
+                    whilePending = {
+                        assertEquals(0, policy.writeCount)
+                        if (cancel) {
+                            scope.cancel()
+                        } else {
+                            AuthenticationManager.resetAuthentication()
+                            authenticate()
+                        }
+                    },
+                ) {
+                    scope.async {
+                        DeviceOwnerManager.withApprovedPolicy(app, approval) {
+                            canDispatch ->
+                            DeviceOwnerManager.removeNativeOwner(app, canDispatch)
+                        }
+                    }
+                }
+            if (cancel) {
+                awaitMainThreadResult { removal.join() }
+                assertTrue(removal.isCancelled)
+            } else {
+                assertFalse(approval())
+                assertFalse(awaitMainThreadResult { removal.await() })
+            }
+            assertEquals(0, policy.writeCount)
+        } finally {
+            AuthenticationManager.clear(controller.get())
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private enum class OwnerChange {
+        DEVICE_REMOVAL,
+        PROFILE_REMOVAL,
+        TRANSFER,
+    }
+
+    private fun checkOwnerChange(change: OwnerChange, afterWrite: Boolean = false) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val policy = Shadow.extract<RecordingOwnerShadow>(manager)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val target = ComponentName("example.owner", "example.owner.Admin")
+        if (change == OwnerChange.PROFILE_REMOVAL) {
+            policy.setProfileOwner(admin)
+        } else {
+            policy.setDeviceOwner(admin)
+        }
+        val settings =
+            UserSettings(app).apply {
+                settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+            }
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val approval =
+            checkNotNull(
+                AuthenticationManager.captureSettingsWriteApproval(settings),
+            )
+        val result =
+            duringOwnerRefresh(
+                app,
+                interruptRead =
+                    if (afterWrite) {
+                        null
+                    } else {
+                        1
+                    },
+                whilePending = {
+                    assertEquals(
+                        if (afterWrite) {
+                            1
+                        } else {
+                            0
+                        },
+                        policy.writeCount,
+                    )
+                },
+            ) {
+                scope.async {
+                    DeviceOwnerManager.withApprovedPolicy(app, approval) {
+                        canDispatch ->
+                        if (change == OwnerChange.TRANSFER) {
+                            DeviceOwnerManager.transferNativeOwner(
+                                app,
+                                target,
+                                canDispatch,
+                            )
+                        } else {
+                            DeviceOwnerManager.removeNativeOwner(app, canDispatch)
+                        }
+                    }
+                }
+            }
+        assertTrue(awaitMainThreadResult { result.await() })
+        assertEquals(1, policy.writeCount)
+        when (change) {
+            OwnerChange.DEVICE_REMOVAL ->
+                assertEquals(app.packageName, policy.removedDeviceOwner)
+            OwnerChange.PROFILE_REMOVAL ->
+                assertEquals(admin, policy.removedProfileOwner)
+            OwnerChange.TRANSFER -> assertEquals(admin to target, policy.transfer)
+        }
+    }
+
     private fun withBlockedSettingsPolicy(
         cancel: Boolean = false,
         blockRead: Int = 1,
@@ -1881,11 +2063,11 @@ class DeviceOwnerWorkerTest {
 }
 
 @Implements(DevicePolicyManager::class)
-class BlockingOwnerShadow : ShadowDevicePolicyManager() {
+open class BlockingOwnerShadow : ShadowDevicePolicyManager() {
     companion object {
         @Volatile var onQuery: (() -> Unit)? = null
         @Volatile var onPackageRead: (() -> Unit)? = null
-        @Volatile var afterPackageWrite: (() -> Unit)? = null
+        @Volatile var afterPolicyWrite: (() -> Unit)? = null
         @Volatile var onDeviceLock: (() -> Unit)? = null
         @Volatile var onPackageWrite: (() -> Unit)? = null
     }
@@ -1904,7 +2086,7 @@ class BlockingOwnerShadow : ShadowDevicePolicyManager() {
     ) {
         onPackageWrite?.invoke()
         super.setLockTaskPackages(admin, packages)
-        afterPackageWrite?.invoke()
+        afterPolicyWrite?.invoke()
     }
 
     @Implementation
@@ -1928,6 +2110,53 @@ class BlockingOwnerShadow : ShadowDevicePolicyManager() {
     }
 }
 
+// Record the exact call without changing device ownership in the test process.
+@Implements(DevicePolicyManager::class)
+class RecordingOwnerShadow : BlockingOwnerShadow() {
+    var writeCount = 0
+        private set
+
+    var removedDeviceOwner: String? = null
+        private set
+
+    var removedProfileOwner: ComponentName? = null
+        private set
+
+    var transfer: Pair<ComponentName, ComponentName>? = null
+        private set
+
+    private fun recordWrite() {
+        assertFalse(
+            "Owner write on main",
+            Looper.myLooper() == Looper.getMainLooper(),
+        )
+        writeCount++
+        BlockingOwnerShadow.afterPolicyWrite?.invoke()
+    }
+
+    @Implementation
+    fun clearDeviceOwnerApp(packageName: String) {
+        removedDeviceOwner = packageName
+        recordWrite()
+    }
+
+    @Implementation
+    public override fun clearProfileOwner(admin: ComponentName) {
+        removedProfileOwner = admin
+        recordWrite()
+    }
+
+    @Implementation
+    public override fun transferOwnership(
+        admin: ComponentName,
+        target: ComponentName,
+        bundle: PersistableBundle?,
+    ) {
+        transfer = admin to target
+        recordWrite()
+    }
+}
+
 // Start an invalidating read inside the selected owner IPC. Keep it pending
 // until the policy worker has returned and another task can acquire the lock.
 internal fun <T> duringOwnerRefresh(
@@ -1948,7 +2177,10 @@ internal fun <T> duringOwnerRefresh(
                 check(release.await(10, TimeUnit.SECONDS))
                 Bundle()
             }
-            store.requestRefresh()
+            context.applicationContext.sendBroadcast(
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
+            )
+            check(entered.await(5, TimeUnit.SECONDS))
         }
     }
     BlockingOwnerShadow.onPackageRead = {
@@ -1957,7 +2189,7 @@ internal fun <T> duringOwnerRefresh(
         }
     }
     if (interruptRead == null) {
-        BlockingOwnerShadow.afterPackageWrite = ::refresh
+        BlockingOwnerShadow.afterPolicyWrite = ::refresh
     }
     try {
         val operation = start()
@@ -1969,7 +2201,7 @@ internal fun <T> duringOwnerRefresh(
     } finally {
         release.countDown()
         BlockingOwnerShadow.onPackageRead = null
-        BlockingOwnerShadow.afterPackageWrite = null
+        BlockingOwnerShadow.afterPolicyWrite = null
         BlockingRestrictionsShadow.onRead = null
         runBlocking { withTimeout(5.seconds) { store.awaitCurrent() } }
     }

@@ -19,7 +19,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -113,16 +112,10 @@ object DeviceOwnerManager {
         approval: () -> Boolean,
         action: (canDispatch: () -> Boolean) -> Boolean,
     ): Boolean {
-        if (!ManagedRestrictions.get(context).awaitCurrentForPolicy()) {
-            return false
+        val approved = {
+            approval() && (context as? MainActivity)?.isPolicyEventHost() != false
         }
-        val caller = currentCoroutineContext()
-        val canDispatch = {
-            caller.isActive &&
-                approval() &&
-                (context as? MainActivity)?.isPolicyEventHost() != false
-        }
-        return withPolicy { canDispatch() && action(canDispatch) }
+        return withPolicy(context, approved, action) == true
     }
 
     suspend fun init(context: Context): DeviceOwnerMode = withPolicy {
