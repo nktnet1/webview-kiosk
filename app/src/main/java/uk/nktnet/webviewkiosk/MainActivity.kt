@@ -132,7 +132,8 @@ open class MainActivity : AppCompatActivity() {
     private lateinit var clientCertificateInstaller: ClientCertificateInstaller
     private var pendingWebViewLaunch = false
     private var pendingHomeNavigation = false
-    private var deferredHomeNavigation = false
+    private var deferredHomeNavigation by mutableStateOf(false)
+    private var homeNavigationJob: Job? = null
     // The browser and HOME tasks can both be waiting for a WebView. A link
     // belongs to the activity that received it, just like an attachment.
     private var pendingUrl: String? = null
@@ -270,6 +271,14 @@ open class MainActivity : AppCompatActivity() {
                 activityResultRegistry = activityResultRegistry,
                 activityScope = lifecycleScope,
             )
+        // Back belongs to the kiosk even while the first managed settings
+        // read is pending. Register before STARTED, without reading policy.
+        backButtonService = BackButtonManager(lifecycleScope = lifecycleScope)
+        onBackPressedDispatcher.addCallback(
+            this,
+            backButtonService.onBackPressedCallback,
+        )
+
         createdHosts.add(this)
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.M..Build.VERSION_CODES.Q) {
             // On API 23-29, edge-to-edge uses legacy layout flags. AppCompat may
@@ -369,12 +378,6 @@ open class MainActivity : AppCompatActivity() {
 
         LockStateSingleton.startMonitoring(application)
 
-        backButtonService = BackButtonManager(lifecycleScope = lifecycleScope)
-        onBackPressedDispatcher.addCallback(
-            this,
-            backButtonService.onBackPressedCallback,
-        )
-
         registerReceiver(
             broadcastReceiver,
             IntentFilter().apply {
@@ -418,10 +421,8 @@ open class MainActivity : AppCompatActivity() {
             pendingLockOnLaunch = false
             pendingUrl = null
             uploadingFileUri = null
-        } else if (deferredHomeNavigation) {
-            requestHomeNavigation()
+            deferredHomeNavigation = false
         }
-        deferredHomeNavigation = false
         if (javaClass == MainActivity::class.java) {
             restoreLegacyBrowserLink()
         }
@@ -445,7 +446,11 @@ open class MainActivity : AppCompatActivity() {
             navController = rememberNavController()
             val providerReady by WebViewStartup.ready.collectAsState()
             val historyReady by systemSettings.history.ready.collectAsState()
-            val webViewReady = providerReady && historyReady && launchLockReady
+            // A pending HOME can replace a link or attachment. Wait before
+            // starting either, but keep an already open WebView mounted.
+            val awaitingHome = pendingWebViewLaunch && deferredHomeNavigation
+            val webViewReady =
+                providerReady && historyReady && launchLockReady && !awaitingHome
             val ownerIssue =
                 when {
                     launchLockReady -> null
@@ -462,6 +467,11 @@ open class MainActivity : AppCompatActivity() {
                     stringResource(R.string.ui_launch_policy_check_failed)
                 } else if (ownerIssue == OwnerPreparationIssue.DELAYED) {
                     stringResource(R.string.ui_launch_policy_check_delayed)
+                } else if (awaitingHome) {
+                    stringResource(
+                        R.string.ui_loading_value,
+                        stringResource(R.string.ui_settings),
+                    )
                 } else if (!launchLockReady) {
                     stringResource(
                         R.string.ui_loading_value,
@@ -619,7 +629,8 @@ open class MainActivity : AppCompatActivity() {
                     color = MaterialTheme.colorScheme.background,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    uploadingFileUri?.let { uri ->
+                    val upload = uploadingFileUri.takeUnless { awaitingHome }
+                    upload?.let { uri ->
                         UploadFileProgress(
                             context = this@MainActivity,
                             uri = uri,
@@ -815,6 +826,8 @@ open class MainActivity : AppCompatActivity() {
         if (content.url.isNullOrEmpty() && content.uploadUri == null) {
             return false
         }
+        homeNavigationJob?.cancel()
+        deferredHomeNavigation = false
         pendingHomeNavigation = false
         uploadingFileUri = content.uploadUri
         pendingUrl = content.url
@@ -995,6 +1008,7 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        backButtonService.onBackPressedCallback.isEnabled = true
         resumedSession = Any()
         // Focus can arrive before resume. A second singleTask intent can also
         // retain focus through pause/resume without another callback.
@@ -1021,7 +1035,6 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun resumeReadyHost() {
-        backButtonService.onBackPressedCallback.isEnabled = true
         nfcForegroundDispatch.onResume()
         if (userSettings.allowNfc) {
             NfcBridgeManager.rearmActiveReaders()
@@ -1034,6 +1047,7 @@ open class MainActivity : AppCompatActivity() {
                 return
             }
         }
+        resolveDeferredHomeNavigation()
         startPendingLaunchLockIfFocused()
         immersiveModeRecovery?.resume()
         logWindowLifecycle("onResume completed")
@@ -1200,6 +1214,7 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         resumedSession = null
+        homeNavigationJob?.cancel()
         hasFocusedWindow = false
         immersiveModeRecovery?.pause()
         launchSettingsJob?.cancel()
@@ -1291,7 +1306,6 @@ open class MainActivity : AppCompatActivity() {
                 false,
             ) && openContent(handleMainIntent(intent))
         ) {
-            deferredHomeNavigation = false
             pendingAndroid6HomeRedirect = false
         }
     }
@@ -1339,12 +1353,20 @@ open class MainActivity : AppCompatActivity() {
             }
             return
         }
-        val openWebView =
-            (isHomeNavigationIntent(intent) && requestHomeNavigation()) ||
-                openContent(handleMainIntent(intent))
+        if (isHomeNavigationIntent(intent)) {
+            deferredHomeNavigation = true
+            if (resumedForLockTask) {
+                ManagedRestrictions.get(applicationContext).requestRefresh()
+                resolveDeferredHomeNavigation()
+            }
+        } else if (openContent(handleMainIntent(intent))) {
+            openWebViewIfReady()
+        }
+    }
+
+    private fun openWebViewIfReady() {
         if (
-            openWebView &&
-                this::navController.isInitialized &&
+            this::navController.isInitialized &&
                 navController.currentBackStackEntry != null
         ) {
             navigateToWebViewScreen(navController)
@@ -1359,15 +1381,30 @@ open class MainActivity : AppCompatActivity() {
         return isAndroidHomeIntent(intent) || forwardedHome
     }
 
-    private fun requestHomeNavigation(): Boolean {
-        if (!userSettings.allowGoHome) {
-            return false
+    // A warm process can still hold the previous Allow Go Home setting.
+    // Keep the original content until the resume read decides which wins.
+    private fun resolveDeferredHomeNavigation() {
+        if (!deferredHomeNavigation || homeNavigationJob?.isActive == true) {
+            return
         }
-        UserInteractionStateSingleton.onUserInteraction()
-        pendingUrl = null
-        uploadingFileUri = null
-        pendingHomeNavigation = true
-        return true
+        homeNavigationJob = lifecycleScope.launch {
+            val restrictions = ManagedRestrictions.get(applicationContext)
+            while (!restrictions.isCurrent) {
+                restrictions.awaitCurrent()
+            }
+            if (!resumedForLockTask || !deferredHomeNavigation || isFinishing) {
+                return@launch
+            }
+            deferredHomeNavigation = false
+            if (!userSettings.allowGoHome) {
+                return@launch
+            }
+            UserInteractionStateSingleton.onUserInteraction()
+            pendingUrl = null
+            uploadingFileUri = null
+            pendingHomeNavigation = true
+            openWebViewIfReady()
+        }
     }
 
     private fun isAndroidHomeIntent(intent: Intent?): Boolean {

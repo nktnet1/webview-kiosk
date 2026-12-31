@@ -826,6 +826,7 @@ class ManagedRestrictionsTest {
         val homeUrl =
             try {
                 assertTrue(home.get().isApplicationEventHost())
+                awaitMainThreadCondition { home.get().launchLockReady }
                 localFile?.let(home.get()::queueLocalFile)
                 home.get().consumeWebViewStartUrl()
             } finally {
@@ -1039,6 +1040,147 @@ class ManagedRestrictionsTest {
             assertEquals(expected, activity.consumeWebViewStartUrl())
             assertNull(activity.consumeWebViewStartUrl())
             verify(activity)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun firstHomeTaskUsesTheManagedEnablementReadDuringStartup() {
+        val url = "https://example.com/home"
+        UserSettings(app).homeUrl = url
+        BlockingRestrictionsShadow.onRead = { homePolicy(false) }
+        runBlocking { store.refresh() }
+        // The process already has a snapshot, but the next launch is the
+        // first time Android can report the changed policy.
+        BlockingRestrictionsShadow.onRead = { homePolicy(true) }
+        val controller = startHomeTask()
+        try {
+            val activity = controller.get()
+            awaitMainThreadCondition { store.isCurrent && activity.launchLockReady }
+            assertTrue(UserSettings(app).allowGoHome)
+            assertEquals(url, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun returningHomeUsesNewlyEnabledPolicy() {
+        checkReturningHome(enabled = true)
+    }
+
+    @Test
+    fun returningHomeCannotDiscardAPendingFileWhenPolicyDisablesHome() {
+        checkReturningHome(enabled = false)
+    }
+
+    @Test
+    fun newerLinkSupersedesHomeWhileTheResumeReadIsPending() {
+        checkReturningHome(enabled = true, newerLink = "https://example.com/latest")
+    }
+
+    private fun homePolicy(enabled: Boolean) =
+        Bundle().apply {
+            putBoolean(UserSettingsKeys.WebBrowsing.ALLOW_GO_HOME, enabled)
+        }
+
+    private fun checkReturningHome(enabled: Boolean, newerLink: String? = null) {
+        val url = "https://example.com/home"
+        val file = "https://appassets.androidplatform.net/web-content-files/plan.pdf"
+        UserSettings(app).homeUrl = url
+        BlockingRestrictionsShadow.onRead = { homePolicy(!enabled) }
+        runBlocking { store.refresh() }
+        val controller = startHomeTask()
+        val release = CountDownLatch(1)
+        try {
+            val activity = controller.get()
+            awaitMainThreadCondition { store.isCurrent && activity.launchLockReady }
+            activity.consumeWebViewStartUrl()
+            activity.queueLocalFile(file)
+            val entered = CountDownLatch(1)
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                homePolicy(enabled)
+            }
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            controller
+                .pause()
+                .newIntent(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                )
+                .resume()
+            if (newerLink != null) {
+                controller
+                    .pause()
+                    .newIntent(Intent(Intent.ACTION_VIEW, newerLink.toUri()))
+                    .resume()
+            }
+            assertFalse(store.isCurrent)
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(enabled, UserSettings(app).allowGoHome)
+            val expected =
+                when {
+                    newerLink != null -> newerLink
+                    enabled -> url
+                    else -> file
+                }
+            assertEquals(expected, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun backDuringColdLaunchKeepsThePendingBrowserLink() {
+        val link = "https://example.com/pending"
+        checkBackDuringInitialRead(link) { startBrowserTask(link) }
+    }
+
+    @Test
+    fun backDuringColdLaunchKeepsTheHomeTaskOpen() {
+        val home = "https://example.com/home"
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = home
+        }
+        checkBackDuringInitialRead(home, ::startHomeTask)
+    }
+
+    private fun checkBackDuringInitialRead(
+        expectedUrl: String,
+        start: () -> ActivityController<out MainActivity>,
+    ) {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        val controller = start()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val activity = controller.get()
+            assertFalse(ManagedRestrictions.get(app).isReady)
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertFalse("Back closed the loading activity", activity.isFinishing)
+            assertTrue(activity.onBackPressedDispatcher.hasEnabledCallbacks())
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Any?>(activity, "userSettings") != null
+            }
+            assertEquals(expectedUrl, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
         } finally {
             release.countDown()
             controller.pause().stop().destroy()

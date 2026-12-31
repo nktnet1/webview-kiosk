@@ -2122,6 +2122,44 @@ class MainActivityWebViewRefreshTest {
         assertEquals("", SystemSettings(activity).intentUrl)
     }
 
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    @Test
+    fun homeCannotClearHistoryWhileTheResumeReadIsDisablingIt() {
+        val store = ManagedRestrictions.get(activity)
+        runBlocking { store.awaitCurrent() }
+        UserSettings(activity).apply {
+            allowGoHome = true
+            clearHistoryOnHome = true
+        }
+        val history = SystemSettings(activity)
+        val pages = listOf(HistoryEntry(url = "https://example.invalid/previous"))
+        history.historyStack = pages
+        history.historyIndex = 0
+        val before = webView()
+        val release = CountDownLatch(1)
+        try {
+            activityController.pause()
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle().apply {
+                    putBoolean(UserSettingsKeys.WebBrowsing.ALLOW_GO_HOME, false)
+                }
+            }
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            activityController.newIntent(home).resume()
+            assertFalse(store.isCurrent)
+            frames()
+            assertEquals(pages, history.historyStack)
+            assertSame(before, webView())
+            release.countDown()
+            awaitCondition { store.isCurrent && !UserSettings(activity).allowGoHome }
+            assertEquals(pages, history.historyStack)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+        }
+    }
+
     @Test
     fun androidHomeClearsHistoryOnlyWhenClearHistoryOnHomeIsEnabled() {
         val settings = UserSettings(activity)
