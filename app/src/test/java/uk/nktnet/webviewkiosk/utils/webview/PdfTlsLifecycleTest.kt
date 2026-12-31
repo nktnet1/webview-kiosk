@@ -561,15 +561,21 @@ class PdfTlsLifecycleTest {
 // exercises only the hostname verifier installed on the PDF connection.
 @Implements(X509TrustManagerExtensions::class)
 class PdfTrustExtensionsShadow {
-    @Implementation fun __constructor__(manager: X509TrustManager) = Unit
+    // Robolectric looks up constructor hooks by their JVM name and signature.
+    @Suppress("unused")
+    @JvmName("__constructor__")
+    @Implementation
+    fun initializeTrustManager(manager: X509TrustManager) = Unit
 }
 
 // Robolectric cannot parse the certificate display name using Android's
 // bundled provider. Keep the actual error, URL and certificate fingerprint.
 @Implements(SslCertificate::class)
 class PdfCertificateShadow {
+    @Suppress("unused")
+    @JvmName("__constructor__")
     @Implementation
-    fun __constructor__(
+    fun initializeCertificate(
         issuedTo: String,
         issuedBy: String,
         validNotBefore: Date,

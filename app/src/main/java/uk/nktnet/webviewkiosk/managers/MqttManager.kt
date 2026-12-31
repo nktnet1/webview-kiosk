@@ -258,10 +258,7 @@ object MqttManager {
             (client != null || connectionCheck != null) &&
                 effectiveSettings?.mqttEnabled == false
         ) {
-            disconnect(
-                OutboundDisconnectingEvent.DisconnectCause
-                    .USER_INITIATED_SETTINGS_DISABLED,
-            )
+            disconnect(DisconnectCause.USER_INITIATED_SETTINGS_DISABLED)
         }
     }
 
@@ -696,11 +693,7 @@ object MqttManager {
                         return true
                     }
                     // Retire the old transport before creating its replacement.
-                    restart(
-                        context,
-                        OutboundDisconnectingEvent.DisconnectCause
-                            .USER_INITIATED_RESTART,
-                    )
+                    restart(context, DisconnectCause.USER_INITIATED_RESTART)
                     return false
                 }
             }
@@ -926,7 +919,7 @@ object MqttManager {
     @Synchronized
     fun restart(
         context: Context,
-        cause: OutboundDisconnectingEvent.DisconnectCause,
+        cause: DisconnectCause,
         onConnected: (() -> Unit)? = null,
         onError: ((String?) -> Unit)? = null,
     ) {
@@ -2106,9 +2099,7 @@ object MqttManager {
             "connect cancel requested",
             "User manually triggered cancellation request.",
         )
-        disconnect(
-            OutboundDisconnectingEvent.DisconnectCause.USER_INITIATED_DISCONNECT,
-        )
+        disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
         return true
     }
 
@@ -2204,7 +2195,7 @@ object MqttManager {
     @Synchronized
     @SuppressLint("NewApi")
     fun disconnect(
-        cause: OutboundDisconnectingEvent.DisconnectCause,
+        cause: DisconnectCause,
         onDisconnected: (() -> Unit)? = null,
         onError: ((String?) -> Unit)? = null,
     ) {

@@ -1746,6 +1746,8 @@ class MqttWebSettingsShadow {
     companion object {
         val unsafeLookups = AtomicInteger()
 
+        // Robolectric invokes the static WebSettings method reflectively.
+        @Suppress("unused")
         @JvmStatic
         @Implementation
         fun getDefaultUserAgent(context: Context): String {
