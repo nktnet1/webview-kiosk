@@ -35,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.os.BundleCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
@@ -92,6 +92,7 @@ import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 import uk.nktnet.webviewkiosk.ui.screens.SetupNavHost
 import uk.nktnet.webviewkiosk.ui.theme.WebviewKioskTheme
 import uk.nktnet.webviewkiosk.utils.ImmersiveModeRecovery
+import uk.nktnet.webviewkiosk.utils.IntentResult
 import uk.nktnet.webviewkiosk.utils.enterImmersiveMode
 import uk.nktnet.webviewkiosk.utils.getBooleanExtraSafely
 import uk.nktnet.webviewkiosk.utils.getLocalFileLink
@@ -124,7 +125,6 @@ open class MainActivity : AppCompatActivity() {
 
     private lateinit var navController: NavHostController
     private var uploadingFileUri by mutableStateOf<Uri?>(null)
-    private var uploadProgress by mutableFloatStateOf(0f)
     private var pendingAdminRestrictionsNavigation by mutableStateOf(false)
     private lateinit var userSettings: UserSettings
     private lateinit var systemSettings: SystemSettings
@@ -132,7 +132,8 @@ open class MainActivity : AppCompatActivity() {
     private lateinit var clientCertificateInstaller: ClientCertificateInstaller
     private var pendingWebViewLaunch = false
     private var pendingHomeNavigation = false
-    private var deferredHomeIntent: Intent? = null
+    private var deferredHomeNavigation = false
+    private var deferredContent: IntentResult? = null
     private var pendingAndroid6HomeRedirect = false
     private var pendingAndroid6LockRequest by mutableStateOf(false)
     // Keep the WebView gated until the first resumed host has a current policy.
@@ -164,6 +165,11 @@ open class MainActivity : AppCompatActivity() {
         private const val LAUNCH_LOCK_ATTEMPTS = 3
         private const val PENDING_WEBVIEW_LAUNCH = "pendingWebViewLaunch"
         private const val PENDING_HOME_NAVIGATION = "pendingHomeNavigation"
+        private const val DEFERRED_HOME = "deferredHome"
+        private const val DEFERRED_LINK = "deferredLink"
+        private const val PENDING_ATTACHMENT = "pendingAttachment"
+        private const val PENDING_ANDROID6_HOME = "pendingAndroid6Home"
+        private const val PENDING_ANDROID6_LOCK = "pendingAndroid6Lock"
         private val createdHosts = mutableSetOf<MainActivity>()
         // The MQTT worker only needs to know whether any activity is started.
         // Keep task ordering for lifecycle handoffs on main.
@@ -274,12 +280,32 @@ open class MainActivity : AppCompatActivity() {
         pendingHomeNavigation =
             savedInstanceState?.getBoolean(PENDING_HOME_NAVIGATION) == true
 
-        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
-            pendingAndroid6LockRequest = consumeAndroid6LockRequest(intent)
+        // A restored task may still carry its original launch intent. Restore
+        // only actions that had not finished when the activity was saved.
+        if (savedInstanceState == null) {
+            intent?.let(::deferLaunch)
+        } else {
+            deferredHomeNavigation = savedInstanceState.getBoolean(DEFERRED_HOME)
+            deferredContent =
+                IntentResult(
+                    url = savedInstanceState.getString(DEFERRED_LINK),
+                    uploadUri =
+                        BundleCompat.getParcelable(
+                            savedInstanceState,
+                            PENDING_ATTACHMENT,
+                            Uri::class.java,
+                        ),
+                )
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
+                pendingAndroid6HomeRedirect =
+                    savedInstanceState.getBoolean(PENDING_ANDROID6_HOME)
+                pendingAndroid6LockRequest =
+                    savedInstanceState.getBoolean(PENDING_ANDROID6_LOCK)
+            }
         }
         val restrictions = ManagedRestrictions.get(applicationContext)
         if (restrictions.isReady) {
-            initializeActivity(savedInstanceState)
+            initializeActivity()
         } else {
             // Do not navigate, authenticate, or handle remote commands using
             // unmanaged defaults while the first managed configuration is loading.
@@ -309,7 +335,7 @@ open class MainActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed) {
                     return@launch
                 }
-                initializeActivity(savedInstanceState)
+                initializeActivity()
                 if (this@MainActivity in startedHosts) {
                     startReadyHost(startedHosts.size == 1)
                 }
@@ -320,7 +346,7 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun initializeActivity(savedInstanceState: Bundle?) {
+    private fun initializeActivity() {
         WebViewStartup.start(applicationContext)
         CustomNotificationManager.init(applicationContext)
         userSettings = UserSettings(this)
@@ -388,30 +414,14 @@ open class MainActivity : AppCompatActivity() {
             AuthenticationManager.init(this)
         }
 
-        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
-            // API 23 must enter lock task only after the activity is resumed. Keep
-            // these as
-            // one-shot launch actions so returning HOME after an unlock does not
-            // lock again.
-            pendingAndroid6HomeRedirect =
-                javaClass == HomeActivity::class.java && isAndroidHomeIntent(intent)
-            pendingAndroid6LockRequest =
-                !pendingAndroid6HomeRedirect && pendingAndroid6LockRequest
-            pendingLockOnLaunch = !pendingAndroid6HomeRedirect
+        if (pendingAndroid6HomeRedirect) {
+            pendingAndroid6LockRequest = false
+            pendingLockOnLaunch = false
+        } else if (!deferredHomeNavigation || !requestHomeNavigation()) {
+            deferredContent?.let(::openContent)
         }
-
-        val home =
-            deferredHomeIntent ?: intent?.takeIf { savedInstanceState == null }
-        deferredHomeIntent = null
-        if (
-            !pendingAndroid6HomeRedirect &&
-                home != null &&
-                requestHomeNavigation(home)
-        ) {
-            setIntent(home)
-        } else {
-            intent?.let { saveIntentUrl(it) }
-        }
+        deferredHomeNavigation = false
+        deferredContent = null
 
         setAssistSafeContent {
             // Authentication placeholders have no inset consumers. Keep the
@@ -610,14 +620,19 @@ open class MainActivity : AppCompatActivity() {
                         UploadFileProgress(
                             context = this@MainActivity,
                             uri = uri,
-                            onProgress = { progress -> uploadProgress = progress },
                             onComplete = { file ->
-                                systemSettings.intentUrl = file.getLocalFileLink()
-                                uploadingFileUri = null
+                                // A newer launch may arrive before Compose
+                                // cancels this upload on the next frame.
+                                if (uploadingFileUri == uri) {
+                                    systemSettings.intentUrl =
+                                        file.getLocalFileLink()
+                                    uploadingFileUri = null
+                                }
                             },
                             onFailed = {
-                                uploadingFileUri = null
-                                uploadProgress = 0f
+                                if (uploadingFileUri == uri) {
+                                    uploadingFileUri = null
+                                }
                             },
                         )
                     }
@@ -754,17 +769,14 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveIntentUrl(intent: Intent): Boolean {
-        val intentUrlResult = handleMainIntent(intent)
-        if (!intentUrlResult.url.isNullOrEmpty()) {
-            pendingHomeNavigation = false
-            systemSettings.intentUrl = intentUrlResult.url
-            return true
-        } else if (intentUrlResult.uploadUri != null) {
-            uploadingFileUri = intentUrlResult.uploadUri
-            return true
+    private fun openContent(content: IntentResult): Boolean {
+        if (content.url.isNullOrEmpty() && content.uploadUri == null) {
+            return false
         }
-        return false
+        pendingHomeNavigation = false
+        uploadingFileUri = content.uploadUri
+        systemSettings.intentUrl = content.url.orEmpty()
+        return true
     }
 
     override fun onStart() {
@@ -946,15 +958,11 @@ open class MainActivity : AppCompatActivity() {
         // retain focus through pause/resume without another callback.
         hasFocusedWindow = hasFocusedWindow || hasWindowFocus()
         val ready = this::userSettings.isInitialized
-        val routingHome =
-            if (ready) {
-                pendingAndroid6HomeRedirect
-            } else {
-                Build.VERSION.SDK_INT == Build.VERSION_CODES.M &&
-                    javaClass == HomeActivity::class.java &&
-                    isAndroidHomeIntent(intent)
-            }
-        if (this in startedHosts && !routingHome && !isApplicationEventHost()) {
+        if (
+            this in startedHosts &&
+                !pendingAndroid6HomeRedirect &&
+                !isApplicationEventHost()
+        ) {
             // Reclaim foreground ownership on a real resume, never when a
             // delayed managed-configuration load happens to complete.
             activateEventHost(this)
@@ -1170,6 +1178,14 @@ open class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(PENDING_WEBVIEW_LAUNCH, pendingWebViewLaunch)
         outState.putBoolean(PENDING_HOME_NAVIGATION, pendingHomeNavigation)
+        outState.putBoolean(DEFERRED_HOME, deferredHomeNavigation)
+        outState.putString(DEFERRED_LINK, deferredContent?.url)
+        outState.putParcelable(
+            PENDING_ATTACHMENT,
+            deferredContent?.uploadUri ?: uploadingFileUri,
+        )
+        outState.putBoolean(PENDING_ANDROID6_HOME, pendingAndroid6HomeRedirect)
+        outState.putBoolean(PENDING_ANDROID6_LOCK, pendingAndroid6LockRequest)
     }
 
     override fun onStop() {
@@ -1214,37 +1230,41 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Keep the latest usable content until policy decides whether HOME
+    // supersedes it. A private Android 6 lock is independent of navigation.
+    private fun deferLaunch(intent: Intent) {
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
+            if (consumeAndroid6LockRequest(intent)) {
+                pendingAndroid6LockRequest = true
+            }
+            if (
+                javaClass == HomeActivity::class.java && isAndroidHomeIntent(intent)
+            ) {
+                pendingAndroid6HomeRedirect = true
+                return
+            }
+        }
+        if (isHomeNavigationIntent(intent)) {
+            deferredHomeNavigation = true
+        } else if (
+            !intent.getBooleanExtraSafely(
+                Constants.INTENT_NAVIGATE_TO_WEBVIEW_SCREEN,
+                false,
+            )
+        ) {
+            val content = handleMainIntent(intent)
+            if (!content.url.isNullOrEmpty() || content.uploadUri != null) {
+                deferredHomeNavigation = false
+                pendingAndroid6HomeRedirect = false
+                deferredContent = content
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (!this::userSettings.isInitialized) {
-            // Keep the last usable launch until policy decides whether HOME
-            // can supersede it. A lock request is independent of navigation.
-            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
-                if (consumeAndroid6LockRequest(intent)) {
-                    pendingAndroid6LockRequest = true
-                }
-                if (
-                    javaClass == HomeActivity::class.java &&
-                        isAndroidHomeIntent(intent)
-                ) {
-                    setIntent(intent)
-                    return
-                }
-            }
-            if (isHomeNavigationIntent(intent)) {
-                deferredHomeIntent = intent
-            } else if (
-                !intent.getBooleanExtraSafely(
-                    Constants.INTENT_NAVIGATE_TO_WEBVIEW_SCREEN,
-                    false,
-                )
-            ) {
-                val content = handleMainIntent(intent)
-                if (!content.url.isNullOrEmpty() || content.uploadUri != null) {
-                    deferredHomeIntent = null
-                    setIntent(intent)
-                }
-            }
+            deferLaunch(intent)
             return
         }
 
@@ -1284,7 +1304,9 @@ open class MainActivity : AppCompatActivity() {
             }
             return
         }
-        val openWebView = requestHomeNavigation(intent) || saveIntentUrl(intent)
+        val openWebView =
+            (isHomeNavigationIntent(intent) && requestHomeNavigation()) ||
+                openContent(handleMainIntent(intent))
         if (
             openWebView &&
                 this::navController.isInitialized &&
@@ -1302,12 +1324,13 @@ open class MainActivity : AppCompatActivity() {
         return isAndroidHomeIntent(intent) || forwardedHome
     }
 
-    private fun requestHomeNavigation(intent: Intent): Boolean {
-        if (!isHomeNavigationIntent(intent) || !userSettings.allowGoHome) {
+    private fun requestHomeNavigation(): Boolean {
+        if (!userSettings.allowGoHome) {
             return false
         }
         UserInteractionStateSingleton.onUserInteraction()
         systemSettings.intentUrl = ""
+        uploadingFileUri = null
         pendingHomeNavigation = true
         return true
     }

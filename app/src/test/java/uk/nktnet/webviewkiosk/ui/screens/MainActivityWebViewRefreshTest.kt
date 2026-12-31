@@ -37,6 +37,7 @@ import androidx.navigation.NavHostController
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewClientCompat
+import java.io.ByteArrayInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -1976,6 +1977,57 @@ class MainActivityWebViewRefreshTest {
 
             override fun getRequestHeaders() = headers
         }
+
+    @Test
+    fun newerLinkSupersedesPendingAttachment() {
+        val target = "https://example.invalid/newer"
+        checkPendingAttachment(Intent(Intent.ACTION_VIEW, Uri.parse(target)), target)
+    }
+
+    @Test
+    fun enabledHomeSupersedesPendingAttachment() {
+        val settings =
+            UserSettings(activity).apply {
+                allowGoHome = true
+                homeUrl = "https://example.invalid/home"
+            }
+        checkPendingAttachment(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            settings.homeUrl,
+        )
+    }
+
+    private fun checkPendingAttachment(next: Intent, expected: String) {
+        val uri = Uri.parse("content://test.import/incoming.pdf")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            entered.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+            object : ByteArrayInputStream(byteArrayOf(1, 2, 3)) {
+                override fun close() {
+                    super.close()
+                    closed.countDown()
+                }
+            }
+        }
+        try {
+            activityController.newIntent(Intent(Intent.ACTION_VIEW, uri))
+            awaitCondition { entered.count == 0L }
+            assertTrue(mountedWebViews().isEmpty())
+            activityController.newIntent(next)
+            frames()
+            assertEquals(
+                expected,
+                mountedWebViews().singleOrNull()?.let { shadowOf(it).lastLoadedUrl },
+            )
+        } finally {
+            release.countDown()
+        }
+        awaitCondition { closed.count == 0L }
+        assertEquals(expected, shadowOf(webView()).lastLoadedUrl)
+    }
 
     @Test
     fun acceptedExternalUrlRecreatesTheWebViewAndLoadsTheNewTarget() {

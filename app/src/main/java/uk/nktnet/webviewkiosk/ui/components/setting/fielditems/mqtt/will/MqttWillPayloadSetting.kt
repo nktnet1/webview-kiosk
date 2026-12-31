@@ -9,9 +9,9 @@ import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttVariableName
-import uk.nktnet.webviewkiosk.managers.MqttManager.mqttVariableReplacement
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
+import uk.nktnet.webviewkiosk.utils.resolveMqttVariables
 
 @Composable
 fun MqttWillPayloadSetting() {
@@ -36,7 +36,7 @@ fun MqttWillPayloadSetting() {
         restricted = userSettings.isRestricted(settingKey),
         isMultiline = true,
         descriptionFormatter = {
-            mqttVariableReplacement(it)
+            resolveMqttVariables(context, it, userSettings.mqttUsername)
         },
         onSave = { userSettings.mqttWillPayload = it },
     )

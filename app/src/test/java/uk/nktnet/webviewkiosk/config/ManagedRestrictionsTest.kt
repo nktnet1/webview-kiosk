@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.RestrictionsManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -40,6 +41,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -726,11 +728,161 @@ class ManagedRestrictionsTest {
         }
     }
 
+    @Test
+    fun pendingHomeSurvivesRecreationDuringInitialPolicyRead() {
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = "https://example.com/home"
+        }
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            "https://example.com/home",
+            recreate = true,
+        )
+    }
+
+    @Test
+    fun initialHomeSurvivesRecreationDuringInitialPolicyRead() {
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = "https://example.com/home"
+        }
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            "https://example.com/home",
+            original = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            recreate = true,
+        )
+    }
+
+    @Test
+    fun disabledHomeKeepsLatestLinkAcrossColdRecreation() {
+        UserSettings(app).allowGoHome = false
+        val replacement = "https://example.com/new"
+        checkColdStartLink(
+            Intent(Intent.ACTION_VIEW, replacement.toUri()),
+            replacement,
+            followUp = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            recreate = true,
+        )
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    @Suppress(
+        "DEPRECATION",
+    ) // Robolectric exposes lock task state through this flag.
+    fun pendingPrivateLockSurvivesRecreationDuringInitialPolicyRead() {
+        UserSettings(app).lockOnLaunch = false
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN)
+                .putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, true),
+            "https://example.com/original",
+            host = Android6KioskActivity::class.java,
+            recreate = true,
+        ) { activity ->
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            activity.stopLockTask()
+        }
+    }
+
+    @Test
+    fun consumedExternalLaunchDoesNotReplayOnRecreation() {
+        val original = "https://example.com/initial"
+        val launch = Intent(Intent.ACTION_VIEW, original.toUri())
+        var controller =
+            Robolectric.buildActivity(MainActivity::class.java, launch)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertEquals(original, controller.get().consumeWebViewStartUrl())
+            controller = restoreHost(controller, MainActivity::class.java, launch)
+            assertNull(controller.get().consumeWebViewStartUrl())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recreationKeepsAnAttachmentThatArrivedAfterLaunch() {
+        val original = Intent(Intent.ACTION_MAIN)
+        val document = "content://example.com/document.pdf".toUri()
+        var controller =
+            Robolectric.buildActivity(MainActivity::class.java, original)
+                .create()
+                .start()
+                .resume()
+        try {
+            controller
+                .pause()
+                .newIntent(Intent(Intent.ACTION_VIEW, document))
+                .resume()
+            controller = restoreHost(controller, MainActivity::class.java, original)
+            assertEquals(
+                document,
+                ReflectionHelpers.callInstanceMethod<Uri?>(
+                    controller.get(),
+                    "getUploadingFileUri",
+                ),
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recreationCannotReplacePendingShareWithOriginalLaunch() {
+        val original = "https://example.com/initial"
+        val latest = "https://example.com/shared"
+        val launch = Intent(Intent.ACTION_VIEW, original.toUri())
+        var controller =
+            Robolectric.buildActivity(MainActivity::class.java, launch)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertEquals(original, controller.get().consumeWebViewStartUrl())
+            val share =
+                Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, latest)
+            controller.pause().newIntent(share).resume()
+            controller = restoreHost(controller, MainActivity::class.java, launch)
+            assertEquals(latest, controller.get().consumeWebViewStartUrl())
+            assertNull(controller.get().consumeWebViewStartUrl())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // Restore state without attaching the loading animation to a window.
+    // Android can supply the task's original intent after process recreation.
+    private fun <T : MainActivity> restoreHost(
+        controller: ActivityController<out MainActivity>,
+        host: Class<T>,
+        original: Intent,
+    ): ActivityController<T> {
+        val state = Bundle()
+        controller.pause().saveInstanceState(state).stop().destroy()
+        return Robolectric.buildActivity(host, original)
+            .create(state)
+            .start()
+            .restoreInstanceState(state)
+            .resume()
+    }
+
     private fun checkColdStartLink(
         next: Intent,
         expected: String,
         followUp: Intent? = null,
         host: Class<out MainActivity> = MainActivity::class.java,
+        original: Intent =
+            Intent(Intent.ACTION_VIEW, "https://example.com/original".toUri()),
+        recreate: Boolean = false,
         verify: (MainActivity) -> Unit = {},
     ) {
         ManagedRestrictions.closeForTest(app)
@@ -741,11 +893,8 @@ class ManagedRestrictionsTest {
             check(release.await(10, TimeUnit.SECONDS))
             Bundle()
         }
-        val original =
-            Intent(Intent.ACTION_VIEW, "https://example.com/original".toUri())
-        val controller =
+        var controller =
             Robolectric.buildActivity(host, original).create().start().resume()
-        val activity = controller.get()
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertFalse(ManagedRestrictions.get(app).isReady)
@@ -753,6 +902,10 @@ class ManagedRestrictionsTest {
             if (followUp != null) {
                 controller.pause().newIntent(followUp).resume()
             }
+            if (recreate) {
+                controller = restoreHost(controller, host, original)
+            }
+            val activity = controller.get()
             release.countDown()
             awaitMainThreadCondition {
                 ReflectionHelpers.getField<Any?>(activity, "userSettings") != null

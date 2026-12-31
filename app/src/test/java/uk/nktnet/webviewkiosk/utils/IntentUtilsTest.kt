@@ -148,6 +148,20 @@ class IntentUtilsTest {
     }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun emptySharedTextDoesNotHideAnAttachedDocument() {
+        val uri = Uri.parse("content://other.app/docs/notes.txt")
+        val share =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "")
+                putExtra(Intent.EXTRA_STREAM, uri)
+            }
+
+        assertEquals(IntentResult(uploadUri = uri), handleMainIntent(share))
+    }
+
+    @Test
     fun sharedPlainTextFileFallsBackToItsContentStream() {
         val attachment = Uri.parse("content://other.app/docs/notes.txt")
         assertEquals(

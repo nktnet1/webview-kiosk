@@ -35,7 +35,6 @@ import uk.nktnet.webviewkiosk.utils.saveContentIntentToFile
 fun UploadFileProgress(
     context: AppCompatActivity,
     uri: Uri,
-    onProgress: (Float) -> Unit,
     onComplete: (File) -> Unit,
     onFailed: () -> Unit,
 ) {
@@ -48,7 +47,6 @@ fun UploadFileProgress(
             val file =
                 saveContentIntentToFile(context, uri, targetDir) { p ->
                     progress = p
-                    onProgress(p)
                 }
             onComplete(file)
         } catch (e: CancellationException) {
