@@ -759,6 +759,72 @@ class MqttActivityHandoffTest {
     }
 
     @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun serviceRestoresMqttWhenActivityStopsBeforeDisconnectAcknowledgement() {
+        settings.mqttUseForegroundService = true
+        settings.mqttAutomaticReconnect = true
+        val host = createActivity(visible = false)
+        connect()
+        val first = connection
+        first.shouldAcknowledge = { !it.isDisconnectEvent() }
+
+        stopWhileServiceChecksSettings(host)
+        // Keep the old client CONNECTED until the service has taken ownership.
+        awaitCondition { first.publications.any { it.isDisconnectEvent() } }
+        assertEquals(MqttClientState.CONNECTED, MqttManager.getState())
+        first.acknowledgePublication(
+            first.publications.first { it.isDisconnectEvent() },
+        )
+
+        assertServiceRestoresMqtt(first)
+    }
+
+    private fun LoopbackMqttBroker.Publication.isDisconnectEvent() =
+        topic == "handoff/events" &&
+            JSONObject(payload).optString("eventType") == "disconnecting"
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun serviceRestoresMqttWhenActivityStopsBeforeConnectAcknowledgement() {
+        settings.mqttUseForegroundService = true
+        settings.mqttAutomaticReconnect = true
+        val host = createActivity(visible = false)
+        val first = broker.awaitConnection()
+
+        stopWhileServiceChecksSettings(host)
+        assertEquals(MqttClientState.CONNECTING, MqttManager.getState())
+        first.acknowledgeConnect()
+
+        assertServiceRestoresMqtt(first)
+        assertTrue(first.subscriptions.isEmpty())
+    }
+
+    private fun stopWhileServiceChecksSettings(host: ActivityHost) {
+        holdRefresh {
+            startService()
+            assertFalse(MqttForegroundService.isHandlingMessages())
+            host.stop()
+        }
+        awaitCondition { MqttForegroundService.isHandlingMessages() }
+    }
+
+    private fun assertServiceRestoresMqtt(first: LoopbackMqttBroker.Connection) {
+        awaitCondition { first.disconnected.count == 0L }
+        connect()
+        publishRequest("background-handoff")
+        awaitResponse("background-handoff")
+        assertEquals(1, responses("background-handoff").size)
+        assertEquals(2, broker.connectionCount)
+        assertEquals(3, connection.subscriptionCount.get())
+    }
+
+    @Test
     fun configurationReplacementRemainsEligibleWhileTheServiceIsUnavailable() {
         settings.mqttUseForegroundService = true
         val oldHost = createConnectedActivity()

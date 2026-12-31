@@ -226,9 +226,9 @@ class MqttForegroundService : Service() {
             return stopAfterRejectedStart(startId)
         }
 
-        // A configured manager may still be disconnected after a failed attempt.
-        // Preserve a live connect/reconnect, but restore a stopped connection.
-        if (MqttManager.getState() == MqttClientState.DISCONNECTED) {
+        // Recheck after claiming messages. The activity may have stopped
+        // while the service was waiting for managed settings.
+        if (MqttManager.needsServiceConnection()) {
             try {
                 // Remote owner actions perform their own live verification.
                 // Discovery here must not block foreground-service startup.

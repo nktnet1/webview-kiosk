@@ -71,6 +71,7 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundAppForegroundEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundApplicationRestrictionsChangedEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundConnectedEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundErrorResponse
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundEventJsonParser
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundEventMessage
@@ -187,6 +188,7 @@ object MqttManager {
     private class DisconnectOperation(val client: Mqtt5AsyncClient) {
         val completion = CompletableFuture<Void>()
         val started = AtomicBoolean(false)
+        @Volatile var allowServiceHandoff = true
     }
 
     @Volatile private var pendingDisconnect: DisconnectOperation? = null
@@ -1997,6 +1999,12 @@ object MqttManager {
             client?.state ?: MqttClientState.DISCONNECTED
         }
 
+    // The socket can still report CONNECTING or CONNECTED while the last
+    // activity is closing it. connect() queues behind that shutdown.
+    internal fun needsServiceConnection(): Boolean =
+        pendingDisconnect?.allowServiceHandoff
+            ?: (getState() == MqttClientState.DISCONNECTED)
+
     private fun cancelConnectionCheck() {
         val check = connectionCheck
         connectionCheck = null
@@ -2021,8 +2029,10 @@ object MqttManager {
             return true
         }
         val c = client ?: return false
-        if (pendingDisconnect != null) {
+        val operation = pendingDisconnect
+        if (operation != null) {
             // Also cancel a foreground connect/restart queued behind this shutdown.
+            operation.allowServiceHandoff = false
             disconnectRequestId++
             return false
         }
@@ -2151,13 +2161,20 @@ object MqttManager {
             return
         }
 
-        val operation =
-            existingOperation
-                ?: DisconnectOperation(c).also {
-                    pendingDisconnect = it
-                    pendingCancelConnect.set(true)
-                    reconnectCancellation.complete(null)
-                }
+        val operation = existingOperation ?: DisconnectOperation(c)
+        // Multiple stops can share one shutdown. An explicit disconnect or
+        // restart takes precedence even if the activity is destroyed afterwards.
+        if (
+            cause != DisconnectCause.SYSTEM_ACTIVITY_STOPPED &&
+                cause != DisconnectCause.SYSTEM_ACTIVITY_DESTROYED
+        ) {
+            operation.allowServiceHandoff = false
+        }
+        if (existingOperation == null) {
+            pendingDisconnect = operation
+            pendingCancelConnect.set(true)
+            reconnectCancellation.complete(null)
+        }
         operation.completion.whenComplete { _, throwable ->
             if (throwable == null) {
                 onDisconnected?.invoke()
