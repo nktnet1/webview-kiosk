@@ -114,6 +114,7 @@ import uk.nktnet.webviewkiosk.utils.webview.scripts.generateDisableVibrationApiS
 import uk.nktnet.webviewkiosk.utils.webview.scripts.generateErudaConsoleScript
 import uk.nktnet.webviewkiosk.utils.webview.scripts.generatePrefersColorSchemeOverrideScript
 import uk.nktnet.webviewkiosk.utils.webview.withOptionalWebViewFeature
+import uk.nktnet.webviewkiosk.utils.webview.withWebViewProvider
 import uk.nktnet.webviewkiosk.utils.webview.wrapJsInIIFE
 
 private const val LOCAL_NETWORK_PERMISSION_ERROR =
@@ -2211,7 +2212,9 @@ fun createCustomWebview(
                         SupervisorJob(scope.coroutineContext[Job]),
                 )
             try {
-                buildWebView(dialogs, navigation, certificateScope)
+                withWebViewProvider {
+                    buildWebView(dialogs, navigation, certificateScope)
+                }
             } catch (e: Exception) {
                 certificateScope.cancel()
                 dialogs.dispose()

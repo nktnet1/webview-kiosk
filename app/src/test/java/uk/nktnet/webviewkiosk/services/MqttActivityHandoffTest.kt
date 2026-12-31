@@ -129,6 +129,7 @@ class MqttActivityHandoffTest {
             listOf(
                     "client",
                     "config",
+                    "clientVariables",
                     "configurationError",
                     "pendingDisconnect",
                     "disconnectRequestId",
@@ -344,6 +345,31 @@ class MqttActivityHandoffTest {
     @Config(shadows = [MqttWebSettingsShadow::class])
     fun literalWillCanConnectWhileWebViewIsStillWarmingUp() {
         checkWillDuringWarmup(templated = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [MqttWebSettingsShadow::class],
+    )
+    fun disconnectResolvesEventTopicWithoutWebViewOnMain() {
+        val gate = WebViewStartupGate(beginStartup = { it() })
+        WebViewStartup.setGateForTests(gate)
+        MqttWebSettingsShadow.unsafeLookups.set(0)
+        settings.mqttPublishEventTopic =
+            $$"handoff/${DEFAULT_USER_AGENT}/${EVENT_TYPE}"
+        try {
+            createActivity(visible = false)
+            connect()
+            MqttManager.disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
+            awaitCondition { connection.disconnected.count == 0L }
+            val topic = "handoff/Test WebView/${context.packageName}/disconnecting"
+            assertEquals(1, connection.publications.count { it.topic == topic })
+            assertEquals(0, MqttWebSettingsShadow.unsafeLookups.get())
+        } finally {
+            gate.complete()
+            WebViewStartup.setGateForTests(null)
+        }
     }
 
     private fun checkWillDuringWarmup(templated: Boolean) {

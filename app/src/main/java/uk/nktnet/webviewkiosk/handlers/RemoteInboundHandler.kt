@@ -45,6 +45,7 @@ import uk.nktnet.webviewkiosk.utils.setMediaVolumePercentage
 import uk.nktnet.webviewkiosk.utils.wakeScreen
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
+import uk.nktnet.webviewkiosk.utils.webview.withWebViewProvider
 
 object RemoteInboundHandler {
     internal suspend fun handleInboundCommand(
@@ -98,7 +99,7 @@ object RemoteInboundHandler {
                         return@withContext
                     }
                     try {
-                        val webView = WebView(context)
+                        val webView = withWebViewProvider { WebView(context) }
                         try {
                             webView.clearCache(true)
                         } finally {

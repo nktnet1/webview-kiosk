@@ -37,6 +37,7 @@ import uk.nktnet.webviewkiosk.config.option.LockStateType
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.states.KeepScreenOnStateSingleton
 import uk.nktnet.webviewkiosk.states.ThemeStateSingleton
+import uk.nktnet.webviewkiosk.utils.webview.withWebViewProvider
 
 fun getWindowBrightness(context: Context): Int {
     val activity = context as? Activity ?: return -1
@@ -286,7 +287,9 @@ fun getDeviceInfo(context: Context): SystemDeviceInfo {
 
     val webViewVersion =
         try {
-            WebViewCompat.getCurrentWebViewPackage(context)?.versionName
+            withWebViewProvider {
+                WebViewCompat.getCurrentWebViewPackage(context)?.versionName
+            }
         } catch (_: Exception) {
             null
         }

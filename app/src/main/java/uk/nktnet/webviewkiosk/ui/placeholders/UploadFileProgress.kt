@@ -24,15 +24,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.managers.ToastManager
+import uk.nktnet.webviewkiosk.utils.getWebContentFilesDir
 import uk.nktnet.webviewkiosk.utils.saveContentIntentToFile
 
 @Composable
 fun UploadFileProgress(
     context: AppCompatActivity,
     uri: Uri,
-    targetDir: File,
     onProgress: (Float) -> Unit,
     onComplete: (File) -> Unit,
     onFailed: () -> Unit,
@@ -41,6 +43,8 @@ fun UploadFileProgress(
 
     LaunchedEffect(uri) {
         try {
+            val targetDir =
+                withContext(Dispatchers.IO) { getWebContentFilesDir(context) }
             val file =
                 saveContentIntentToFile(context, uri, targetDir) { p ->
                     progress = p

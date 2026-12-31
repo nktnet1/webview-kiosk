@@ -61,6 +61,7 @@ import uk.nktnet.webviewkiosk.utils.openSettings
 import uk.nktnet.webviewkiosk.utils.openWifiSettings
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.clearWebViewFormData
+import uk.nktnet.webviewkiosk.utils.webview.withWebViewProvider
 
 @Composable
 fun SettingsMoreActionsScreen(navController: NavController) {
@@ -70,7 +71,7 @@ fun SettingsMoreActionsScreen(navController: NavController) {
         remember {
             val creation =
                 try {
-                    WebViewCreation.Success(WebView(context))
+                    WebViewCreation.Success(withWebViewProvider { WebView(context) })
                 } catch (e: Exception) {
                     Log.e(Constants.APP_SCHEME, "WebView creation failed", e)
                     WebViewCreation.Failure(e)

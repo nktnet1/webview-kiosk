@@ -42,7 +42,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import uk.nktnet.webviewkiosk.config.Constants
-import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -92,6 +91,7 @@ import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUrlChangedEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundUserPresentEvent
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundVolumeChangedEvent
 import uk.nktnet.webviewkiosk.utils.BaseJson
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.WebviewKioskStatus
 import uk.nktnet.webviewkiosk.utils.boundedTextPreview
 import uk.nktnet.webviewkiosk.utils.getStatus
@@ -116,6 +116,7 @@ object MqttManager {
     @Volatile private var client: Mqtt5AsyncClient? = null
     private var configurationError: String? = null
     @Volatile private lateinit var config: MqttConfig
+    @Volatile private var clientVariables: Map<String, String> = emptyMap()
     @SuppressLint("StaticFieldLeak")
     @Volatile
     private var effectiveSettings: UserSettings? = null
@@ -323,6 +324,7 @@ object MqttManager {
         }
         // Activity creation only needs the saved templates. Building the
         // transport here could synchronously initialise the WebView provider.
+        clientVariables = emptyMap()
         config = readConfig(context, userSettings)
         if (rebuildClient) {
             client = null
@@ -406,7 +408,7 @@ object MqttManager {
     }
 
     private fun MqttConfig.needsWebViewProvider(): Boolean {
-        val placeholder = $$"${$${GlobalVariableName.DEFAULT_USER_AGENT.name}}"
+        val placeholder = GlobalVariableResolver.userAgentToken
         return clientId.contains(placeholder) ||
             publishEventTopic.contains(placeholder) ||
             publishResponseTopic.contains(placeholder) ||
@@ -422,6 +424,7 @@ object MqttManager {
     private fun buildClient(
         context: Context,
         config: MqttConfig,
+        providerVariables: Map<String, String>,
         stopReconnect: CompletableFuture<Void>,
     ): Mqtt5AsyncClient {
         fun resolve(value: String) =
@@ -430,6 +433,7 @@ object MqttManager {
                 value,
                 config.username,
                 config.appInstanceId,
+                providerVariables,
             )
 
         require(
@@ -839,17 +843,26 @@ object MqttManager {
                         // Never hold the manager lock over provider work. Stop and
                         // cancellation must stay responsive even if warm-up stalls.
                         val candidate = readConfig(app, settings)
-                        if (candidate.needsWebViewProvider()) {
-                            WebViewStartup.awaitProviderReady(app)
-                            if (!approved()) {
-                                continue
+                        val providerVariables =
+                            if (candidate.needsWebViewProvider()) {
+                                WebViewStartup.awaitProviderReady(app)
+                                if (!approved()) {
+                                    continue
+                                }
+                                GlobalVariableResolver(app).webViewVariables()
+                            } else {
+                                emptyMap()
                             }
-                        }
                         val stopReconnect = CompletableFuture<Void>()
                         var error: Exception? = null
                         val prepared =
                             try {
-                                buildClient(app, candidate, stopReconnect)
+                                buildClient(
+                                    app,
+                                    candidate,
+                                    providerVariables,
+                                    stopReconnect,
+                                )
                             } catch (e: Exception) {
                                 error = e
                                 null
@@ -864,6 +877,7 @@ object MqttManager {
                             if (!approved()) {
                                 return@synchronized
                             }
+                            clientVariables = providerVariables
                             config = candidate
                             reconnectCancellation = stopReconnect
                             pendingCancelConnect.set(false)
@@ -2427,7 +2441,9 @@ object MqttManager {
             value = value,
             username = currentConfig.username,
             appInstanceId = currentConfig.appInstanceId,
-            additionalReplacementMap = additionalReplacementMap,
+            // Disconnect publishes synchronously under the manager lock.
+            // Reuse the value prepared for this client, including a failed lookup.
+            additionalReplacementMap = clientVariables + additionalReplacementMap,
         )
     }
 }

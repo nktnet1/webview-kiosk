@@ -20,8 +20,10 @@ import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.utils.BaseJson
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.isPackageInstalled
 import uk.nktnet.webviewkiosk.utils.isValidVapidPublicKey
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 
 data class UnifiedPushLogEntry(
     val timestamp: Date,
@@ -190,12 +192,13 @@ object UnifiedPushManager {
     fun getInstance(context: Context): String = getInstance(UserSettings(context))
 
     private fun getInstance(userSettings: UserSettings): String =
-        userSettings.unifiedPushInstance.let {
-            if (it.isNotEmpty()) {
-                it.trim()
-            } else {
-                INSTANCE_DEFAULT
-            }
+        normalizeInstance(userSettings.unifiedPushInstance)
+
+    private fun normalizeInstance(value: String): String =
+        if (value.isNotEmpty()) {
+            value.trim()
+        } else {
+            INSTANCE_DEFAULT
         }
 
     private fun acceptsInstance(
@@ -276,9 +279,32 @@ object UnifiedPushManager {
             return
         }
 
-        if (
-            !acceptsInstance(getInstance(userSettings), instance, "message received")
-        ) {
+        // The service delivers on IO, but the queued command rechecks approval
+        // on the main thread. Never enter WebView from that last check.
+        val template = userSettings.raw().unifiedPushInstance
+        val resolver = GlobalVariableResolver(context.applicationContext)
+        val providerVariables =
+            if (template.contains(GlobalVariableResolver.userAgentToken)) {
+                WebViewStartup.awaitProviderReady(context)
+                resolver.webViewVariables()
+            } else {
+                emptyMap()
+            }
+        fun acceptsRegistration(): Boolean =
+            userSettings.raw().unifiedPushInstance == template &&
+                acceptsInstance(
+                    normalizeInstance(
+                        resolver.replace(
+                            template,
+                            providerVariables,
+                            trimResult = false,
+                        ),
+                    ),
+                    instance,
+                    "message received",
+                )
+
+        if (!acceptsRegistration()) {
             return
         }
 
@@ -316,11 +342,7 @@ object UnifiedPushManager {
                         if (
                             !hasCurrentConfiguration() ||
                                 !userSettings.unifiedPushEnabled ||
-                                !acceptsInstance(
-                                    getInstance(userSettings),
-                                    instance,
-                                    "message received",
-                                ) ||
+                                !acceptsRegistration() ||
                                 !(message.decrypted ||
                                     userSettings
                                         .unifiedPushProcessUnencryptedMessages)
@@ -371,8 +393,9 @@ object UnifiedPushManager {
                             commandMessage,
                             instance,
                             message.decrypted,
-                            configurationApproval,
-                        )
+                        ) {
+                            configurationApproval() && acceptsRegistration()
+                        }
                     }
                     "settings" -> {
                         val settingsMessage =
@@ -460,7 +483,6 @@ object UnifiedPushManager {
         val canDispatch = {
             configurationApproval() &&
                 userSettings.unifiedPushEnabled &&
-                instance == getInstance(userSettings) &&
                 (decrypted || userSettings.unifiedPushProcessUnencryptedMessages) &&
                 (targetInstances.isNullOrEmpty() ||
                     systemSettings.appInstanceId in targetInstances) &&

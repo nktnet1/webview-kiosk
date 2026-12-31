@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -70,7 +71,10 @@ import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushPublicKeySet
 import uk.nktnet.webviewkiosk.handlers.normaliseActivityName
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
+import uk.nktnet.webviewkiosk.services.MqttWebSettingsShadow
 import uk.nktnet.webviewkiosk.states.RacingLockTaskActivityManager
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -976,6 +980,69 @@ class UnifiedPushManagerTest {
         assertEquals(initialHome, userSettings.homeUrl)
         send(settingsPayload(), instance = resolved)
         assertEquals(updatedHome, userSettings.homeUrl)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [MqttWebSettingsShadow::class],
+    )
+    fun pushCommandApprovalNeverReadsWebViewOnMain() {
+        checkTemplatedCommand(replaceRegistration = false)
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun replacedTemplatedInstanceRejectsQueuedCommandWithoutTouchingWebView() {
+        checkTemplatedCommand(replaceRegistration = true)
+    }
+
+    private fun checkTemplatedCommand(replaceRegistration: Boolean) {
+        userSettings.unifiedPushInstance = $$"push-${DEFAULT_USER_AGENT}"
+        val expected = "push-Test WebView/${context.packageName}"
+        MqttWebSettingsShadow.unsafeLookups.set(0)
+        WebViewStartup.setGateForTests(
+            WebViewStartupGate(beginStartup = { it() }).apply { start() },
+        )
+        try {
+            val received = dispatchCommands {
+                withContext(Dispatchers.IO) {
+                    send(commandPayload(), instance = expected)
+                }
+                if (replaceRegistration) {
+                    userSettings.unifiedPushInstance =
+                        $$"other-${DEFAULT_USER_AGENT}"
+                }
+            }
+            if (replaceRegistration) {
+                assertTrue(received.isEmpty())
+                assertEquals(2, settings.historyStack.size)
+            } else {
+                assertEquals(1, received.size)
+                assertEquals(listOf("second"), settings.historyStack.map { it.id })
+            }
+            assertEquals(0, MqttWebSettingsShadow.unsafeLookups.get())
+        } finally {
+            WebViewStartup.setGateForTests(null)
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun missingWebViewClassesDoNotBreakInstanceExpansion() {
+        userSettings.unifiedPushInstance = $$"${APP_VERSION}-${DEFAULT_USER_AGENT}"
+        MqttWebSettingsShadow.whenReading = {
+            throw NoClassDefFoundError("Provider unavailable")
+        }
+        try {
+            assertEquals(
+                uk.nktnet.webviewkiosk.BuildConfig.VERSION_NAME +
+                    $$"-${DEFAULT_USER_AGENT}",
+                UnifiedPushManager.getInstance(context),
+            )
+        } finally {
+            MqttWebSettingsShadow.whenReading = null
+        }
     }
 
     private fun seedHistory() {

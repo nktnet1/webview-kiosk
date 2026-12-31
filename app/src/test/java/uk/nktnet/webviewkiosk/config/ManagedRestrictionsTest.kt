@@ -15,6 +15,7 @@ import android.os.UserManager
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import com.hivemq.client.mqtt.MqttClientState
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,6 +50,7 @@ import org.robolectric.util.ReflectionHelpers
 import org.unifiedpush.android.connector.data.PublicKeySet
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.Android6KioskActivity
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
@@ -638,7 +640,99 @@ class ManagedRestrictionsTest {
         )
     }
 
-    private fun checkColdStartLink(next: Intent, expected: String) {
+    @Test
+    fun incomingPlainTextCannotDiscardPendingColdStartLink() {
+        checkColdStartLink(
+            Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "A note without a URL"),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun emptyViewCannotDiscardPendingColdStartLink() {
+        checkColdStartLink(
+            Intent(Intent.ACTION_VIEW),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun disabledHomeCannotDiscardPendingColdStartLink() {
+        UserSettings(app).allowGoHome = false
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun enabledHomeReplacesPendingColdStartLink() {
+        val homepage = "https://example.com/home"
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = homepage
+        }
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            homepage,
+        )
+    }
+
+    @Test
+    fun externalStoragePreparationDoesNotRunOnTheActivityThread() {
+        val controller =
+            Robolectric.buildActivity(StoragePreparationActivity::class.java)
+                .create()
+        val activity = controller.get()
+        try {
+            awaitMainThreadCondition { activity.preparedOnMain != null }
+            assertEquals(false, activity.preparedOnMain)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun newLinkAfterHomeWinsWhileSettingsLoad() {
+        UserSettings(app).allowGoHome = true
+        val url = "https://example.com/after-home"
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            url,
+            followUp = Intent(Intent.ACTION_VIEW, url.toUri()),
+        )
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    fun privateKioskLockSurvivesASecondIntentWhileSettingsLoad() {
+        UserSettings(app).lockOnLaunch = false
+        val replacement = "https://example.com/private"
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN)
+                .putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, true),
+            replacement,
+            followUp = Intent(Intent.ACTION_VIEW, replacement.toUri()),
+            host = Android6KioskActivity::class.java,
+        ) { activity ->
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            activity.stopLockTask()
+        }
+    }
+
+    private fun checkColdStartLink(
+        next: Intent,
+        expected: String,
+        followUp: Intent? = null,
+        host: Class<out MainActivity> = MainActivity::class.java,
+        verify: (MainActivity) -> Unit = {},
+    ) {
         ManagedRestrictions.closeForTest(app)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -650,21 +744,22 @@ class ManagedRestrictionsTest {
         val original =
             Intent(Intent.ACTION_VIEW, "https://example.com/original".toUri())
         val controller =
-            Robolectric.buildActivity(MainActivity::class.java, original)
-                .create()
-                .start()
-                .resume()
+            Robolectric.buildActivity(host, original).create().start().resume()
         val activity = controller.get()
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertFalse(ManagedRestrictions.get(app).isReady)
             controller.pause().newIntent(next).resume()
+            if (followUp != null) {
+                controller.pause().newIntent(followUp).resume()
+            }
             release.countDown()
             awaitMainThreadCondition {
                 ReflectionHelpers.getField<Any?>(activity, "userSettings") != null
             }
             assertEquals(expected, activity.consumeWebViewStartUrl())
             assertNull(activity.consumeWebViewStartUrl())
+            verify(activity)
         } finally {
             release.countDown()
             controller.pause().stop().destroy()
@@ -1379,5 +1474,14 @@ class BlockingRestrictionsShadow : ShadowRestrictionsManager() {
             Looper.myLooper() == Looper.getMainLooper(),
         )
         return onRead?.invoke() ?: super.getApplicationRestrictions()
+    }
+}
+
+class StoragePreparationActivity : MainActivity() {
+    @Volatile var preparedOnMain: Boolean? = null
+
+    override fun getExternalFilesDir(type: String?): File? {
+        preparedOnMain = Looper.myLooper() == Looper.getMainLooper()
+        return null
     }
 }
