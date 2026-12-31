@@ -1304,12 +1304,12 @@ object MqttManager {
         }
     }
 
-    fun publishStatusResponse(
+    suspend fun publishStatusResponse(
         statusRequest: InboundStatusRequest,
         status: WebviewKioskStatus,
         requestSession: RequestSession? = null,
     ) {
-        val c = responseClient(requestSession) ?: return
+        val c = getReadyClient() ?: return
         val statusMessage =
             OutboundStatusResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1327,12 +1327,12 @@ object MqttManager {
         )
     }
 
-    fun publishSettingsResponse(
+    suspend fun publishSettingsResponse(
         settingsRequest: InboundSettingsRequest,
         settings: JsonObject,
         requestSession: RequestSession? = null,
     ) {
-        val c = responseClient(requestSession) ?: return
+        val c = getReadyClient() ?: return
         val settingsMessage =
             OutboundSettingsResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1350,12 +1350,12 @@ object MqttManager {
         )
     }
 
-    fun publishSystemInfoResponse(
+    suspend fun publishSystemInfoResponse(
         systemInfoRequest: InboundSystemInfoRequest,
         systemInfo: SystemInfo,
         requestSession: RequestSession? = null,
     ) {
-        val c = responseClient(requestSession) ?: return
+        val c = getReadyClient() ?: return
         val statusMessage =
             OutboundSystemInfoResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1373,12 +1373,12 @@ object MqttManager {
         )
     }
 
-    fun publishLaunchablePackagesResponse(
+    suspend fun publishLaunchablePackagesResponse(
         request: InboundLaunchablePackagesRequest,
         packages: List<String>,
         requestSession: RequestSession? = null,
     ) {
-        val c = responseClient(requestSession) ?: return
+        val c = getReadyClient() ?: return
         val message =
             OutboundLaunchablePackagesResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1396,12 +1396,12 @@ object MqttManager {
         )
     }
 
-    fun publishLockTaskPermittedPackagesResponse(
+    suspend fun publishLockTaskPermittedPackagesResponse(
         request: InboundLockTaskPackagesRequest,
         packages: List<String>,
         requestSession: RequestSession? = null,
     ) {
-        val c = responseClient(requestSession) ?: return
+        val c = getReadyClient() ?: return
         val message =
             OutboundLockTaskPackagesResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1419,11 +1419,11 @@ object MqttManager {
         )
     }
 
-    fun publishErrorResponse(
+    suspend fun publishErrorResponse(
         errorRequest: InboundErrorRequest,
         requestSession: RequestSession? = null,
     ) {
-        val c = responseClient(requestSession) ?: return
+        val c = getReadyClient() ?: return
         val errorMessage =
             OutboundErrorResponse(
                 messageId = UUID.randomUUID().toString(),
@@ -1447,6 +1447,13 @@ object MqttManager {
     internal fun isRequestSessionCurrent(requestSession: RequestSession?): Boolean =
         requestSession == null || responseClient(requestSession) != null
 
+    private suspend fun awaitRequestSession(session: RequestSession): Boolean {
+        val settings = effectiveSettings ?: return false
+        return ManagedRestrictions.get(settings.context).awaitApproval {
+            isRequestSessionCurrent(session)
+        }
+    }
+
     private fun responseClient(requestSession: RequestSession?): Mqtt5AsyncClient? =
         getReadyClient()?.takeIf { client ->
             if (requestSession == null) {
@@ -1460,13 +1467,20 @@ object MqttManager {
             }
         }
 
-    private fun publishResponseMessage(
+    private suspend fun publishResponseMessage(
         c: Mqtt5AsyncClient,
         responseMessage: OutboundResponseMessage,
         requestMessage: InboundRequestMessage,
         requestSession: RequestSession?,
     ) {
-        if (responseClient(requestSession) !== c) {
+        // Stay in the request collector's FIFO slot. Resume can invalidate
+        // settings after the handler has already built and approved this reply.
+        val settings = effectiveSettings ?: return
+        if (
+            !ManagedRestrictions.get(settings.context).awaitApproval {
+                responseClient(requestSession) === c
+            }
+        ) {
             return
         }
         if (
@@ -1695,12 +1709,12 @@ object MqttManager {
         }
     }
 
-    private fun handleSettingsMessage(
+    private suspend fun handleSettingsMessage(
         session: RequestSession,
         publish: Mqtt5Publish,
         payloadStr: String,
     ) {
-        if (!isRequestSessionCurrent(session)) {
+        if (!awaitRequestSession(session)) {
             return
         }
         val settingsMessage = runCatching {
@@ -1742,13 +1756,13 @@ object MqttManager {
         }
     }
 
-    private fun handleRequestMessage(
+    private suspend fun handleRequestMessage(
         requestSession: RequestSession,
         publish: Mqtt5Publish,
         payloadStr: String,
         homeAssistant: HomeAssistantDiscovery? = null,
     ) {
-        if (!isRequestSessionCurrent(requestSession)) {
+        if (!awaitRequestSession(requestSession)) {
             return
         }
         @SuppressLint("NewApi")
@@ -1945,13 +1959,13 @@ object MqttManager {
     internal fun dispatchSubscriptionIfActive(
         c: Mqtt5AsyncClient,
         payloadBytes: Int = 0,
-        dispatch: (RequestSession) -> Unit,
+        dispatch: suspend (RequestSession) -> Unit,
     ): Job? = dispatchWhenVerified(c, payloadBytes, dispatch)
 
     private fun dispatchWhenVerified(
         c: Mqtt5AsyncClient,
         payloadBytes: Int,
-        dispatch: (RequestSession) -> Unit,
+        dispatch: suspend (RequestSession) -> Unit,
     ): Job? {
         val epoch = subscriptionEpoch.get()
         if (getReadyClient() !== c) {
@@ -1979,7 +1993,9 @@ object MqttManager {
                     withTimeoutOrNull(5.seconds) {
                         deliveryOrder.withLock {
                             restrictions.awaitRevision(revision)
-                            if (isRequestSessionCurrent(session)) {
+                            // A resume can interrupt the client state lookup
+                            // immediately after the delivery check succeeds.
+                            if (awaitRequestSession(session)) {
                                 dispatch(session)
                             }
                         }
@@ -2039,7 +2055,7 @@ object MqttManager {
         qos: MqttQosOption,
         retainHandling: MqttRetainHandlingOption,
         retainAsPublished: Boolean,
-        onMessage: (RequestSession, Mqtt5Publish, String) -> Unit,
+        onMessage: suspend (RequestSession, Mqtt5Publish, String) -> Unit,
     ) {
         if (getReadyClient() !== c || subscriptionEpoch.get() != epoch) {
             return

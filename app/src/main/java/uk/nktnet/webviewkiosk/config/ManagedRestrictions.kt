@@ -21,9 +21,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -264,6 +266,49 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     /**
+     * Preserve the original approval across an identical refresh. A worker must
+     * return immediately on a failed check, before committing its action. Only an
+     * interrupted check can repeat preparation. Never wait inside the policy mutex
+     * or repeat a completed action or a rejected Android write.
+     */
+    suspend fun <T> withPolicyApproval(
+        approved: () -> Boolean,
+        prepare: suspend (canDispatch: () -> Boolean) -> T,
+    ): T? {
+        val caller = currentCoroutineContext()
+        repeat(MAX_POLICY_ATTEMPTS) {
+            if (!isCurrent && !awaitCurrentForPolicy()) {
+                return null
+            }
+            var interrupted = false
+            val canDispatch = {
+                // A read may finish before the worker returns. Record the
+                // interruption at the check itself, outside any Binder call.
+                val revision = current.value?.revision ?: 0L
+                val allowed =
+                    !interrupted && caller.isActive && isCurrent && approved()
+                if (synchronized(revisionLock) { revision < required }) {
+                    interrupted = true
+                }
+                allowed && !interrupted
+            }
+            val result =
+                if (canDispatch()) {
+                    prepare(canDispatch)
+                } else {
+                    null
+                }
+            if (!interrupted) {
+                return result
+            }
+        }
+        return null
+    }
+
+    suspend fun awaitApproval(approved: () -> Boolean): Boolean =
+        withPolicyApproval(approved) { true } == true
+
+    /**
      * Approve work against the loaded configuration, not a later one. A refresh with
      * identical values preserves the approval. While an invalidating refresh is
      * pending, policy mutations must wait or decline rather than use the stale
@@ -317,6 +362,8 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     companion object {
+        private const val MAX_POLICY_ATTEMPTS = 3
+
         @SuppressLint("StaticFieldLeak")
         private var instance: ManagedRestrictions? = null
 

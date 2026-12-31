@@ -1,11 +1,14 @@
 package uk.nktnet.webviewkiosk.managers
 
+import android.os.Bundle
 import com.hivemq.client.mqtt.MqttClientState
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import java.io.IOException
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
@@ -20,6 +23,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 
@@ -377,6 +383,79 @@ class MqttConnectedCallbacksTest {
         assertEquals(0, delivered)
         assertTrue(cancellation().get())
         assertTrue(fake.operations().isEmpty())
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun subscriptionSurvivesResumeDuringTheFinalSessionCheck() {
+        checkRefreshDuringSubscription(replaceClient = false)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun subscriptionCannotFollowReplacementClientAfterRefresh() {
+        checkRefreshDuringSubscription(replaceClient = true)
+    }
+
+    private fun checkRefreshDuringSubscription(replaceClient: Boolean) {
+        val store = ManagedRestrictions.get(RuntimeEnvironment.getApplication())
+        runBlocking { store.awaitCurrent() }
+        val fake = FakeClient(MqttClientState.CONNECTED)
+        field("client").set(manager, fake.api)
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val delivered = Collections.synchronizedList(mutableListOf<String>())
+        try {
+            // Leave the callback's initial state check alone. Interrupt the
+            // session check after its delivery read has already succeeded.
+            fake.onStateRead = {
+                fake.onStateRead = {
+                    BlockingRestrictionsShadow.onRead = {
+                        reading.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                        Bundle()
+                    }
+                    store.requestRefresh()
+                }
+            }
+            val first =
+                checkNotNull(
+                    manager.dispatchSubscriptionIfActive(fake.api) {
+                        delivered.add("first")
+                    },
+                )
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
+            assertTrue(delivered.isEmpty())
+            val next =
+                if (replaceClient) {
+                    FakeClient(MqttClientState.CONNECTED).also {
+                        field("client").set(manager, it.api)
+                    }
+                } else {
+                    fake
+                }
+            val second =
+                checkNotNull(
+                    manager.dispatchSubscriptionIfActive(next.api) {
+                        delivered.add("second")
+                    },
+                )
+            release.countDown()
+            runBlocking {
+                first.join()
+                second.join()
+            }
+            val expected =
+                if (replaceClient) {
+                    listOf("second")
+                } else {
+                    listOf("first", "second")
+                }
+            assertEquals(expected, delivered)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+        }
     }
 
     private fun dispatchAndAwait(client: Mqtt5AsyncClient, delivery: () -> Unit) {

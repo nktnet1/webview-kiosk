@@ -74,13 +74,24 @@ private suspend fun <T> prepareLockTaskPolicy(
     activity: Activity,
     @StringRes failureMessage: Int,
     request: DeviceOwnerManager.LockTaskRequest? = null,
-    action: () -> T,
+    approved: () -> Boolean,
+    action: (canDispatch: () -> Boolean) -> T,
 ): T? =
     try {
-        if (request != null) {
-            DeviceOwnerManager.withLockTaskOwner(activity, request, action)
+        suspend fun prepare(canDispatch: () -> Boolean): T? =
+            if (request != null) {
+                DeviceOwnerManager.withLockTaskOwner(activity, request) {
+                    action(canDispatch)
+                }
+            } else {
+                DeviceOwnerManager.withPolicy { action(canDispatch) }
+            }
+
+        // Explicit Android 6 kiosk redirects do not depend on managed features.
+        if (request != null && Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
+            prepare(approved)
         } else {
-            DeviceOwnerManager.withPolicy(action)
+            ManagedRestrictions.get(activity).withPolicyApproval(approved, ::prepare)
         }
     } catch (e: CancellationException) {
         throw e
@@ -121,8 +132,13 @@ internal fun applyLockTaskFeatures(
     // Other callers, including the admin receiver, may also reach this
     // worker while Android is replacing the managed configuration.
     val restrictions = ManagedRestrictions.get(context)
-    if (!restrictions.isCurrent) {
+    if (!restrictions.isReady) {
         return FeatureUpdate.REFRESH_PENDING
+    }
+    // Let the caller observe an interruption during capability discovery too.
+    // Its original approval may need to retry outside the owner lock.
+    if (!canDispatch()) {
+        return FeatureUpdate.FAILED
     }
     val approved = restrictions.captureConfigurationApproval()
     val userSettings = UserSettings(context)
@@ -347,9 +363,9 @@ internal suspend fun tryLockTask(
     }
     // Wait outside the policy worker. Skipping the write and locking with
     // the previous Home flags would defeat an edit made before this tap.
+    val restrictions = ManagedRestrictions.get(activity)
     val featureApproval =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val restrictions = ManagedRestrictions.get(activity)
             if (!restrictions.awaitCurrentForPolicy()) {
                 return false
             }
@@ -364,7 +380,15 @@ internal suspend fun tryLockTask(
             featureApproval?.invoke() != false &&
             (activity as? MainActivity)?.isPolicyEventHost() != false
     }
-    if (!canUseLockActivity(activity, canProceed, canUseActivity)) {
+    suspend fun canContinue(): Boolean {
+        val usable = { canUseLockActivity(activity, canProceed, canUseActivity) }
+        return if (featureApproval == null) {
+            usable()
+        } else {
+            restrictions.awaitApproval(usable)
+        }
+    }
+    if (!canContinue()) {
         return false
     }
 
@@ -375,8 +399,9 @@ internal suspend fun tryLockTask(
             activity,
             R.string.ui_failed_to_lock_value,
             request = request,
-        ) {
-            if (!canProceed()) {
+            approved = canProceed,
+        ) { permittedNow ->
+            if (!permittedNow()) {
                 return@prepareLockTaskPolicy false
             }
             val capabilities = DeviceOwnerManager.getCapabilities(activity)
@@ -385,10 +410,11 @@ internal suspend fun tryLockTask(
                     as DevicePolicyManager
             val status = DeviceOwnerManager.status.value
             when {
-                !canProceed() -> false
+                !permittedNow() -> false
                 capabilities.lockTaskPackages ->
                     platformDpm.isLockTaskPermitted(activity.packageName) ||
-                        (canProceed() && setupLockTaskPackage(activity, canProceed))
+                        (permittedNow() &&
+                            setupLockTaskPackage(activity, permittedNow))
                 status.mode == DeviceOwnerMode.DeviceOwner ||
                     status.owner == ManagementOwner.DeviceOwner ->
                     // A native or shared device owner with an unreadable policy
@@ -402,7 +428,7 @@ internal suspend fun tryLockTask(
                 else -> true
             }
         } ?: return false
-    if (!canUseLockActivity(activity, canProceed, canUseActivity)) {
+    if (!canContinue()) {
         return false
     }
     if (!permitted) {
@@ -447,14 +473,18 @@ internal suspend fun tryLockTask(
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val prepared =
-            prepareLockTaskPolicy(activity, R.string.ui_failed_to_lock_value) {
-                applyLockTaskFeatures(activity, canProceed)
+            prepareLockTaskPolicy(
+                activity,
+                R.string.ui_failed_to_lock_value,
+                approved = canProceed,
+            ) { permittedNow ->
+                applyLockTaskFeatures(activity, permittedNow)
             }
         if (prepared != FeatureUpdate.COMPLETE) {
             return false
         }
     }
-    if (!canUseLockActivity(activity, canProceed, canUseActivity)) {
+    if (!canContinue()) {
         return false
     }
     logAndroid6LockAction(activity, "startLockTask")
@@ -502,10 +532,7 @@ suspend fun tryUnlockTask(
     canPrepare: () -> Boolean = { true },
 ): Boolean {
     val caller = currentCoroutineContext()
-    if (
-        activity == null ||
-            !canUseLockActivity(activity, canDispatch, canUseActivity)
-    ) {
+    if (activity == null || activity.isFinishing || activity.isDestroyed) {
         return false
     }
     val restrictions = ManagedRestrictions.get(activity)
@@ -513,27 +540,29 @@ suspend fun tryUnlockTask(
         return false
     }
     val configurationApproval = restrictions.captureConfigurationApproval()
-    if (!restrictions.awaitCurrentForPolicy()) {
-        return false
-    }
     val canProceed = {
         caller.isActive &&
             configurationApproval() &&
             canDispatch() &&
             (activity as? MainActivity)?.isPolicyEventHost() != false
     }
-    if (!canUseLockActivity(activity, canProceed, canUseActivity)) {
+    val usable = { canUseLockActivity(activity, canProceed, canUseActivity) }
+    if (!restrictions.awaitApproval(usable)) {
         return false
     }
     logAndroid6LockAction(activity, "stopLockTask")
     val prepared =
-        prepareLockTaskPolicy(activity, R.string.ui_failed_to_unlock_value) {
-            if (!canProceed()) {
+        prepareLockTaskPolicy(
+            activity,
+            R.string.ui_failed_to_unlock_value,
+            approved = canProceed,
+        ) { permittedNow ->
+            if (!permittedNow()) {
                 return@prepareLockTaskPolicy false
             }
             DeviceOwnerManager.initBlocking(activity.applicationContext)
             val capabilities = DeviceOwnerManager.getCapabilities(activity)
-            if (!canPrepare() || !canProceed()) {
+            if (!canPrepare() || !permittedNow()) {
                 return@prepareLockTaskPolicy false
             }
             if (
@@ -577,7 +606,7 @@ suspend fun tryUnlockTask(
                         reportPolicyFailure(e)
                         null
                     }
-                if (!canPrepare() || !canProceed()) {
+                if (!canPrepare() || !permittedNow()) {
                     return@prepareLockTaskPolicy false
                 }
                 if (savedPolicy != null) {
@@ -611,7 +640,7 @@ suspend fun tryUnlockTask(
             true
         } ?: return false
     return prepared &&
-        canUseLockActivity(activity, canProceed, canUseActivity) &&
+        restrictions.awaitApproval(usable) &&
         tryLockAction(
             activity,
             lockAction = {
@@ -728,6 +757,7 @@ internal suspend fun unlockWithAuthIfRequiredAsync(activity: Activity) {
         prepareLockTaskPolicy(
             activity,
             R.string.ui_failed_to_unlock_value,
+            approved = configurationApproval,
         ) {
             val requirement = userSettings.unlockAuthRequirement
             requirement to requireAuthForUnlock(activity, requirement)
@@ -738,7 +768,11 @@ internal suspend fun unlockWithAuthIfRequiredAsync(activity: Activity) {
             configurationApproval() &&
             userSettings.unlockAuthRequirement == requirement
     }
-    if (!canUseLockActivity(activity, canDispatch, canUseActivity)) {
+    if (
+        !restrictions.awaitApproval {
+            canUseLockActivity(activity, canDispatch, canUseActivity)
+        }
+    ) {
         return
     }
     if (needsAuth) {

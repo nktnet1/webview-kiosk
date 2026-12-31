@@ -16,6 +16,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import com.hivemq.client.mqtt.MqttClientState
+import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -1567,6 +1568,96 @@ class MqttActivityHandoffTest {
                 .map { JSONObject(it.payload).getString("requestMessageId") },
         )
         assertConnectionReused()
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class, MqttWebSettingsShadow::class],
+    )
+    fun recreationReplySurvivesRefreshAtPublication() {
+        checkRecreationReplyAtPublication(replaceSession = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class, MqttWebSettingsShadow::class],
+    )
+    fun recreationReplyNeverReachesNewSessionAfterRefresh() {
+        checkRecreationReplyAtPublication(replaceSession = true)
+    }
+
+    private fun checkRecreationReplyAtPublication(replaceSession: Boolean) {
+        settings.userAgent = $$"test-${DEFAULT_USER_AGENT}"
+        val store = ManagedRestrictions.get(context)
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val armed = AtomicBoolean()
+        val epoch = mqttField("subscriptionEpoch").get(MqttManager) as AtomicLong
+        val filter = buildJsonObject {
+            put("key", UserSettingsKeys.WebEngine.USER_AGENT)
+            put("evaluateVariables", true)
+        }
+        try {
+            duringRecreation(RemoteMessageManager.requestsFlow) { id ->
+                // Use the live client and epoch. Start a second read immediately
+                // after the session check for the fully evaluated response.
+                val client = mqttField("client").get(MqttManager) as Mqtt5AsyncClient
+                val approved = store.captureConfigurationApproval()
+                MqttWebSettingsShadow.whenReading = { armed.set(true) }
+                val session =
+                    MqttManager.RequestSession(client, epoch.get()) {
+                        val valid = approved()
+                        if (valid && armed.compareAndSet(true, false)) {
+                            BlockingRestrictionsShadow.onRead = {
+                                reading.countDown()
+                                check(release.await(10, TimeUnit.SECONDS))
+                                Bundle()
+                            }
+                            store.requestRefresh()
+                        }
+                        valid
+                    }
+                RemoteMessageManager.emitRequest(
+                    InboundSettingsRequest(
+                        messageId = id,
+                        data =
+                            InboundSettingsRequest.SettingsRequestData(
+                                arrayOf(filter),
+                            ),
+                    ),
+                    RemoteMessage.Source.MQTT,
+                    session,
+                )
+            }
+            awaitCondition { reading.count == 0L }
+            assertFalse(store.isCurrent)
+            assertTrue(responses("during").isEmpty())
+            if (replaceSession) {
+                epoch.incrementAndGet()
+            }
+            release.countDown()
+            publishRequest("after")
+            awaitResponse("after")
+            val expected =
+                if (replaceSession) {
+                    listOf("after")
+                } else {
+                    listOf("during", "after")
+                }
+            assertEquals(
+                expected,
+                publications
+                    .filter { it.topic == "handoff/responses" }
+                    .map { JSONObject(it.payload).getString("requestMessageId") },
+            )
+            assertConnectionReused()
+        } finally {
+            release.countDown()
+            MqttWebSettingsShadow.whenReading = null
+            BlockingRestrictionsShadow.onRead = null
+        }
     }
 
     private fun duringRecreation(

@@ -1,9 +1,12 @@
 package uk.nktnet.webviewkiosk.ui.screens
 
 import android.app.ActivityManager
+import android.app.admin.DevicePolicyManager
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Insets
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -37,10 +40,12 @@ import androidx.webkit.WebViewClientCompat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -76,6 +81,7 @@ import org.robolectric.shadows.ShadowWebView
 import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.FilterListStore
@@ -88,23 +94,31 @@ import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.historyIndex
 import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.ImmersiveModeOption
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
 import uk.nktnet.webviewkiosk.config.option.RefreshOnNetworkAvailableOption
+import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.BlockingOwnerShadow
+import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
+import uk.nktnet.webviewkiosk.managers.duringOwnerRefresh
 import uk.nktnet.webviewkiosk.services.LoopbackMqttBroker
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.utils.WEBVIEW_RECREATION_REQUEST_KEY
 import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
+import uk.nktnet.webviewkiosk.utils.openPackageAsync
+import uk.nktnet.webviewkiosk.utils.requestManualLock
+import uk.nktnet.webviewkiosk.utils.unlockWithAuthIfRequiredAsync
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
@@ -2245,6 +2259,321 @@ class MainActivityWebViewRefreshTest {
         checkRemoteNavigation(Source.MQTT, back = false, supersede = true)
     }
 
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "lock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "lock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "lock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "unlock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "unlock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "unlock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttDeviceLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "lock_device")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushDeviceLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "lock_device")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localLockedAppLaunchSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "launch_package")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttLockedAppLaunchSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "launch_package")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushLockedAppLaunchSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "launch_package")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun authenticatedUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "unlock", authenticate = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localLockSurvivesRefreshDuringFeaturePreparation() {
+        checkKioskActionDuringRefresh(null, "lock", interruptRead = 2)
+    }
+
+    @Suppress(
+        "DEPRECATION",
+    ) // Robolectric exposes the per-activity lock flag only here.
+    private fun checkKioskActionDuringRefresh(
+        source: Source?,
+        command: String,
+        authenticate: Boolean = false,
+        interruptRead: Int = 1,
+    ) {
+        val app = activity.application
+        val preferences = UserSettings(app)
+        val dpm = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val player = ComponentName("example.player", "example.player.LaunchActivity")
+        shadowOf(app.packageManager).apply {
+            addActivityIfNotPresent(player).exported = true
+            addIntentFilterForActivity(
+                player,
+                IntentFilter(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                },
+            )
+        }
+        shadowOf(dpm).setDeviceOwner(admin)
+        dpm.setLockTaskPackages(admin, arrayOf(app.packageName, player.packageName))
+        preferences.lockTaskFeatureHome = true
+        awaitMainThreadResult {
+            ManagedRestrictions.get(app).awaitCurrent()
+            DeviceOwnerManager.init(app)
+        }
+        val broker =
+            if (source == Source.MQTT) {
+                LoopbackMqttBroker()
+            } else {
+                null
+            }
+        val locks = AtomicInteger()
+        BlockingOwnerShadow.onDeviceLock = { locks.incrementAndGet() }
+        try {
+            val connection = connectCommandBroker(broker)
+            if (command == "unlock" || command == "launch_package") {
+                activity.startLockTask()
+                shadowOf(app.getSystemService(ActivityManager::class.java))
+                    .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+            }
+            val action =
+                duringOwnerRefresh(
+                    app,
+                    interruptRead,
+                    whilePending = {
+                        assertEquals(0, locks.get())
+                        assertNull(shadowOf(app).peekNextStartedActivity())
+                        assertEquals(
+                            command == "unlock" || command == "launch_package",
+                            shadowOf(activity).isLockTask,
+                        )
+                    },
+                ) {
+                    if (source == null) {
+                        startLocalKioskAction(
+                            command,
+                            player.packageName,
+                            authenticate,
+                        )
+                    } else {
+                        val completed =
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                RemoteMessageManager.commandsFlow.first {
+                                    it.source == source &&
+                                        it.message.messageId == "policy"
+                                }
+                            }
+                        val payload =
+                            JSONObject()
+                                .put("messageId", "policy")
+                                .put("command", command)
+                                .put("interact", false)
+                        if (command == "launch_package") {
+                            payload.put(
+                                "data",
+                                JSONObject().put("packageName", player.packageName),
+                            )
+                        }
+                        sendRemoteCommand(connection, payload)
+                        completed
+                    }
+                }
+            awaitCondition { action.isCompleted }
+            assertFalse(action.isCancelled)
+            when (command) {
+                "lock" -> {
+                    assertTrue(shadowOf(activity).isLockTask)
+                    val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+                    assertEquals(home, dpm.getLockTaskFeatures(admin) and home)
+                }
+                "unlock" -> assertFalse(shadowOf(activity).isLockTask)
+                "lock_device" -> assertEquals(1, locks.get())
+                "launch_package" -> {
+                    assertEquals(
+                        player,
+                        shadowOf(app).nextStartedActivity?.component,
+                    )
+                    assertNull(shadowOf(app).nextStartedActivity)
+                }
+            }
+        } finally {
+            BlockingOwnerShadow.onDeviceLock = null
+            if (broker != null) {
+                MqttManager.disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
+                broker.close()
+            }
+        }
+    }
+
+    private fun startLocalKioskAction(
+        command: String,
+        packageName: String,
+        authenticate: Boolean,
+    ): Job {
+        val preferences = UserSettings(activity)
+        return when (command) {
+            "lock" ->
+                scope.requestManualLock(activity, activity::isApplicationEventHost)
+            "launch_package" ->
+                scope.launch { openPackageAsync(activity, packageName) }
+            "unlock" ->
+                if (authenticate) {
+                    preferences.unlockAuthRequirement =
+                        UnlockAuthRequirementOption.REQUIRE
+                    preferences.customAuthPassword = "test-password"
+                    AuthenticationManager.showUnlockAuthenticationPrompt(
+                        "Unlock",
+                        "Unlock",
+                    )
+                    AuthenticationManager.customAuthSuccess(
+                        AuthenticationManager.customAuthRequest.value,
+                    )
+                    assertTrue(AuthenticationManager.hasValidSession())
+                    checkNotNull(activity.completePendingUnlockAuthentication())
+                } else {
+                    preferences.unlockAuthRequirement =
+                        UnlockAuthRequirementOption.OFF
+                    scope.launch { unlockWithAuthIfRequiredAsync(activity) }
+                }
+            else -> error(command)
+        }
+    }
+
+    private fun connectCommandBroker(
+        broker: LoopbackMqttBroker?,
+    ): LoopbackMqttBroker.Connection? {
+        val app = activity.application
+        return broker?.let {
+            UserSettings(app).apply {
+                mqttUseForegroundService = false
+                mqttServerHost = "127.0.0.1"
+                mqttServerPort = it.port
+                mqttClientId = "webview-navigation"
+                mqttUseTls = false
+                mqttUseWebSocket = false
+                mqttAutomaticReconnect = false
+                mqttSubscribeCommandTopic = "test/navigation"
+                mqttEnabled = true
+            }
+            MqttManager.connect(app)
+            it.awaitConnection().also { socket ->
+                socket.acknowledgeConnect()
+                awaitCondition { "test/navigation" in socket.subscriptions }
+            }
+        }
+    }
+
+    private fun sendRemoteCommand(
+        connection: LoopbackMqttBroker.Connection?,
+        payload: JSONObject,
+    ) {
+        val app = activity.application
+        val preferences = UserSettings(app)
+        if (connection != null) {
+            connection.publish("test/navigation", payload.toString())
+        } else {
+            preferences.unifiedPushEnabled = true
+            preferences.unifiedPushInstance = "navigation"
+            payload.put("type", "command")
+            runBlocking {
+                UnifiedPushManager.handleMessage(
+                    app,
+                    PushMessage(
+                        payload.toString().toByteArray(),
+                        decrypted = true,
+                    ),
+                    "navigation",
+                )
+            }
+        }
+    }
+
     private fun checkRemoteNavigation(
         source: Source,
         back: Boolean,
@@ -2284,24 +2613,7 @@ class MainActivityWebViewRefreshTest {
                 }
             }
         try {
-            val connection = broker?.let {
-                preferences.apply {
-                    mqttUseForegroundService = false
-                    mqttServerHost = "127.0.0.1"
-                    mqttServerPort = it.port
-                    mqttClientId = "webview-navigation"
-                    mqttUseTls = false
-                    mqttUseWebSocket = false
-                    mqttAutomaticReconnect = false
-                    mqttSubscribeCommandTopic = "test/navigation"
-                    mqttEnabled = true
-                }
-                MqttManager.connect(app)
-                it.awaitConnection().also { socket ->
-                    socket.acknowledgeConnect()
-                    awaitCondition { "test/navigation" in socket.subscriptions }
-                }
-            }
+            val connection = connectCommandBroker(broker)
             val payload =
                 JSONObject()
                     .put("messageId", "navigate")
@@ -2315,23 +2627,7 @@ class MainActivityWebViewRefreshTest {
                     )
                     .put("interact", false)
             withPausedHistoryWorker { queued ->
-                if (connection != null) {
-                    connection.publish("test/navigation", payload.toString())
-                } else {
-                    preferences.unifiedPushEnabled = true
-                    preferences.unifiedPushInstance = "navigation"
-                    payload.put("type", "command")
-                    runBlocking {
-                        UnifiedPushManager.handleMessage(
-                            app,
-                            PushMessage(
-                                payload.toString().toByteArray(),
-                                decrypted = true,
-                            ),
-                            "navigation",
-                        )
-                    }
-                }
+                sendRemoteCommand(connection, payload)
                 awaitCondition { queued.isNotEmpty() }
                 assertFalse(completed.isCompleted)
                 activityController.pause()

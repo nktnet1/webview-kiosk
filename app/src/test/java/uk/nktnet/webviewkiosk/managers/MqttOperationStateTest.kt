@@ -389,9 +389,9 @@ class MqttOperationStateTest {
     // An outbound event now waits for a worker read. Check both positive
     // and negative cases after all work started by the operation has finished.
     private fun runAndAwaitPolicy(operation: Operation) {
-        operation.run()
         runBlocking {
             withTimeout(3.seconds) {
+                operation.run()
                 scopeJob.children.filterNot { it in savedJobs }.toList().joinAll()
             }
         }
@@ -439,7 +439,7 @@ class MqttOperationStateTest {
 
     private class Operation(
         val name: String,
-        val run: () -> Unit,
+        val run: suspend () -> Unit,
         val expectedCalls: List<String> = listOf("publish.build", "publish.send"),
     )
 

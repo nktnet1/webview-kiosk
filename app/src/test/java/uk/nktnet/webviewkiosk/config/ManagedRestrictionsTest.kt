@@ -1144,6 +1144,57 @@ class ManagedRestrictionsTest {
     }
 
     @Test
+    fun identicalRefreshFinishingBeforeWorkerReturnRetriesOnlyPreparation() {
+        checkInterruptedApproval(changed = false)
+    }
+
+    @Test
+    fun anInterruptedActionCannotAdoptAReplacementConfiguration() {
+        checkInterruptedApproval(changed = true)
+    }
+
+    private fun checkInterruptedApproval(changed: Boolean) = runBlocking {
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        store.refresh()
+        val approved = store.captureConfigurationApproval()
+        val release = CountDownLatch(1)
+        var attempts = 0
+        var commits = 0
+        try {
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(5, TimeUnit.SECONDS))
+                restricted(changed)
+            }
+            val result =
+                store.withPolicyApproval(approved) { canDispatch ->
+                    if (++attempts == 1) {
+                        store.requestRefresh()
+                        assertFalse(canDispatch())
+                        release.countDown()
+                        // Lose the race to the settings worker before returning.
+                        store.awaitCurrent()
+                        assertTrue(store.isCurrent)
+                        return@withPolicyApproval false
+                    }
+                    assertTrue(canDispatch())
+                    commits++
+                    true
+                }
+            if (changed) {
+                assertNull(result)
+                assertEquals(1, attempts)
+                assertEquals(0, commits)
+            } else {
+                assertEquals(true, result)
+                assertEquals(2, attempts)
+                assertEquals(1, commits)
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
     fun unavailableRefreshDoesNotSuspendPolicyActionsIndefinitely() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)

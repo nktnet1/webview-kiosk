@@ -126,14 +126,11 @@ object RemoteInboundHandler {
                 }
             }
             is InboundLockDeviceCommand ->
-                DeviceOwnerManager.withPolicy {
-                    // Never wait for a refresh while holding the policy lock.
-                    if (!approval.canDispatch()) {
-                        return@withPolicy
-                    }
+                DeviceOwnerManager.withPolicy(context, approval.canDispatch) {
+                    canDispatch ->
                     val canLock =
                         DeviceOwnerManager.getCapabilities(context).lockDevice
-                    if (!approval.canDispatch()) {
+                    if (!canDispatch()) {
                         return@withPolicy
                     }
                     if (canLock) {
@@ -249,8 +246,9 @@ object RemoteInboundHandler {
         session: MqttManager.RequestSession?,
     ): Boolean {
         val restrictions = ManagedRestrictions.get(context)
-        return (restrictions.isCurrent || restrictions.awaitCurrentForPolicy()) &&
+        return restrictions.awaitApproval {
             MqttManager.isRequestSessionCurrent(session)
+        }
     }
 
     suspend fun handleInboundMqttRequest(
@@ -301,7 +299,7 @@ object RemoteInboundHandler {
     ) {
         // Read the result first. A refresh can begin during history startup or a
         // worker lookup. Never wait for managed settings inside the policy lock.
-        suspend fun <T> reply(result: T, publish: (T) -> Unit) {
+        suspend fun <T> reply(result: T, publish: suspend (T) -> Unit) {
             if (canReply(context, session)) {
                 publish(result)
             }

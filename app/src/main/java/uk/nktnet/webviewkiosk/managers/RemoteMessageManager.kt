@@ -95,8 +95,14 @@ object RemoteMessageManager {
                 currentCoroutineContext().ensureActive()
                 // A resume or teardown can race the return to this worker.
                 // Keep the FIFO slot and recheck the original session here.
-                if (restrictions.isCurrent && mqttHosts.contains(host)) {
-                    return host.context.takeIf { tryClaim() }
+                if (!restrictions.isCurrent || !mqttHosts.contains(host)) {
+                    continue
+                }
+                if (!restrictions.awaitApproval(canDispatch)) {
+                    return null
+                }
+                if (mqttHosts.contains(host)) {
+                    return host.context.takeIf { claimed.compareAndSet(false, true) }
                 }
             }
         }
@@ -258,11 +264,8 @@ object RemoteMessageManager {
 
         suspend fun awaitCurrent(): Boolean {
             if (!rejected) {
-                val ready =
-                    restrictions == null ||
-                        restrictions.isCurrent ||
-                        restrictions.awaitCurrentForPolicy()
-                rejected = !ready || !canDispatch()
+                rejected =
+                    !(restrictions?.awaitApproval(canDispatch) ?: canDispatch())
             }
             return !rejected
         }

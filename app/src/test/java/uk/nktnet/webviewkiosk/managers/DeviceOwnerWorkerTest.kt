@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -1274,6 +1275,103 @@ class DeviceOwnerWorkerTest {
         assertTrue(manager.isLockTaskPermitted(app.packageName))
     }
 
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun addingPackageSurvivesRefreshDuringListRead() {
+        checkPackageEditDuringRefresh(add = true, afterWrite = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun addingPackageSurvivesRefreshAfterWrite() {
+        checkPackageEditDuringRefresh(add = true, afterWrite = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun removingPackageSurvivesRefreshDuringListRead() {
+        checkPackageEditDuringRefresh(add = false, afterWrite = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun removingPackageSurvivesRefreshAfterWrite() {
+        checkPackageEditDuringRefresh(add = false, afterWrite = true)
+    }
+
+    private fun checkPackageEditDuringRefresh(add: Boolean, afterWrite: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val target = "example.player"
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(
+            admin,
+            if (add) {
+                arrayOf(app.packageName)
+            } else {
+                arrayOf(app.packageName, target)
+            },
+        )
+        val settings =
+            UserSettings(app).apply {
+                settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+            }
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val approval =
+            checkNotNull(
+                AuthenticationManager.captureSettingsWriteApproval(settings),
+            )
+        val writes = AtomicInteger()
+        BlockingOwnerShadow.onPackageWrite = { writes.incrementAndGet() }
+        val edit =
+            duringOwnerRefresh(
+                app,
+                // The capability probe precedes the actual read-modify-write.
+                interruptRead =
+                    if (afterWrite) {
+                        null
+                    } else {
+                        2
+                    },
+                whilePending = {
+                    val expected =
+                        if (afterWrite) {
+                            add
+                        } else {
+                            !add
+                        }
+                    assertEquals(expected, manager.isLockTaskPermitted(target))
+                },
+            ) {
+                scope.async {
+                    DeviceOwnerManager.changeLockTaskPackage(
+                        app,
+                        target,
+                        add,
+                        approval,
+                    )
+                }
+            }
+        assertTrue(approval())
+        assertTrue(awaitMainThreadResult { edit.await() })
+        assertEquals(1, writes.get())
+        assertEquals(add, manager.isLockTaskPermitted(target))
+        assertTrue(manager.isLockTaskPermitted(app.packageName))
+    }
+
     private fun withBlockedSettingsPolicy(
         cancel: Boolean = false,
         blockRead: Int = 1,
@@ -1787,6 +1885,8 @@ class BlockingOwnerShadow : ShadowDevicePolicyManager() {
     companion object {
         @Volatile var onQuery: (() -> Unit)? = null
         @Volatile var onPackageRead: (() -> Unit)? = null
+        @Volatile var afterPackageWrite: (() -> Unit)? = null
+        @Volatile var onDeviceLock: (() -> Unit)? = null
         @Volatile var onPackageWrite: (() -> Unit)? = null
     }
 
@@ -1804,6 +1904,17 @@ class BlockingOwnerShadow : ShadowDevicePolicyManager() {
     ) {
         onPackageWrite?.invoke()
         super.setLockTaskPackages(admin, packages)
+        afterPackageWrite?.invoke()
+    }
+
+    @Implementation
+    public override fun lockNow() {
+        assertFalse(
+            "Device lock on main",
+            Looper.myLooper() == Looper.getMainLooper(),
+        )
+        onDeviceLock?.invoke()
+        super.lockNow()
     }
 
     @Implementation
@@ -1814,5 +1925,52 @@ class BlockingOwnerShadow : ShadowDevicePolicyManager() {
         )
         onPackageRead?.invoke()
         return super.getLockTaskPackages(admin)
+    }
+}
+
+// Start an invalidating read inside the selected owner IPC. Keep it pending
+// until the policy worker has returned and another task can acquire the lock.
+internal fun <T> duringOwnerRefresh(
+    context: Context,
+    interruptRead: Int? = 1,
+    whilePending: () -> Unit = {},
+    start: () -> T,
+): T {
+    val store = ManagedRestrictions.get(context)
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val reads = AtomicInteger()
+    val started = AtomicBoolean()
+    fun refresh() {
+        if (started.compareAndSet(false, true)) {
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle()
+            }
+            store.requestRefresh()
+        }
+    }
+    BlockingOwnerShadow.onPackageRead = {
+        if (reads.incrementAndGet() == interruptRead) {
+            refresh()
+        }
+    }
+    if (interruptRead == null) {
+        BlockingOwnerShadow.afterPackageWrite = ::refresh
+    }
+    try {
+        val operation = start()
+        awaitMainThreadCondition { entered.count == 0L }
+        awaitMainThreadResult { DeviceOwnerManager.withPolicy { Unit } }
+        assertFalse(store.isCurrent)
+        whilePending()
+        return operation
+    } finally {
+        release.countDown()
+        BlockingOwnerShadow.onPackageRead = null
+        BlockingOwnerShadow.afterPackageWrite = null
+        BlockingRestrictionsShadow.onRead = null
+        runBlocking { withTimeout(5.seconds) { store.awaitCurrent() } }
     }
 }
