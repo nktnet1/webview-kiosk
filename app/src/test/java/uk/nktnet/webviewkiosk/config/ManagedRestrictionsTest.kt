@@ -604,7 +604,7 @@ class ManagedRestrictionsTest {
                     action.isCompleted || subscriptions.value > previous
                 }
                 // The policy worker must remain available to other callers.
-                awaitMainThreadResult { DeviceOwnerManager.withPolicy { Unit } }
+                awaitMainThreadResult { DeviceOwnerManager.withPolicy {} }
                 assertFalse(action.isCompleted)
                 assertTrue(activity.flagsAtLock.isEmpty())
                 assertEquals(home, policy.getLockTaskFeatures(admin) and home)

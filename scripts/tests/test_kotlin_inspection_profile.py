@@ -151,6 +151,35 @@ class KotlinInspectionProfileTest(unittest.TestCase):
                 with self.subTest(source=path.relative_to(ROOT)):
                     self.assertNotIn("UsePropertyAccessSyntax", path.read_text())
 
+    def test_policy_worker_barriers_use_empty_lambdas(self):
+        redundant = re.compile(r"\bDeviceOwnerManager\s*\.\s*withPolicy\s*\{\s*Unit\s*\}")
+        for path in (ROOT / "app/src/test").rglob("*.kt"):
+            source = path.read_text()
+            for match in redundant.finditer(source):
+                line = source.count("\n", 0, match.start()) + 1
+                with self.subTest(source=path.relative_to(ROOT), line=line):
+                    self.fail("Use DeviceOwnerManager.withPolicy {} for a worker barrier")
+
+    def test_owner_shadow_callbacks(self):
+        # Outside the shadow, tests must qualify the callbacks to install them.
+        # Inside a subclass they are inherited from BlockingOwnerShadow.
+        subclasses = re.compile(
+            r"^class (\w+)\s*:\s*BlockingOwnerShadow\(\)\s*\{(.*?)^\}",
+            re.MULTILINE | re.DOTALL,
+        )
+        # Robolectric invokes non-override implementations by reflection.
+        methods = re.compile(
+            r"((?:@\w+(?:\([^)]*\))?\s+)+)(?:public\s+)?fun\s+(\w+)"
+        )
+        for path in (ROOT / "app/src/test").rglob("*.kt"):
+            for shadow, body in subclasses.findall(path.read_text()):
+                with self.subTest(shadow=shadow):
+                    self.assertIsNone(re.search(r"\bBlockingOwnerShadow\s*\.", body))
+                for annotations, method in methods.findall(body):
+                    if "@Implementation" in annotations:
+                        with self.subTest(shadow=shadow, method=method):
+                            self.assertRegex(annotations, r'@Suppress\([^)]*"unused"')
+
 
 if __name__ == "__main__":
     unittest.main()

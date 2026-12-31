@@ -887,10 +887,18 @@ class ManagementSettingsUiTest {
             click(message(R.string.ui_save))
         }
 
-        awaitPolicyChange { feature.get(settings) }
-        assertNoText(message(R.string.ui_save))
+        // Deliver the approval with the frame clock paused. A write can land
+        // after the last frame, before Compose removes the old dialog.
+        awaitMainThreadCondition { feature.get(settings) }
         assertTrue(feature.get(UserSettings(app)))
+        awaitPolicyChange {
+            nodes().none { it.config.contains(SemanticsProperties.IsDialog) }
+        }
+        assertNoText(message(R.string.ui_save))
+        assertText(message(R.string.ui_true))
+        assertNoText(message(R.string.ui_false))
         openField(message(title))
+        awaitPolicyText(R.string.ui_save)
         assertText(message(R.string.ui_true))
         assertNoText(message(R.string.ui_false))
     }

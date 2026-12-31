@@ -2010,7 +2010,7 @@ class DeviceOwnerWorkerTest {
                 // Policy preparation can finish before the main dispatcher runs.
                 runBlocking {
                     withTimeout(5.seconds) {
-                        DeviceOwnerManager.withPolicy { Unit }
+                        DeviceOwnerManager.withPolicy {}
                     }
                 }
                 assertTrue(launch.isActive)
@@ -2131,9 +2131,11 @@ class RecordingOwnerShadow : BlockingOwnerShadow() {
             Looper.myLooper() == Looper.getMainLooper(),
         )
         writeCount++
-        BlockingOwnerShadow.afterPolicyWrite?.invoke()
+        afterPolicyWrite?.invoke()
     }
 
+    // Robolectric calls this Android method reflectively on the shadow.
+    @Suppress("unused")
     @Implementation
     fun clearDeviceOwnerApp(packageName: String) {
         removedDeviceOwner = packageName
@@ -2194,7 +2196,7 @@ internal fun <T> duringOwnerRefresh(
     try {
         val operation = start()
         awaitMainThreadCondition { entered.count == 0L }
-        awaitMainThreadResult { DeviceOwnerManager.withPolicy { Unit } }
+        awaitMainThreadResult { DeviceOwnerManager.withPolicy {} }
         assertFalse(store.isCurrent)
         whilePending()
         return operation
