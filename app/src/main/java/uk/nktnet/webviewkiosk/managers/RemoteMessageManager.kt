@@ -1,7 +1,9 @@
 package uk.nktnet.webviewkiosk.managers
 
+import android.app.Service
 import android.content.Context
 import android.util.Log
+import androidx.annotation.MainThread
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -9,6 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -28,7 +33,7 @@ object RemoteMessageManager {
     private val settingsAppliedMutex = Mutex()
     private val requestsMutex = Mutex()
 
-    private data class MqttCommandHost(
+    private class MqttHost(
         val context: Context,
         val canHandle: () -> Boolean,
     )
@@ -38,7 +43,8 @@ object RemoteMessageManager {
         val handle: suspend (InboundCommandMessage, () -> Boolean) -> Unit,
     )
 
-    private val mqttCommandHosts = CopyOnWriteArrayList<MqttCommandHost>()
+    private val mqttHosts = CopyOnWriteArrayList<MqttHost>()
+    private var mqttCollectors: CoroutineScope? = null
     private val webViewCommandHandlers =
         CopyOnWriteArrayList<WebViewCommandHandler>()
 
@@ -55,24 +61,37 @@ object RemoteMessageManager {
 
         private val claimed = AtomicBoolean(false)
 
-        // Activity/service collectors share this claim for settings and requests.
+        // Each envelope can be handled only once, even with overlapping observers.
         fun tryClaim(): Boolean = canDispatch() && claimed.compareAndSet(false, true)
 
-        // A resume can invalidate the snapshot between broker acceptance and
-        // collection. Keep the FIFO slot, then recheck the host and the original
-        // session before either collector takes ownership.
-        internal suspend fun tryClaimMqtt(
-            context: Context,
-            canHandle: () -> Boolean,
-        ): Boolean {
+        // Keep the FIFO slot through a policy refresh. An activity may have
+        // handed off to a service while its main looper was busy.
+        internal suspend fun claimMqttHost(context: Context): Context? {
             if (source != Source.MQTT || claimed.get()) {
-                return false
+                return null
             }
             val restrictions = ManagedRestrictions.get(context)
-            if (!restrictions.isCurrent && !restrictions.awaitCurrentForPolicy()) {
-                return false
+            while (true) {
+                if (
+                    !restrictions.isCurrent && !restrictions.awaitCurrentForPolicy()
+                ) {
+                    return null
+                }
+                // Only the service can be checked off the UI thread. A
+                // service may also take over before the main looper runs.
+                val host =
+                    activeMqttHost(servicesOnly = true)
+                        ?: withContext(Dispatchers.Main.immediate) {
+                            activeMqttHost()
+                        }
+                        ?: return null
+                currentCoroutineContext().ensureActive()
+                // A resume or teardown can race the return to this worker.
+                // Keep the FIFO slot and recheck the original session here.
+                if (restrictions.isCurrent && mqttHosts.contains(host)) {
+                    return host.context.takeIf { tryClaim() }
+                }
             }
-            return canHandle() && tryClaim()
         }
     }
 
@@ -100,13 +119,64 @@ object RemoteMessageManager {
                 extraBufferCapacity = 100,
             )
 
-    fun registerMqttCommandHost(
+    // A SharedFlow has no replay. Keep the same collectors until the last
+    // host leaves so a handoff cannot lose queued deliveries or reorder them.
+    @MainThread
+    fun registerMqttHost(
         context: Context,
         canHandle: () -> Boolean,
     ): () -> Unit {
-        val host = MqttCommandHost(context.applicationContext, canHandle)
-        mqttCommandHosts.add(host)
-        return { mqttCommandHosts.remove(host) }
+        val host = MqttHost(context, canHandle)
+        mqttHosts.add(host)
+        if (mqttCollectors == null) {
+            val collectors = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            mqttCollectors = collectors
+            startMqttCollectors(collectors, context.applicationContext)
+        }
+        return {
+            if (mqttHosts.remove(host) && mqttHosts.isEmpty()) {
+                mqttCollectors?.cancel()
+                mqttCollectors = null
+            }
+        }
+    }
+
+    private fun activeMqttHost(
+        servicesOnly: Boolean = false,
+        onFailure: (Exception) -> Unit = { Log.e("MQTT", "Host check failed", it) },
+    ): MqttHost? = mqttHosts.firstOrNull { host ->
+        if (servicesOnly && host.context !is Service) {
+            return@firstOrNull false
+        }
+        try {
+            // An eligibility check can unregister its own host.
+            host.canHandle() && mqttHosts.contains(host)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFailure(e)
+            false
+        }
+    }
+
+    private fun startMqttCollectors(collectors: CoroutineScope, context: Context) {
+        collectors.launch(start = CoroutineStart.UNDISPATCHED) {
+            settingsFlow.collect { settings ->
+                if (settings.claimMqttHost(context) != null) {
+                    RemoteInboundHandler.handleInboundSettings(
+                        context,
+                        settings.message,
+                        settings.source,
+                    )
+                }
+            }
+        }
+        collectors.launch(start = CoroutineStart.UNDISPATCHED) {
+            requestsFlow.collect { request ->
+                val host = request.claimMqttHost(context) ?: return@collect
+                RemoteInboundHandler.handleInboundMqttRequest(host, request)
+            }
+        }
     }
 
     fun registerWebViewCommandHandler(
@@ -199,23 +269,10 @@ object RemoteMessageManager {
                     if (
                         nativeContext == null && source == RemoteMessage.Source.MQTT
                     ) {
-                        for (host in mqttCommandHosts) {
-                            val eligible =
-                                try {
-                                    host.canHandle()
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    reportFailure(e)
-                                    false
-                                }
-                            // canHandle may synchronously unregister its
-                            // activity/service.
-                            if (eligible && mqttCommandHosts.contains(host)) {
-                                nativeContext = host.context
-                                break
-                            }
-                        }
+                        nativeContext =
+                            activeMqttHost(onFailure = ::reportFailure)
+                                ?.context
+                                ?.applicationContext
                     }
 
                     try {

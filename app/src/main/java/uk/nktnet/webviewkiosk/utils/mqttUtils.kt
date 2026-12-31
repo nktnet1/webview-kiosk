@@ -166,6 +166,10 @@ fun initMqttForegroundService(context: Context, start: Boolean) {
     val intent = Intent(context, MqttForegroundService::class.java)
     try {
         if (start) {
+            intent.putExtra(
+                MqttForegroundService.EXTRA_START_GENERATION,
+                MqttManager.serviceStartGeneration,
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
@@ -36,6 +37,7 @@ import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundClearHistoryCommand
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundGoBackCommand
+import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.data.history.HistoryStorage
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
@@ -352,16 +354,79 @@ class RemoteMessageDispatchTest {
         }
 
     @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun mqttClaimSurvivesAnUnchangedRefreshAsItLeavesTheMainThread() {
+        checkMqttClaimAfterRefresh(Bundle(), accepted = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun mqttClaimRejectsAChangedPolicyAsItLeavesTheMainThread() {
+        val disabled =
+            Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) }
+        checkMqttClaimAfterRefresh(disabled, accepted = false)
+    }
+
+    private fun checkMqttClaimAfterRefresh(
+        configuration: Bundle,
+        accepted: Boolean,
+    ) = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val store = ManagedRestrictions.get(app)
+        store.awaitCurrent()
+        val message =
+            RemoteMessageManager.RemoteMessage(
+                InboundSettingsMessage(messageId = "pending"),
+                Source.MQTT,
+                canDispatch = store.captureConfigurationApproval(),
+            )
+        val release = CountDownLatch(1)
+        val selected = AtomicBoolean()
+        val unregister =
+            RemoteMessageManager.registerMqttHost(app) {
+                // Invalidate the snapshot at the end of host selection, before
+                // the collector resumes and claims this delivery.
+                if (selected.compareAndSet(false, true)) {
+                    store.requestRefresh()
+                }
+                true
+            }
+        try {
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(10, TimeUnit.SECONDS))
+                configuration
+            }
+            val claim =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    message.claimMqttHost(app)
+                }
+            shadowOf(Looper.getMainLooper()).idle()
+            yield()
+            assertTrue(selected.get())
+            assertFalse(store.isCurrent)
+            assertFalse(claim.isCompleted)
+            release.countDown()
+            awaitDispatch(claim)
+            assertEquals(accepted, claim.await() === app)
+            assertFalse(message.tryClaim())
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            unregister()
+        }
+    }
+
+    @Test
     fun mqttHostEligibilityFailureDoesNotSuppressNativeDispatchOrCompletion() =
         runBlocking {
             val context = RuntimeEnvironment.getApplication()
             val events = mutableListOf<String>()
             val unregisterStale =
-                RemoteMessageManager.registerMqttCommandHost(context) {
+                RemoteMessageManager.registerMqttHost(context) {
                     throw IllegalStateException("old service unavailable")
                 }
             val unregisterActive =
-                RemoteMessageManager.registerMqttCommandHost(context) {
+                RemoteMessageManager.registerMqttHost(context) {
                     events.add("current-host")
                     true
                 }
@@ -401,12 +466,12 @@ class RemoteMessageDispatchTest {
         val events = mutableListOf<String>()
         var unregisterOld: (() -> Unit)? = null
         unregisterOld =
-            RemoteMessageManager.registerMqttCommandHost(context) {
+            RemoteMessageManager.registerMqttHost(context) {
                 unregisterOld?.invoke()
                 true
             }
         val unregisterActive =
-            RemoteMessageManager.registerMqttCommandHost(context) {
+            RemoteMessageManager.registerMqttHost(context) {
                 events.add("current-host")
                 true
             }

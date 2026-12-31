@@ -194,6 +194,18 @@ object MqttManager {
     @Volatile private var pendingDisconnect: DisconnectOperation? = null
     private var disconnectRequestId = 0L
 
+    @Volatile
+    internal var serviceStartGeneration = 0L
+        private set
+
+    // A new host can adopt the outstanding restart while its disconnect
+    // finishes. Keep the original completion callbacks and a single CONNECT.
+    private class RestartRequest(var requestId: Long) {
+        var canStart: (() -> Boolean)? = null
+    }
+
+    private var pendingRestart: RestartRequest? = null
+
     private class ConnectionCheck(val job: Job, val forHost: Boolean)
 
     @Volatile private var connectionCheck: ConnectionCheck? = null
@@ -720,6 +732,13 @@ object MqttManager {
             }
             return
         }
+        if (waitForSettings) {
+            pendingRestart?.let {
+                it.requestId = disconnectRequestId
+                it.canStart = canStart
+                return
+            }
+        }
         val operation = pendingDisconnect
         if (operation != null) {
             val requestId = disconnectRequestId
@@ -911,20 +930,43 @@ object MqttManager {
         onConnected: (() -> Unit)? = null,
         onError: ((String?) -> Unit)? = null,
     ) {
-        val requestId = disconnectRequestId + 1
+        val restart = RestartRequest(disconnectRequestId + 1)
+        pendingRestart = restart
         val appContext = context.applicationContext
         disconnect(
             cause = cause,
             onDisconnected = {
                 synchronized(this) {
-                    if (requestId == disconnectRequestId) {
-                        connect(appContext, onConnected, onError)
-                    } else {
+                    val host = restart.canStart
+                    if (pendingRestart === restart) {
+                        pendingRestart = null
+                    }
+                    if (
+                        restart.requestId != disconnectRequestId ||
+                            host?.invoke() == false
+                    ) {
                         onError?.invoke("MQTT restart cancelled.")
+                    } else if (host != null) {
+                        connect(
+                            appContext,
+                            onConnected,
+                            onError,
+                            host,
+                            waitForSettings = true,
+                        )
+                    } else {
+                        connect(appContext, onConnected, onError)
                     }
                 }
             },
-            onError = onError,
+            onError = { error ->
+                synchronized(this) {
+                    if (pendingRestart === restart) {
+                        pendingRestart = null
+                    }
+                }
+                onError?.invoke(error)
+            },
         )
     }
 
@@ -2005,6 +2047,26 @@ object MqttManager {
         pendingDisconnect?.allowServiceHandoff
             ?: (getState() == MqttClientState.DISCONNECTED)
 
+    // A manual stop can finish before a service waiting for policy gets
+    // to claim its host. Only a later start may restore the connection.
+    internal fun captureServiceStartApproval(
+        requestedGeneration: Long,
+    ): () -> Boolean {
+        val generation = serviceStartGeneration
+        // Android can deliver a queued intent in a fresh process. Only
+        // stops in this process invalidate its requests.
+        val allowed =
+            (generation == 0L || requestedGeneration == generation) &&
+                pendingDisconnect?.allowServiceHandoff != false
+        return { allowed && generation == serviceStartGeneration }
+    }
+
+    private fun revokeServiceStarts() {
+        serviceStartGeneration++
+        pendingRestart = null
+        pendingDisconnect?.allowServiceHandoff = false
+    }
+
     private fun cancelConnectionCheck() {
         val check = connectionCheck
         connectionCheck = null
@@ -2025,6 +2087,7 @@ object MqttManager {
     fun cancelConnect(): Boolean {
         if (connectionCheck != null) {
             disconnectRequestId++
+            revokeServiceStarts()
             cancelConnectionCheck()
             return true
         }
@@ -2032,7 +2095,7 @@ object MqttManager {
         val operation = pendingDisconnect
         if (operation != null) {
             // Also cancel a foreground connect/restart queued behind this shutdown.
-            operation.allowServiceHandoff = false
+            revokeServiceStarts()
             disconnectRequestId++
             return false
         }
@@ -2148,6 +2211,12 @@ object MqttManager {
         // A later stop/disable cancels any connect deferred by an earlier foreground
         // start.
         disconnectRequestId++
+        val explicitStop =
+            cause == DisconnectCause.USER_INITIATED_DISCONNECT ||
+                cause == DisconnectCause.USER_INITIATED_SETTINGS_DISABLED
+        if (explicitStop) {
+            revokeServiceStarts()
+        }
         cancelConnectionCheck()
         val existingOperation = pendingDisconnect
         val c = existingOperation?.client ?: client
@@ -2162,15 +2231,8 @@ object MqttManager {
         }
 
         val operation = existingOperation ?: DisconnectOperation(c)
-        // Multiple stops can share one shutdown. An explicit disconnect or
-        // restart takes precedence even if the activity is destroyed afterwards.
-        if (
-            cause != DisconnectCause.SYSTEM_ACTIVITY_STOPPED &&
-                cause != DisconnectCause.SYSTEM_ACTIVITY_DESTROYED
-        ) {
-            operation.allowServiceHandoff = false
-        }
         if (existingOperation == null) {
+            operation.allowServiceHandoff = !explicitStop
             pendingDisconnect = operation
             pendingCancelConnect.set(true)
             reconnectCancellation.complete(null)

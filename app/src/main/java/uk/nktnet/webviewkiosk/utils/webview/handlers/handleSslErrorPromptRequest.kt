@@ -13,6 +13,7 @@ import androidx.appcompat.app.AlertDialog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
@@ -51,7 +52,7 @@ fun handleSslErrorPromptRequest(
         // Suspend only this decision, keeping it bound to the original policy.
         suspend fun mode(): SslErrorModeOption {
             if (
-                !isActive ||
+                !currentCoroutineContext().isActive ||
                     (!restrictions.isCurrent &&
                         !restrictions.awaitCurrentForPolicy()) ||
                     !isRequestActive()

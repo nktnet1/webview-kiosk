@@ -799,7 +799,7 @@ class DeviceOwnerWorkerTest {
     // The owner can be known while a deferred feature update is still
     // querying Android. Only inject failures into the subsequent lock.
     private fun initialOwnerSetupComplete(activity: MainActivity): Boolean =
-        ReflectionHelpers.getField<Boolean>(activity, "ownerReadyForLock") &&
+        ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
             ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
                 .isCompleted &&
             ManagedRestrictions.get(activity).isCurrent

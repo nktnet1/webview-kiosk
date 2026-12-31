@@ -18,7 +18,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +28,6 @@ import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
-import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
 import uk.nktnet.webviewkiosk.managers.CustomNotificationType
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
@@ -38,6 +36,7 @@ import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 
 class MqttForegroundService : Service() {
     companion object {
+        internal const val EXTRA_START_GENERATION = "mqttStartGeneration"
         private val messageHost = AtomicReference<MqttForegroundService?>(null)
 
         fun isHandlingMessages(): Boolean =
@@ -48,10 +47,14 @@ class MqttForegroundService : Service() {
         internal fun connectForHost(
             context: Context,
             verifiedRevision: Long? = null,
+            approved: () -> Boolean = { true },
         ) {
             MqttManager.connect(
                 context,
-                canStart = { MainActivity.hasStartedHost() || isHandlingMessages() },
+                canStart = {
+                    approved() &&
+                        (MainActivity.hasStartedHost() || isHandlingMessages())
+                },
                 verifiedRevision = verifiedRevision,
                 waitForSettings = true,
             )
@@ -63,9 +66,7 @@ class MqttForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var startupJob: Job? = null
     private var pollLockTaskModeJob: Job? = null
-    private var unregisterCommandHost: (() -> Unit)? = null
-    private var mqttSettingsJob: Job? = null
-    private var mqttRequestJob: Job? = null
+    private var unregisterMqttHost: (() -> Unit)? = null
     private var lastStatus: MqttClientState? = null
     private var receiverRegistered = false
     private lateinit var wakeLock: PowerManager.WakeLock
@@ -119,53 +120,14 @@ class MqttForegroundService : Service() {
         }
 
         isServiceActive = true
-        if (unregisterCommandHost == null) {
-            unregisterCommandHost =
-                RemoteMessageManager.registerMqttCommandHost(applicationContext) {
+        if (unregisterMqttHost == null) {
+            unregisterMqttHost =
+                RemoteMessageManager.registerMqttHost(this) {
                     canHandleRemoteMessages()
                 }
         }
-        // Subscribe before restoring MQTT so its first delivery cannot race startup.
-        if (mqttSettingsJob?.isActive != true) {
-            mqttSettingsJob =
-                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    RemoteMessageManager.settingsFlow.collect { settings ->
-                        if (
-                            settings.tryClaimMqtt(
-                                this@MqttForegroundService,
-                                ::canHandleRemoteMessages,
-                            )
-                        ) {
-                            RemoteInboundHandler.handleInboundSettings(
-                                this@MqttForegroundService,
-                                settings.message,
-                                settings.source,
-                            )
-                        }
-                    }
-                }
-        }
-        if (mqttRequestJob?.isActive != true) {
-            mqttRequestJob =
-                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    RemoteMessageManager.requestsFlow.collect { request ->
-                        if (
-                            request.tryClaimMqtt(
-                                this@MqttForegroundService,
-                                ::canHandleRemoteMessages,
-                            )
-                        ) {
-                            RemoteInboundHandler.handleInboundMqttRequest(
-                                this@MqttForegroundService,
-                                request,
-                            )
-                        }
-                    }
-                }
-        }
-        // A start request alone is insufficient: keep the activity eligible until
-        // all
-        // service handlers are registered after a successful foreground promotion.
+        // Keep the activity eligible until foreground promotion and registration
+        // finish.
         messageHost.set(this)
     }
 
@@ -178,6 +140,12 @@ class MqttForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val generation = MqttManager.serviceStartGeneration
+        val approved =
+            MqttManager.captureServiceStartApproval(
+                intent?.getLongExtra(EXTRA_START_GENERATION, generation)
+                    ?: generation,
+            )
         val restrictions = ManagedRestrictions.get(applicationContext)
         startupJob?.cancel()
         // A known disable must release an existing host immediately.
@@ -201,14 +169,18 @@ class MqttForegroundService : Service() {
                 scope.launch(Dispatchers.Main.immediate) {
                     val revision = restrictions.requestDeliveryCheck()
                     restrictions.awaitRevision(revision)
-                    startReady(startId, revision)
+                    startReady(startId, approved, revision)
                 }
             return START_STICKY
         }
-        return startReady(startId)
+        return startReady(startId, approved)
     }
 
-    private fun startReady(startId: Int, verifiedRevision: Long? = null): Int {
+    private fun startReady(
+        startId: Int,
+        approved: () -> Boolean,
+        verifiedRevision: Long? = null,
+    ): Int {
         if (!serviceEnabled()) {
             return stopAfterRejectedStart(startId)
         }
@@ -228,7 +200,7 @@ class MqttForegroundService : Service() {
 
         // Recheck after claiming messages. The activity may have stopped
         // while the service was waiting for managed settings.
-        if (MqttManager.needsServiceConnection()) {
+        if (approved() && MqttManager.needsServiceConnection()) {
             try {
                 // Remote owner actions perform their own live verification.
                 // Discovery here must not block foreground-service startup.
@@ -245,7 +217,7 @@ class MqttForegroundService : Service() {
                         )
                     }
                 }
-                connectForHost(applicationContext, verifiedRevision)
+                connectForHost(applicationContext, verifiedRevision, approved)
             } catch (e: Exception) {
                 Log.e(
                     javaClass.simpleName,
@@ -347,12 +319,8 @@ class MqttForegroundService : Service() {
         pollLockTaskModeJob?.cancel()
         pollLockTaskModeJob = null
         lastStatus = null
-        unregisterCommandHost?.invoke()
-        unregisterCommandHost = null
-        mqttSettingsJob?.cancel()
-        mqttSettingsJob = null
-        mqttRequestJob?.cancel()
-        mqttRequestJob = null
+        unregisterMqttHost?.invoke()
+        unregisterMqttHost = null
         if (receiverRegistered) {
             receiverRegistered = false
             try {

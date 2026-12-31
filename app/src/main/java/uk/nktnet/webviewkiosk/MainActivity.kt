@@ -57,7 +57,6 @@ import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -74,7 +73,6 @@ import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.option.ThemeOption
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent
-import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.BackButtonManager
 import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
@@ -154,7 +152,7 @@ open class MainActivity : AppCompatActivity() {
     private var launchLockRequest = DeviceOwnerManager.LockTaskRequest()
     private var ownerReadyForLock = false
     private var restrictionBinding: AutoCloseable? = null
-    private var unregisterMqttCommandHost: (() -> Unit)? = null
+    private var unregisterMqttHost: (() -> Unit)? = null
     private val nfcForegroundDispatch by lazy {
         NfcForegroundDispatch(this, isAllowed = { userSettings.allowNfc })
     }
@@ -371,7 +369,11 @@ open class MainActivity : AppCompatActivity() {
         if (!MqttManager.isInitialized()) {
             MqttManager.updateConfig(applicationContext)
         }
-        startMqttMessageProcessing()
+        // Subscribe before onStart can connect, even before composition.
+        unregisterMqttHost =
+            RemoteMessageManager.registerMqttHost(this) {
+                canHandleMqttMessages()
+            }
 
         val webContentDir = getWebContentFilesDir(this)
 
@@ -734,42 +736,6 @@ open class MainActivity : AppCompatActivity() {
             this in startedHosts &&
             userSettings.mqttEnabled &&
             !MqttForegroundService.isHandlingMessages()
-
-    private fun startMqttMessageProcessing() {
-        unregisterMqttCommandHost =
-            RemoteMessageManager.registerMqttCommandHost(applicationContext) {
-                canHandleMqttMessages()
-            }
-        // Subscribe before onStart connects MQTT; composition may not exist for its
-        // first delivery.
-        // Keep one pair for this activity and recheck eligibility before claiming
-        // queued messages.
-        lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            RemoteMessageManager.requestsFlow.collect { request ->
-                if (
-                    request.tryClaimMqtt(this@MainActivity, ::canHandleMqttMessages)
-                ) {
-                    RemoteInboundHandler.handleInboundMqttRequest(
-                        this@MainActivity,
-                        request,
-                    )
-                }
-            }
-        }
-        lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            RemoteMessageManager.settingsFlow.collect { settings ->
-                if (
-                    settings.tryClaimMqtt(this@MainActivity, ::canHandleMqttMessages)
-                ) {
-                    RemoteInboundHandler.handleInboundSettings(
-                        this@MainActivity,
-                        settings.message,
-                        settings.source,
-                    )
-                }
-            }
-        }
-    }
 
     @Composable
     private fun resolveTheme(theme: ThemeOption): Boolean {
@@ -1348,8 +1314,8 @@ open class MainActivity : AppCompatActivity() {
         immersiveModeRecovery = null
         createdHosts.remove(this)
         startedHosts.remove(this)
-        unregisterMqttCommandHost?.invoke()
-        unregisterMqttCommandHost = null
+        unregisterMqttHost?.invoke()
+        unregisterMqttHost = null
         if (activeEventHost === this) {
             val nextStartedHost = startedHosts.lastOrNull()
             activateEventHost(nextStartedHost ?: createdHosts.lastOrNull())
