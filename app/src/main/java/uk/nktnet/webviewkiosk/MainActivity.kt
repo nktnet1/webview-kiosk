@@ -133,7 +133,9 @@ open class MainActivity : AppCompatActivity() {
     private var pendingWebViewLaunch = false
     private var pendingHomeNavigation = false
     private var deferredHomeNavigation = false
-    private var deferredContent: IntentResult? = null
+    // The browser and HOME tasks can both be waiting for a WebView. A link
+    // belongs to the activity that received it, just like an attachment.
+    private var pendingUrl: String? = null
     private var pendingAndroid6HomeRedirect = false
     private var pendingAndroid6LockRequest by mutableStateOf(false)
     // Keep the WebView gated until the first resumed host has a current policy.
@@ -286,15 +288,12 @@ open class MainActivity : AppCompatActivity() {
             intent?.let(::deferLaunch)
         } else {
             deferredHomeNavigation = savedInstanceState.getBoolean(DEFERRED_HOME)
-            deferredContent =
-                IntentResult(
-                    url = savedInstanceState.getString(DEFERRED_LINK),
-                    uploadUri =
-                        BundleCompat.getParcelable(
-                            savedInstanceState,
-                            PENDING_ATTACHMENT,
-                            Uri::class.java,
-                        ),
+            pendingUrl = savedInstanceState.getString(DEFERRED_LINK)
+            uploadingFileUri =
+                BundleCompat.getParcelable(
+                    savedInstanceState,
+                    PENDING_ATTACHMENT,
+                    Uri::class.java,
                 )
             if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
                 pendingAndroid6HomeRedirect =
@@ -417,11 +416,15 @@ open class MainActivity : AppCompatActivity() {
         if (pendingAndroid6HomeRedirect) {
             pendingAndroid6LockRequest = false
             pendingLockOnLaunch = false
-        } else if (!deferredHomeNavigation || !requestHomeNavigation()) {
-            deferredContent?.let(::openContent)
+            pendingUrl = null
+            uploadingFileUri = null
+        } else if (deferredHomeNavigation) {
+            requestHomeNavigation()
         }
         deferredHomeNavigation = false
-        deferredContent = null
+        if (javaClass == MainActivity::class.java) {
+            restoreLegacyBrowserLink()
+        }
 
         setAssistSafeContent {
             // Authentication placeholders have no inset consumers. Keep the
@@ -624,8 +627,7 @@ open class MainActivity : AppCompatActivity() {
                                 // A newer launch may arrive before Compose
                                 // cancels this upload on the next frame.
                                 if (uploadingFileUri == uri) {
-                                    systemSettings.intentUrl =
-                                        file.getLocalFileLink()
+                                    pendingUrl = file.getLocalFileLink()
                                     uploadingFileUri = null
                                 }
                             },
@@ -647,6 +649,9 @@ open class MainActivity : AppCompatActivity() {
                                     // Keep the controller alive while the provider
                                     // initializes.
                                     SetupNavHost(navController)
+                                    LaunchedEffect(navController) {
+                                        resumePendingNavigation()
+                                    }
                                 } else {
                                     StartupStatus(
                                         startupMessage.orEmpty(),
@@ -733,15 +738,48 @@ open class MainActivity : AppCompatActivity() {
     internal fun openClientCertificatePicker() =
         clientCertificateInstaller.openPicker()
 
+    // Older releases could leave a browser link in preferences. A new launch
+    // takes precedence, and the HOME task should never claim that link.
+    private fun restoreLegacyBrowserLink() {
+        val legacyUrl = systemSettings.intentUrl
+        if (legacyUrl.isEmpty()) {
+            return
+        }
+        systemSettings.intentUrl = ""
+        if (
+            !pendingHomeNavigation && pendingUrl == null && uploadingFileUri == null
+        ) {
+            pendingUrl = legacyUrl
+        }
+    }
+
+    // A restored graph can open on Settings even when a new intent arrived
+    // before the first frame. The WebView already consumes its own launch,
+    // and the restrictions notice returns there after acknowledgement.
+    private fun resumePendingNavigation() {
+        if (!isApplicationEventHost() || pendingAdminRestrictionsNavigation) {
+            return
+        }
+        when (navController.currentDestination?.route) {
+            null,
+            Screen.WebView.route,
+            Screen.AdminRestrictionsChanged.route -> return
+        }
+        if (
+            pendingUrl != null || (pendingHomeNavigation && userSettings.allowGoHome)
+        ) {
+            navigateToWebViewScreen(navController)
+        }
+    }
+
     internal fun consumeWebViewStartUrl(): String? {
         val resetOnLaunch = pendingWebViewLaunch && userSettings.resetOnLaunch
         pendingWebViewLaunch = false
         val goHome = pendingHomeNavigation && userSettings.allowGoHome
         pendingHomeNavigation = false
-        val intentUrl = systemSettings.intentUrl
-        if (intentUrl.isNotEmpty()) {
-            systemSettings.intentUrl = ""
-            return intentUrl
+        pendingUrl?.let { url ->
+            pendingUrl = null
+            return url
         }
         if (resetOnLaunch || (goHome && userSettings.clearHistoryOnHome)) {
             // Compose waits for Room before mounting the replacement WebView.
@@ -769,13 +807,17 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
+    internal fun queueLocalFile(link: String) {
+        openContent(IntentResult(url = link))
+    }
+
     private fun openContent(content: IntentResult): Boolean {
         if (content.url.isNullOrEmpty() && content.uploadUri == null) {
             return false
         }
         pendingHomeNavigation = false
         uploadingFileUri = content.uploadUri
-        systemSettings.intentUrl = content.url.orEmpty()
+        pendingUrl = content.url
         return true
     }
 
@@ -1179,11 +1221,8 @@ open class MainActivity : AppCompatActivity() {
         outState.putBoolean(PENDING_WEBVIEW_LAUNCH, pendingWebViewLaunch)
         outState.putBoolean(PENDING_HOME_NAVIGATION, pendingHomeNavigation)
         outState.putBoolean(DEFERRED_HOME, deferredHomeNavigation)
-        outState.putString(DEFERRED_LINK, deferredContent?.url)
-        outState.putParcelable(
-            PENDING_ATTACHMENT,
-            deferredContent?.uploadUri ?: uploadingFileUri,
-        )
+        outState.putString(DEFERRED_LINK, pendingUrl)
+        outState.putParcelable(PENDING_ATTACHMENT, uploadingFileUri)
         outState.putBoolean(PENDING_ANDROID6_HOME, pendingAndroid6HomeRedirect)
         outState.putBoolean(PENDING_ANDROID6_LOCK, pendingAndroid6LockRequest)
     }
@@ -1250,14 +1289,10 @@ open class MainActivity : AppCompatActivity() {
             !intent.getBooleanExtraSafely(
                 Constants.INTENT_NAVIGATE_TO_WEBVIEW_SCREEN,
                 false,
-            )
+            ) && openContent(handleMainIntent(intent))
         ) {
-            val content = handleMainIntent(intent)
-            if (!content.url.isNullOrEmpty() || content.uploadUri != null) {
-                deferredHomeNavigation = false
-                pendingAndroid6HomeRedirect = false
-                deferredContent = content
-            }
+            deferredHomeNavigation = false
+            pendingAndroid6HomeRedirect = false
         }
     }
 
@@ -1329,7 +1364,7 @@ open class MainActivity : AppCompatActivity() {
             return false
         }
         UserInteractionStateSingleton.onUserInteraction()
-        systemSettings.intentUrl = ""
+        pendingUrl = null
         uploadingFileUri = null
         pendingHomeNavigation = true
         return true

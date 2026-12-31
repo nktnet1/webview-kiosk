@@ -790,6 +790,132 @@ class ManagedRestrictionsTest {
     }
 
     @Test
+    fun homeTaskCannotConsumeTheBrowsersPendingLinkWhenGoHomeIsDisabled() {
+        checkHomeDuringBrowserLaunch(allowGoHome = false)
+    }
+
+    @Test
+    fun homeTaskCannotClearTheBrowsersPendingLinkWhenGoHomeIsEnabled() {
+        checkHomeDuringBrowserLaunch(allowGoHome = true)
+    }
+
+    @Test
+    fun openingALocalFileInHomeLeavesTheBrowsersPendingLinkAlone() {
+        checkHomeDuringBrowserLaunch(
+            allowGoHome = true,
+            localFile =
+                "https://appassets.androidplatform.net/web-content-files/plan.pdf",
+        )
+    }
+
+    private fun checkHomeDuringBrowserLaunch(
+        allowGoHome: Boolean,
+        localFile: String? = null,
+    ) {
+        val homepage = "https://example.com/home"
+        UserSettings(app).apply {
+            this.allowGoHome = allowGoHome
+            resetOnLaunch = false
+            homeUrl = homepage
+        }
+        val link = "https://example.com/pending"
+        val browser = startBrowserTask(link)
+        // HOME has a different task affinity. Switch before the provider is ready.
+        browser.pause().stop()
+        val home = startHomeTask()
+        val homeUrl =
+            try {
+                assertTrue(home.get().isApplicationEventHost())
+                localFile?.let(home.get()::queueLocalFile)
+                home.get().consumeWebViewStartUrl()
+            } finally {
+                home.pause().stop().destroy()
+            }
+        browser.start().resume()
+        try {
+            assertEquals(localFile ?: homepage.takeIf { allowGoHome }, homeUrl)
+            assertTrue(browser.get().isApplicationEventHost())
+            assertEquals(link, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun finishingBeforeWebViewStartupDoesNotReplayTheLinkInANewTask() {
+        val first = startBrowserTask("https://example.com/old")
+        first.get().finish()
+        first.pause().stop().destroy()
+        val next = startBrowserTask()
+        try {
+            assertNull(next.get().consumeWebViewStartUrl())
+        } finally {
+            next.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun pendingLinkFromThePreviousReleaseIsConsumedOnceAfterUpgrade() {
+        val legacy = "https://example.com/legacy"
+        val storage = SystemSettings(app)
+        storage.intentUrl = legacy
+        UserSettings(app).allowGoHome = false
+        val home = startHomeTask()
+        try {
+            assertNull(home.get().consumeWebViewStartUrl())
+        } finally {
+            home.pause().stop().destroy()
+        }
+        val browser = startBrowserTask()
+        try {
+            assertEquals(legacy, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
+            assertEquals("", storage.intentUrl)
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun newLaunchReplacesThePreviousReleasesPendingLink() {
+        val storage = SystemSettings(app)
+        storage.intentUrl = "https://example.com/legacy"
+        val latest = "https://example.com/fresh"
+        val browser = startBrowserTask(latest)
+        try {
+            assertEquals(latest, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
+            assertEquals("", storage.intentUrl)
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    private fun startBrowserTask(
+        url: String? = null,
+    ): ActivityController<MainActivity> {
+        val launch =
+            if (url == null) {
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            } else {
+                Intent(Intent.ACTION_VIEW, url.toUri())
+            }
+        return Robolectric.buildActivity(MainActivity::class.java, launch)
+            .create()
+            .start()
+            .resume()
+    }
+
+    private fun startHomeTask(): ActivityController<HomeActivity> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return Robolectric.buildActivity(HomeActivity::class.java, home)
+            .create()
+            .start()
+            .resume()
+    }
+
+    @Test
     fun consumedExternalLaunchDoesNotReplayOnRecreation() {
         val original = "https://example.com/initial"
         val launch = Intent(Intent.ACTION_VIEW, original.toUri())

@@ -26,8 +26,10 @@ import android.webkit.WebView
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.platform.WindowRecomposerPolicy
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
@@ -115,10 +117,12 @@ import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 import uk.nktnet.webviewkiosk.managers.duringOwnerRefresh
 import uk.nktnet.webviewkiosk.services.LoopbackMqttBroker
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
+import uk.nktnet.webviewkiosk.testing.ShadowOsWithRename
 import uk.nktnet.webviewkiosk.utils.WEBVIEW_RECREATION_REQUEST_KEY
 import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
 import uk.nktnet.webviewkiosk.utils.openPackageAsync
 import uk.nktnet.webviewkiosk.utils.requestManualLock
+import uk.nktnet.webviewkiosk.utils.resolveLocalFileLink
 import uk.nktnet.webviewkiosk.utils.unlockWithAuthIfRequiredAsync
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
@@ -2030,6 +2034,78 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Test
+    fun externalLinkDuringSettingsRestorationOpensOnceWhenWebViewIsReady() {
+        val link = "https://example.invalid/next"
+        restoreSettingsWith(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+        assertEquals(link, shadowOf(webView()).lastLoadedUrl)
+    }
+
+    @Config(shadows = [ShadowOsWithRename::class])
+    @Test
+    fun attachmentDuringSettingsRestorationOpensTheImportedFile() {
+        val uri = Uri.parse("content://test.import/incoming.txt")
+        val text = "Shared during startup"
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            ByteArrayInputStream(text.toByteArray())
+        }
+        restoreSettingsWith(Intent(Intent.ACTION_VIEW, uri))
+        val link = Uri.parse(shadowOf(webView()).lastLoadedUrl)
+        assertEquals(
+            "Loaded $link",
+            text,
+            link.resolveLocalFileLink(activity)?.readText(),
+        )
+    }
+
+    @Test
+    fun homeDuringSettingsRestorationOpensWhenWebViewIsReady() {
+        val settings =
+            UserSettings(activity).apply {
+                allowGoHome = true
+                homeUrl = "https://example.invalid/home"
+            }
+        restoreSettingsWith(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+        )
+        assertEquals(settings.homeUrl, shadowOf(webView()).lastLoadedUrl)
+    }
+
+    @Test
+    fun disabledHomeDuringSettingsRestorationKeepsSettingsOpen() {
+        UserSettings(activity).allowGoHome = false
+        restoreSettingsWith(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            expectedRoute = Screen.Settings.route,
+        )
+    }
+
+    private fun restoreSettingsWith(
+        intent: Intent,
+        expectedRoute: String = Screen.WebView.route,
+    ) {
+        controller().navigate(Screen.Settings.route)
+        frames()
+        assertEquals(Screen.Settings.route, controller().currentDestination?.route)
+        // Android can redeliver a launch to a restored task before the first
+        // frame has installed the navigation graph.
+        val state = Bundle()
+        activityController.pause().saveInstanceState(state).stop().destroy()
+        activityController =
+            Robolectric.buildActivity(MainActivity::class.java).create(state)
+        attachRestoredActivity()
+        activityController
+            .start()
+            .restoreInstanceState(state)
+            .newIntent(intent)
+            .resume()
+            .visible()
+        awaitCondition { controller().currentBackStackEntry != null }
+        repeat(3) { frames() }
+        assertEquals(expectedRoute, controller().currentDestination?.route)
+        assertNull(activity.consumeWebViewStartUrl())
+    }
+
+    @Test
     fun acceptedExternalUrlRecreatesTheWebViewAndLoadsTheNewTarget() {
         val before = webView()
         val url = "https://example.invalid/external?revision=2"
@@ -2812,6 +2888,7 @@ class MainActivityWebViewRefreshTest {
         }
     }
 
+    @OptIn(InternalComposeUiApi::class)
     @Test
     fun recreatingActivityRemountsItsWebViewAndRetainsNavigationState() {
         val before = webView()
@@ -2826,22 +2903,18 @@ class MainActivityWebViewRefreshTest {
             1,
             oldEntry.savedStateHandle.get<Int>(WEBVIEW_RECREATION_REQUEST_KEY),
         )
+        // recreate() attaches the window before it returns. Use the test clock
+        // from the first frame so Robolectric can idle during startup animations.
         val oldView = view
-        val oldScope = scope
-        val oldRecomposer = recomposer
-
-        activityController = activityController.recreate()
+        activityController =
+            WindowRecomposerPolicy.withFactory({ recomposer }) {
+                activityController.recreate()
+            }
         oldView.disposeComposition()
-        oldRecomposer.cancel()
-        oldScope.cancel()
         activity = activityController.get()
         view =
             activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
                 as ComposeView
-        clock = BroadcastFrameClock()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
-        frameNanos = 0L
-        attachRecomposer()
         frames()
 
         val restored = webView()
@@ -2878,6 +2951,20 @@ class MainActivityWebViewRefreshTest {
             .getDeclaredField("navController")
             .apply { isAccessible = true }
             .get(activity) as NavHostController
+
+    private fun attachRestoredActivity() {
+        view.disposeComposition()
+        recomposer.cancel()
+        scope.cancel()
+        activity = activityController.get()
+        view =
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                as ComposeView
+        clock = BroadcastFrameClock()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
+        frameNanos = 0L
+        attachRecomposer()
+    }
 
     private fun attachRecomposer() {
         recomposer = Recomposer(scope.coroutineContext)

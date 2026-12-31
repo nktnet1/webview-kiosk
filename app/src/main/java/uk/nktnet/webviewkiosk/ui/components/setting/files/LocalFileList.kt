@@ -1,6 +1,7 @@
 package uk.nktnet.webviewkiosk.ui.components.setting.files
 
 import android.content.ClipData
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,8 +43,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
+import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
-import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
 import uk.nktnet.webviewkiosk.utils.getDisplayName
@@ -63,7 +64,7 @@ fun LocalFileList(
     refreshFiles: () -> Unit,
 ) {
     val context = LocalContext.current
-    val systemSettings = SystemSettings(context)
+    val activity = LocalActivity.current as? MainActivity
 
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -154,7 +155,7 @@ fun LocalFileList(
                             text = { Text(openLinkLabel) },
                             onClick = {
                                 menuFile = null
-                                systemSettings.intentUrl = fileLink
+                                activity?.queueLocalFile(fileLink)
                                 navigateToWebViewScreen(navController)
                             },
                             leadingIcon = {
