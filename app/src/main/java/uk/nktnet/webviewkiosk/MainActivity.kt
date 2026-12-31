@@ -773,6 +773,7 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun startReadyHost(isFirstStartedHost: Boolean) {
+        RemoteMessageManager.mqttHostReady()
         if (isApplicationEventHost()) {
             AuthenticationManager.init(this)
         }
@@ -1177,11 +1178,16 @@ open class MainActivity : AppCompatActivity() {
                 nextHost.startPendingLaunchLockIfFocused()
             }
         }
-        if (
-            this::userSettings.isInitialized &&
-                !isChangingConfigurations &&
-                startedHosts.isEmpty()
-        ) {
+        if (this::userSettings.isInitialized && startedHosts.isEmpty()) {
+            if (isChangingConfigurations) {
+                if (
+                    userSettings.mqttEnabled &&
+                        !MqttForegroundService.isHandlingMessages()
+                ) {
+                    RemoteMessageManager.beginActivityReplacement()
+                }
+                return
+            }
             AuthenticationManager.resetAuthentication(
                 preserveExternalActivitySession = true,
             )

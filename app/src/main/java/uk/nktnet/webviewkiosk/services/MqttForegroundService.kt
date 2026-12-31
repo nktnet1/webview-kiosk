@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
 import uk.nktnet.webviewkiosk.managers.CustomNotificationType
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
@@ -129,6 +130,7 @@ class MqttForegroundService : Service() {
         // Keep the activity eligible until foreground promotion and registration
         // finish.
         messageHost.set(this)
+        RemoteMessageManager.mqttHostReady()
     }
 
     private fun canHandleRemoteMessages(): Boolean =
@@ -142,12 +144,28 @@ class MqttForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val generation = MqttManager.serviceStartGeneration
         val approved =
-            MqttManager.captureServiceStartApproval(
+            MqttManager.beginServiceStart(
                 intent?.getLongExtra(EXTRA_START_GENERATION, generation)
                     ?: generation,
             )
-        val restrictions = ManagedRestrictions.get(applicationContext)
+        // Register the replacement before cancelling the old start so its
+        // cleanup cannot decline a restart on behalf of the new owner.
         startupJob?.cancel()
+        startupJob = null
+        try {
+            return startOrAwaitSettings(startId, approved)
+        } finally {
+            val pending = startupJob
+            if (pending == null) {
+                MqttManager.endServiceStart(approved)
+            } else {
+                pending.invokeOnCompletion { MqttManager.endServiceStart(approved) }
+            }
+        }
+    }
+
+    private fun startOrAwaitSettings(startId: Int, approved: () -> Boolean): Int {
+        val restrictions = ManagedRestrictions.get(applicationContext)
         // A known disable must release an existing host immediately.
         if (restrictions.isCurrent && !serviceEnabled()) {
             return stopAfterRejectedStart(startId)
@@ -313,7 +331,13 @@ class MqttForegroundService : Service() {
         if (
             messageHost.compareAndSet(this, null) && !MainActivity.hasStartedHost()
         ) {
-            MqttManager.cancelPendingHostConnection()
+            if (!UserSettings(this).mqttUseForegroundService) {
+                // An opt-out can arrive through MQTT with no activity to
+                // take over. Retire the socket, including a late CONNACK.
+                MqttManager.disconnect(DisconnectCause.SYSTEM_ACTIVITY_STOPPED)
+            } else {
+                MqttManager.cancelPendingHostConnection()
+            }
         }
         notificationGeneration++
         pollLockTaskModeJob?.cancel()

@@ -240,6 +240,12 @@ class MqttForegroundServiceTest {
 
     @Test
     fun queuedScreenBroadcastsCannotPublishAfterServiceOwnershipIsLost() {
+        fun nextEvent(): String {
+            val publication = requireNotNull(publications.poll(2, TimeUnit.SECONDS))
+            return JSONObject(publication.second.toString(Charsets.UTF_8))
+                .getString("eventType")
+        }
+
         assertEquals(Service.START_STICKY, start())
         val receiver =
             service.javaClass
@@ -250,10 +256,7 @@ class MqttForegroundServiceTest {
                 .get(service) as BroadcastReceiver
         val screenOn = Intent(Intent.ACTION_SCREEN_ON)
         receiver.onReceive(context, screenOn)
-        assertNotNull(
-            "An active service should publish the screen event",
-            publications.poll(2, TimeUnit.SECONDS),
-        )
+        assertEquals("screen_on", nextEvent())
 
         // Preference changes take effect before the periodic status poll runs.
         userSettings.mqttUseForegroundService = false
@@ -264,6 +267,11 @@ class MqttForegroundServiceTest {
         )
 
         assertEquals(Service.START_NOT_STICKY, start(2))
+        assertEquals("disconnecting", nextEvent())
+        assertEquals(MqttClientState.DISCONNECTED, mqttState.get())
+        // Simulate a new owner connecting before a queued broadcast runs.
+        // The old receiver must stay silent even on a live transport.
+        mqttState.set(MqttClientState.CONNECTED)
         receiver.onReceive(
             context,
             screenOn,
@@ -273,10 +281,7 @@ class MqttForegroundServiceTest {
         userSettings.mqttUseForegroundService = true
         assertEquals(Service.START_STICKY, start(3))
         receiver.onReceive(context, screenOn)
-        assertNotNull(
-            "A later accepted start should restore events",
-            publications.poll(2, TimeUnit.SECONDS),
-        )
+        assertEquals("screen_on", nextEvent())
     }
 
     @Test

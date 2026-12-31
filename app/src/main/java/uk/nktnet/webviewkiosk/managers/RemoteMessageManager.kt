@@ -6,13 +6,16 @@ import android.util.Log
 import androidx.annotation.MainThread
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -20,11 +23,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundCommandMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundRequestMessage
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
+import uk.nktnet.webviewkiosk.services.MqttForegroundService
 
 object RemoteMessageManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -45,6 +51,7 @@ object RemoteMessageManager {
 
     private val mqttHosts = CopyOnWriteArrayList<MqttHost>()
     private var mqttCollectors: CoroutineScope? = null
+    @Volatile private var activityReplacement: Job? = null
     private val webViewCommandHandlers =
         CopyOnWriteArrayList<WebViewCommandHandler>()
 
@@ -82,7 +89,7 @@ object RemoteMessageManager {
                 val host =
                     activeMqttHost(servicesOnly = true)
                         ?: withContext(Dispatchers.Main.immediate) {
-                            activeMqttHost()
+                            awaitMqttHost()
                         }
                         ?: return null
                 currentCoroutineContext().ensureActive()
@@ -134,10 +141,61 @@ object RemoteMessageManager {
             startMqttCollectors(collectors, context.applicationContext)
         }
         return {
-            if (mqttHosts.remove(host) && mqttHosts.isEmpty()) {
-                mqttCollectors?.cancel()
-                mqttCollectors = null
+            if (mqttHosts.remove(host)) {
+                stopIdleCollectors()
             }
+        }
+    }
+
+    // Rotation keeps the socket open. Keep just the application collectors
+    // until a started host can take over, without retaining the old activity.
+    @MainThread
+    internal fun beginActivityReplacement() {
+        if (activityReplacement != null) {
+            return
+        }
+        activityReplacement =
+            scope.launch(Dispatchers.Main.immediate) {
+                delay(5.seconds)
+                activityReplacement = null
+                stopIdleCollectors()
+                if (
+                    !MainActivity.hasStartedHost() &&
+                        !MqttForegroundService.isHandlingMessages()
+                ) {
+                    MqttManager.disconnect(DisconnectCause.SYSTEM_ACTIVITY_STOPPED)
+                }
+            }
+    }
+
+    @MainThread
+    internal fun mqttHostReady() {
+        val timeout = activityReplacement ?: return
+        activityReplacement = null
+        timeout.cancel()
+    }
+
+    private fun stopIdleCollectors() {
+        if (mqttHosts.isEmpty() && activityReplacement == null) {
+            mqttCollectors?.cancel()
+            mqttCollectors = null
+        }
+    }
+
+    internal suspend fun awaitHandoff() {
+        activityReplacement?.join()
+    }
+
+    @MainThread
+    private suspend fun awaitMqttHost(
+        onFailure: (Exception) -> Unit = { Log.e("MQTT", "Host check failed", it) },
+    ): MqttHost? {
+        while (true) {
+            activeMqttHost(onFailure = onFailure)?.let {
+                return it
+            }
+            val replacement = activityReplacement ?: return null
+            replacement.join()
         }
     }
 
@@ -270,9 +328,12 @@ object RemoteMessageManager {
                         nativeContext == null && source == RemoteMessage.Source.MQTT
                     ) {
                         nativeContext =
-                            activeMqttHost(onFailure = ::reportFailure)
+                            awaitMqttHost(onFailure = ::reportFailure)
                                 ?.context
                                 ?.applicationContext
+                        if (!approval.awaitCurrent()) {
+                            return@withContext
+                        }
                     }
 
                     try {

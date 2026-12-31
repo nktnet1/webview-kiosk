@@ -198,17 +198,31 @@ object MqttManager {
     internal var serviceStartGeneration = 0L
         private set
 
+    @Volatile private var connectedGeneration = -1L
+    private var startingService: (() -> Boolean)? = null
+
     // A new host can adopt the outstanding restart while its disconnect
     // finishes. Keep the original completion callbacks and a single CONNECT.
     private class RestartRequest(var requestId: Long) {
         var canStart: (() -> Boolean)? = null
+        @Volatile var afterServiceStart: (() -> Unit)? = null
+
+        fun resumeIfWaiting() {
+            val resume = afterServiceStart ?: return
+            afterServiceStart = null
+            resume()
+        }
     }
 
-    private var pendingRestart: RestartRequest? = null
+    @Volatile private var pendingRestart: RestartRequest? = null
 
     private class ConnectionCheck(val job: Job, val forHost: Boolean)
 
     @Volatile private var connectionCheck: ConnectionCheck? = null
+
+    private val hasPendingConnect: Boolean
+        get() = connectionCheck != null || pendingRestart?.afterServiceStart != null
+
     @SuppressLint("NewApi")
     private var reconnectCancellation = CompletableFuture<Void>()
 
@@ -729,6 +743,7 @@ object MqttManager {
             pendingRestart?.let {
                 it.requestId = disconnectRequestId
                 it.canStart = canStart
+                it.resumeIfWaiting()
                 return
             }
         }
@@ -754,7 +769,7 @@ object MqttManager {
             }
             return
         }
-        if (connectionCheck != null) {
+        if (hasPendingConnect) {
             onError?.invoke(
                 "An MQTT connection or cancellation is already in progress.",
             )
@@ -924,31 +939,50 @@ object MqttManager {
         onError: ((String?) -> Unit)? = null,
     ) {
         val restart = RestartRequest(disconnectRequestId + 1)
+        val previous = pendingRestart
         pendingRestart = restart
+        previous?.resumeIfWaiting()
         val appContext = context.applicationContext
+
+        // Both completion orders use this same decision under the manager lock.
+        fun reconnect() {
+            val host = restart.canStart
+            if (pendingRestart !== restart) {
+                onError?.invoke("MQTT restart cancelled.")
+                return
+            }
+            pendingRestart = null
+            if (
+                restart.requestId != disconnectRequestId || host?.invoke() == false
+            ) {
+                onError?.invoke("MQTT restart cancelled.")
+            } else if (host != null) {
+                connect(
+                    appContext,
+                    onConnected,
+                    onError,
+                    host,
+                    waitForSettings = true,
+                )
+            } else {
+                connect(appContext, onConnected, onError)
+            }
+        }
+
         disconnect(
             cause = cause,
             onDisconnected = {
                 synchronized(this) {
-                    val host = restart.canStart
-                    if (pendingRestart === restart) {
-                        pendingRestart = null
-                    }
+                    // A fast PUBACK can beat the foreground service's policy
+                    // read. Let that start adopt or decline this restart first.
                     if (
-                        restart.requestId != disconnectRequestId ||
-                            host?.invoke() == false
+                        pendingRestart === restart &&
+                            restart.canStart == null &&
+                            startingService?.invoke() == true
                     ) {
-                        onError?.invoke("MQTT restart cancelled.")
-                    } else if (host != null) {
-                        connect(
-                            appContext,
-                            onConnected,
-                            onError,
-                            host,
-                            waitForSettings = true,
-                        )
+                        restart.afterServiceStart = ::reconnect
                     } else {
-                        connect(appContext, onConnected, onError)
+                        reconnect()
                     }
                 }
             },
@@ -1010,14 +1044,20 @@ object MqttManager {
 
         connection = rb.applyRestrictions()
 
+        val generation = serviceStartGeneration
         @SuppressLint("NewApi")
         connection.send().whenComplete { _, throwable ->
             handleConnectResult(
                 c,
                 throwable,
-                onConnected,
-                onError,
-                { subscribeToTopics(c) },
+                onConnected = {
+                    // A successful connection supersedes a previous manual
+                    // stop even if Android still holds the old service intent.
+                    connectedGeneration = generation
+                    onConnected?.invoke()
+                },
+                onError = onError,
+                subscribe = { subscribeToTopics(c) },
             ) {
                 UserSettings(context).mqttEnabled
             }
@@ -1927,6 +1967,10 @@ object MqttManager {
                     }
                 if (completed == null) {
                     addDebugLog("message ignored", "Managed settings unavailable")
+                } else {
+                    // Keep deliveries within the payload budget while the
+                    // collectors wait for a replacement activity.
+                    RemoteMessageManager.awaitHandoff()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -2028,7 +2072,7 @@ object MqttManager {
     fun isConnected(): Boolean = client?.state?.isConnected ?: false
 
     fun getState() =
-        if (connectionCheck != null) {
+        if (hasPendingConnect) {
             MqttClientState.CONNECTING
         } else {
             client?.state ?: MqttClientState.DISCONNECTED
@@ -2038,11 +2082,12 @@ object MqttManager {
     // activity is closing it. connect() queues behind that shutdown.
     internal fun needsServiceConnection(): Boolean =
         pendingDisconnect?.allowServiceHandoff
-            ?: (getState() == MqttClientState.DISCONNECTED)
+            ?: (pendingRestart != null || getState() == MqttClientState.DISCONNECTED)
 
     // A manual stop can finish before a service waiting for policy gets
-    // to claim its host. Only a later start may restore the connection.
-    internal fun captureServiceStartApproval(
+    // to claim its host. A fresh start or a later connection can restore it.
+    @Synchronized
+    internal fun beginServiceStart(
         requestedGeneration: Long,
     ): () -> Boolean {
         val generation = serviceStartGeneration
@@ -2051,13 +2096,29 @@ object MqttManager {
         val allowed =
             (generation == 0L || requestedGeneration == generation) &&
                 pendingDisconnect?.allowServiceHandoff != false
-        return { allowed && generation == serviceStartGeneration }
+        val approved = {
+            val current = serviceStartGeneration
+            (allowed && generation == current) || connectedGeneration == current
+        }
+        startingService = approved
+        return approved
+    }
+
+    @Synchronized
+    internal fun endServiceStart(approved: () -> Boolean) {
+        if (startingService === approved) {
+            startingService = null
+            // A rejection or teardown must also finish a waiting caller.
+            pendingRestart?.resumeIfWaiting()
+        }
     }
 
     private fun revokeServiceStarts() {
         serviceStartGeneration++
+        val restart = pendingRestart
         pendingRestart = null
         pendingDisconnect?.allowServiceHandoff = false
+        restart?.resumeIfWaiting()
     }
 
     private fun cancelConnectionCheck() {
@@ -2078,7 +2139,7 @@ object MqttManager {
 
     @Synchronized
     fun cancelConnect(): Boolean {
-        if (connectionCheck != null) {
+        if (hasPendingConnect) {
             disconnectRequestId++
             revokeServiceStarts()
             cancelConnectionCheck()

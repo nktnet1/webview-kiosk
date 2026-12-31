@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.managers
 import android.content.Context
 import android.util.Log
 import java.util.Date
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
@@ -238,8 +239,13 @@ object UnifiedPushManager {
             return
         }
         val configurationApproval = restrictions.captureConfigurationApproval()
-        fun hasCurrentConfiguration(): Boolean {
-            if (configurationApproval()) {
+        suspend fun hasCurrentConfiguration(): Boolean {
+            // A resume can start another read while we decode the payload.
+            // Wait for that read, keeping the original configuration approval.
+            if (
+                configurationApproval() ||
+                    (restrictions.awaitCurrentForPolicy() && configurationApproval())
+            ) {
                 return true
             }
             addDebugLog(
@@ -298,16 +304,35 @@ object UnifiedPushManager {
                 val json = JSONObject(contentString)
                 val messageType = json.optString("type")
 
-                fun matchesTargets(
+                suspend fun acceptsDelivery(
                     targetInstances: Set<String>?,
                     targetUsernames: Set<String>?,
                 ): Boolean {
-                    val appInstanceId = SystemSettings(context).appInstanceId
-                    val matches =
-                        ((targetInstances.isNullOrEmpty() ||
-                            appInstanceId in targetInstances) &&
-                            (targetUsernames.isNullOrEmpty() ||
-                                userSettings.mqttUsername in targetUsernames))
+                    val systemSettings = SystemSettings(context)
+                    var matches: Boolean
+                    do {
+                        // Local changes do not advance the managed revision.
+                        // Recheck the registration and targets after each wait.
+                        if (
+                            !hasCurrentConfiguration() ||
+                                !userSettings.unifiedPushEnabled ||
+                                !acceptsInstance(
+                                    getInstance(userSettings),
+                                    instance,
+                                    "message received",
+                                ) ||
+                                !(message.decrypted ||
+                                    userSettings
+                                        .unifiedPushProcessUnencryptedMessages)
+                        ) {
+                            return false
+                        }
+                        matches =
+                            (targetInstances.isNullOrEmpty() ||
+                                systemSettings.appInstanceId in targetInstances) &&
+                                (targetUsernames.isNullOrEmpty() ||
+                                    userSettings.mqttUsername in targetUsernames)
+                    } while (!configurationApproval())
                     if (!matches) {
                         addDebugLog(
                             "message received (ignored)",
@@ -334,10 +359,10 @@ object UnifiedPushManager {
                                 contentString,
                             )
                         if (
-                            !matchesTargets(
+                            !acceptsDelivery(
                                 commandMessage.targetInstances,
                                 commandMessage.targetUsernames,
-                            ) || !hasCurrentConfiguration()
+                            )
                         ) {
                             return
                         }
@@ -355,10 +380,10 @@ object UnifiedPushManager {
                                 contentString,
                             )
                         if (
-                            !matchesTargets(
+                            !acceptsDelivery(
                                 settingsMessage.targetInstances,
                                 settingsMessage.targetUsernames,
-                            ) || !hasCurrentConfiguration()
+                            )
                         ) {
                             return
                         }
@@ -398,6 +423,9 @@ object UnifiedPushManager {
                 )
             }
                 .onFailure { throwable ->
+                    if (throwable is CancellationException) {
+                        throw throwable
+                    }
                     addDebugLog(
                         "message handler error",
                         """

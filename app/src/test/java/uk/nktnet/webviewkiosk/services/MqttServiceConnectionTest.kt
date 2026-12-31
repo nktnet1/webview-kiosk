@@ -1245,12 +1245,11 @@ class MqttServiceConnectionTest {
         settings.mqttUseForegroundService = false
         assertEquals(Service.START_NOT_STICKY, start(2))
         connection.acknowledgeConnect()
-        awaitCondition { connection.subscriptions.size == 3 }
-
-        assertEquals(
-            RemoteMessageManager.RemoteMessage.Source.MQTT,
-            publishCommandAndAwait(connection, "unowned-command").source,
-        )
+        awaitCondition { connection.disconnected.count == 0L }
+        awaitCondition { MqttManager.getState() == MqttClientState.DISCONNECTED }
+        assertTrue(connection.subscriptions.isEmpty())
+        assertTrue(connection.publications.isEmpty())
+        assertTrue(settings.mqttEnabled)
 
         assertEquals(2, systemSettings.historyStack.size)
         assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)

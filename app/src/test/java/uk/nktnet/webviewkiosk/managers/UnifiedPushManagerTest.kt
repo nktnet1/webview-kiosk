@@ -1,7 +1,9 @@
 package uk.nktnet.webviewkiosk.managers
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.RestrictionsManager
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
@@ -10,9 +12,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -213,6 +217,108 @@ class UnifiedPushManagerTest {
         assertFalse(userSettings.unifiedPushEnabled)
         assertTrue(observed.isEmpty())
         assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun commandSurvivesRefreshDuringTargetCheck() {
+        val observed = dispatchCommands {
+            refreshWhileCheckingTargets(
+                commandPayload(instances = listOf(settings.appInstanceId)),
+            )
+        }
+        assertEquals(1, observed.size)
+        assertEquals("command-message", observed.single().message.messageId)
+        assertEquals(Source.UNIFIEDPUSH, observed.single().source)
+        assertEquals(listOf("second"), settings.historyStack.map { it.id })
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun settingsSurviveRefreshDuringTargetCheck() = runBlocking {
+        refreshWhileCheckingTargets(
+            settingsPayload(instances = listOf(settings.appInstanceId)),
+        )
+        assertEquals(updatedHome, userSettings.homeUrl)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun settingsRejectedIfPolicyChangesDuringTargetCheck() = runBlocking {
+        refreshWhileCheckingTargets(
+            settingsPayload(),
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            },
+        )
+        assertFalse(userSettings.unifiedPushEnabled)
+        assertEquals(initialHome, userSettings.homeUrl)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun settingsRejectedIfRegistrationChangesDuringTargetCheck() = runBlocking {
+        refreshWhileCheckingTargets(settingsPayload()) {
+            userSettings.unifiedPushInstance = "different-registration"
+        }
+        assertEquals(initialHome, userSettings.homeUrl)
+    }
+
+    // Start the same refresh as onResume after the initial policy read, while
+    // matching this device. Both coroutines share the test event loop so the
+    // delivery must suspend or return before we release the refresh.
+    private suspend fun refreshWhileCheckingTargets(
+        payload: String,
+        configuration: Bundle = Bundle(),
+        whilePending: () -> Unit = {},
+    ) = coroutineScope {
+        val store = ManagedRestrictions.get(context)
+        val refreshing = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val checkingContext =
+            object : ContextWrapper(context) {
+                override fun getSharedPreferences(
+                    name: String,
+                    mode: Int,
+                ): SharedPreferences {
+                    if (
+                        name == SystemSettings.PREFS_NAME && !refreshing.isCompleted
+                    ) {
+                        BlockingRestrictionsShadow.onRead = {
+                            check(release.await(10, TimeUnit.SECONDS))
+                            configuration
+                        }
+                        store.requestRefresh()
+                        refreshing.complete(Unit)
+                    }
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+        try {
+            val delivery = launch {
+                UnifiedPushManager.handleMessage(
+                    checkingContext,
+                    PushMessage(payload.toByteArray(), decrypted = true),
+                    currentInstance,
+                )
+            }
+            withTimeout(5.seconds) { refreshing.await() }
+            assertFalse(store.isCurrent)
+            assertEquals(initialHome, userSettings.homeUrl)
+            whilePending()
+            release.countDown()
+            store.awaitCurrent()
+            delivery.join()
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+        }
     }
 
     @Test
