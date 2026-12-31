@@ -257,6 +257,59 @@ the original request ID. Send a follow-up request to verify the connection
 still works. Repeat without a refresh and compare outcomes. In a separate
 run, disable MQTT during the refresh and verify the pending work is dropped.
 
+### MQTT while Android holds the foreground service start
+
+Use `MqttActivityHandoffTest` on Android 9 and 13. Enable foreground service
+mode and automatic reconnect. Keep the original start intent queued until
+the indicated step. Run each case with a fresh connection.
+
+1. Disconnect manually and wait for shutdown. Tap Connect, hold the broker's
+   CONNACK and stop the last activity. Acknowledge the connection and let
+   that socket close. Deliver the queued start. Verify that a new connection
+   answers a settings request without reopening the app. Repeat with an
+   explicit cancellation of the second attempt. This time the service must
+   stay disconnected.
+2. Tap Restart, stop the activity and let the broker acknowledge the
+   disconnect event before Android delivers the queued start. Deliver it,
+   accept the new connection and request settings. Verify a single success
+   callback, no cancellation notice and one reply.
+3. Deliver the start and confirm the service answers requests after the last
+   activity is destroyed. Make foreground promotion fail on a repeated start.
+   Verify that the service releases the wake lock and closes the unowned
+   socket. Reopen the app and verify one reply to a new request. Repeat with
+   a started activity present and verify it keeps the existing connection.
+
+### Remote commands during an unchanged settings read
+
+Exercise the following cases on Android 9 and 13. First let the read finish
+before continuing the command, then repeat with the read pending. Keep the
+main looper responsive. Verify the resulting page, launch intent or broker
+reply even when the command reports completion.
+
+1. With two history entries in `MainActivityWebViewRefreshTest`, send
+   `go_back` from the second page. Pause the history worker after it queues
+   the selection. Pause and resume the same activity and hold the managed
+   settings read. Run the history lookup, then release the unchanged read.
+   Check that the same WebView loads the first URL and the cursor moves once.
+   Repeat with `go_forward` from the first page. Run both directions over
+   MQTT and UnifiedPush.
+2. Send a UnifiedPush `launch_package` command for a test app while the
+   kiosk is visible. Start an unchanged refresh during the lock mode lookup
+   and release it after the lookup returns. Verify a single launch of the
+   requested app. Separately, use a test build whose application ID differs
+   from its activity's package. Supply the fully qualified launcher class
+   reported by Android and check the exact component in the launch intent.
+3. Set the user agent to `test-${DEFAULT_USER_AGENT}`. Send `get_settings`
+   over MQTT with `evaluateVariables` enabled for `web_engine.user_agent`.
+   Hold variable resolution while resuming the activity. Finish resolution
+   before releasing the unchanged settings read. Send a second request with
+   a different ID. Verify both replies arrive once on the original connection
+   and the first contains the expanded user agent.
+
+Repeat with the source disabled during the read. Pending commands must not
+execute after disablement. A replacement broker connection must never receive
+a reply belonging to the earlier session.
+
 ### WebView startup with MQTT templates
 
 Hold WebView warm-up in a fresh process. With MQTT enabled and Home Assistant
