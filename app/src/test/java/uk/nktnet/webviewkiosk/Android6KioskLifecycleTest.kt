@@ -2,9 +2,12 @@ package uk.nktnet.webviewkiosk
 
 import android.app.ActivityManager
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.Job
 import org.junit.After
@@ -13,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,18 +31,20 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowAppTask
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.states.LockStateSingleton
+import uk.nktnet.webviewkiosk.utils.launchAndroid6KioskTask
 import uk.nktnet.webviewkiosk.utils.tryLockTask
 
 /**
  * Runs the Android 6 routing and activity-owner policy against production callbacks.
- * Robolectric uses the exported API 28 runtime; overriding the SDK gate does not
- * emulate an API 23 device.
+ * The launch content cases use the API 23 runtime. The other cases override the SDK
+ * gate on API 28 to exercise the routing and ownership callbacks.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -194,6 +200,161 @@ class Android6KioskLifecycleTest {
             lockRequested = true,
         )
         assertNull(shadowOf(controller.get()).nextStartedActivity)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun returningToTheLauncherDoesNotRepeatTheKiosksReset() {
+        settings.resetOnLaunch = true
+        checkLockRedirect(launcherIntent(), link = settings.homeUrl)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun lockOnLaunchOpensBrowserLinkInPrivateTask() {
+        val link = "https://example.org/plan?id=7#today"
+        settings.resetOnLaunch = true
+        checkLockRedirect(Intent(Intent.ACTION_VIEW, link.toUri()), link = link)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun lockOnLaunchOpensTextShareInExistingPrivateTask() {
+        val link = "https://example.org/meeting"
+        val share =
+            Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, link)
+        checkLockRedirect(share, link = link, existing = true)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun lockOnLaunchTransfersAnUnopenedLinkAfterUpgrade() {
+        val link = "https://example.org/pending"
+        SystemSettings(app).intentUrl = link
+        checkLockRedirect(launcherIntent(), link = link)
+        assertEquals("", SystemSettings(app).intentUrl)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun lockOnLaunchTransfersSharedDocumentToPrivateTask() {
+        val file = "content://example.org/agenda.txt".toUri()
+        val share =
+            Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_STREAM, file)
+        checkLockRedirect(share, attachment = file)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun lockOnLaunchTransfersViewedDocumentToExistingPrivateTask() {
+        val file = "content://example.org/agenda.pdf".toUri()
+        checkLockRedirect(
+            Intent(Intent.ACTION_VIEW, file),
+            attachment = file,
+            existing = true,
+        )
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun lockRedirectUsesTheLatestLinkInsteadOfTheOriginalAttachment() {
+        val file = "content://example.org/old.pdf".toUri()
+        val link = "https://example.org/latest"
+        checkLockRedirect(
+            Intent(Intent.ACTION_VIEW, file),
+            link = link,
+            replacement = Intent(Intent.ACTION_VIEW, link.toUri()),
+        )
+    }
+
+    private fun checkLockRedirect(
+        launch: Intent,
+        link: String? = null,
+        attachment: Uri? = null,
+        existing: Boolean = false,
+        replacement: Intent? = null,
+    ) {
+        val previous =
+            if (existing) {
+                val task = privateActivity().start().resume()
+                awaitMainThreadCondition { task.get().launchLockReady }
+                task.get().consumeWebViewStartUrl()
+                task.pause().stop()
+            } else {
+                null
+            }
+
+        settings.lockOnLaunch = true
+        val browser = mainActivity(launch).start()
+        replacement?.let { browser.newIntent(it) }
+        browser.resume()
+        val redirect =
+            assertPrivateTaskIntent(
+                browser.get(),
+                fromHome = false,
+                lockRequested = true,
+            )
+        assertFalse(shadowLockTaskStarted(browser.get()))
+        browser.pause().stop()
+
+        val kiosk =
+            previous?.start()?.newIntent(redirect)?.resume()
+                ?: privateActivity(redirect).start().resume()
+        val visible = kiosk.get()
+        awaitMainThreadCondition {
+            shadowLockTaskStarted(visible) && visible.launchLockReady
+        }
+        assertEquals(attachment, pendingAttachment(visible))
+        assertEquals(link, visible.consumeWebViewStartUrl())
+        assertNull(visible.consumeWebViewStartUrl())
+        if (attachment != null) {
+            assertEquals(attachment, redirect.clipData?.getItemAt(0)?.uri)
+            assertTrue(redirect.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        }
+
+        // Returning to the browser must not import the document again, replay
+        // the link or reset the page that just opened in the kiosk.
+        visible.stopLockTask()
+        kiosk.pause().stop()
+        browser.start().resume()
+        assertNull(pendingAttachment(browser.get()))
+        assertNull(browser.get().consumeWebViewStartUrl())
+        assertNull(shadowOf(browser.get()).nextStartedActivity)
+    }
+
+    private fun pendingAttachment(activity: MainActivity): Uri? =
+        ReflectionHelpers.callInstanceMethod(activity, "getUploadingFileUri")
+
+    class RejectingRedirectActivity : MainActivity() {
+        override fun startActivity(intent: Intent) {
+            throw ActivityNotFoundException()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun rejectedLockRedirectKeepsTheLinkInTheBrowser() {
+        val link = "https://example.org/retry"
+        val controller =
+            Robolectric.buildActivity(
+                    RejectingRedirectActivity::class.java,
+                    Intent(Intent.ACTION_VIEW, link.toUri()),
+                )
+                .create()
+                .start()
+                .resume()
+        activities.add(controller)
+        val browser = controller.get()
+        awaitMainThreadCondition { browser.launchLockReady }
+        assertThrows(ActivityNotFoundException::class.java) {
+            launchAndroid6KioskTask(browser, lockRequested = true)
+        }
+        assertEquals(link, browser.consumeWebViewStartUrl())
+        assertNull(browser.consumeWebViewStartUrl())
     }
 
     @Test
@@ -538,7 +699,7 @@ class Android6KioskLifecycleTest {
         activity: MainActivity,
         fromHome: Boolean,
         lockRequested: Boolean,
-    ) {
+    ): Intent {
         awaitMainThreadCondition {
             shadowOf(activity).peekNextStartedActivity() != null
         }
@@ -562,6 +723,7 @@ class Android6KioskLifecycleTest {
             lockRequested,
             redirect.getBooleanExtra(Constants.INTENT_ANDROID6_LOCK_TASK, false),
         )
+        return redirect
     }
 
     @Suppress(

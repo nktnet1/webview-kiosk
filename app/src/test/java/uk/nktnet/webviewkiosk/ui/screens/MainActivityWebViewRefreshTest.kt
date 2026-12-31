@@ -82,6 +82,8 @@ import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowWebView
 import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.Android6KioskActivity
+import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
@@ -134,7 +136,7 @@ import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 @Config(sdk = [Build.VERSION_CODES.P])
 @LooperMode(LooperMode.Mode.PAUSED)
 class MainActivityWebViewRefreshTest {
-    private lateinit var activityController: ActivityController<MainActivity>
+    private lateinit var activityController: ActivityController<out MainActivity>
     private lateinit var activity: MainActivity
     private lateinit var view: ComposeView
     private lateinit var recomposer: Recomposer
@@ -1981,6 +1983,119 @@ class MainActivityWebViewRefreshTest {
 
             override fun getRequestHeaders() = headers
         }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun android6HomeRedirectDoesNotResetHistoryInTheRoutingTask() {
+        UserSettings(activity).resetOnLaunch = true
+        val history = SystemSettings(activity)
+        val pages = listOf(HistoryEntry(url = "https://example.org/previous"))
+        history.historyStack = pages
+        history.historyIndex = 0
+        activityController.pause().stop().destroy()
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        activityController =
+            Robolectric.buildActivity(HomeActivity::class.java, home).create()
+        attachRestoredActivity()
+        activityController.start().resume().visible()
+        awaitCondition { shadowOf(activity).peekNextStartedActivity() != null }
+        val redirect = shadowOf(activity).nextStartedActivity
+        assertEquals(
+            Android6KioskActivity::class.java.name,
+            redirect.component?.className,
+        )
+        frames()
+        assertEquals(pages, history.historyStack)
+        assertTrue(mountedWebViews().isEmpty())
+
+        activityController.pause().stop().start().resume().visible()
+        awaitCondition { mountedWebViews().size == 1 }
+        assertEquals(pages, history.historyStack)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun android6RoutingTaskDoesNotOpenAPageBeforeThePrivateTaskTakesOver() {
+        val link = Uri.parse("https://example.org/meeting")
+        UserSettings(activity).lockOnLaunch = true
+        activityController.pause().stop().destroy()
+        activityController =
+            Robolectric.buildActivity(
+                    MainActivity::class.java,
+                    Intent(Intent.ACTION_VIEW, link),
+                )
+                .create()
+        attachRestoredActivity()
+        activityController.start().resume().visible()
+        awaitCondition { shadowOf(activity).peekNextStartedActivity() != null }
+        val redirect = shadowOf(activity).nextStartedActivity
+        assertEquals(
+            Android6KioskActivity::class.java.name,
+            redirect.component?.className,
+        )
+        // Starting another task is asynchronous. Frames can still arrive
+        // before the current activity receives onPause.
+        frames()
+        assertTrue(
+            "The browser rendered before the kiosk locked",
+            mountedWebViews().isEmpty(),
+        )
+        activityController.pause().stop().start().resume().visible()
+        awaitCondition { mountedWebViews().size == 1 }
+        assertEquals("about:blank", shadowOf(webView()).lastLoadedUrl)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class],
+    )
+    fun android6LockedDocumentIsImportedOnceByTheVisibleKiosk() {
+        val uri = Uri.parse("content://test.import/plan.txt")
+        val text = "Shared during the Android 6 lock redirect"
+        val reads = AtomicInteger()
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            reads.incrementAndGet()
+            ByteArrayInputStream(text.toByteArray())
+        }
+        UserSettings(activity).lockOnLaunch = true
+        activityController.pause().stop().destroy()
+        val release = CountDownLatch(1)
+        try {
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(15, TimeUnit.SECONDS))
+                Bundle()
+            }
+            val launch = Intent(Intent.ACTION_VIEW, uri)
+            activityController =
+                Robolectric.buildActivity(MainActivity::class.java, launch).create()
+            attachRestoredActivity()
+            activityController.start().resume().visible()
+            frames()
+            assertFalse(activity.launchLockReady)
+            assertEquals(0, reads.get())
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+        }
+
+        awaitCondition { shadowOf(activity).peekNextStartedActivity() != null }
+        val redirect = shadowOf(activity).nextStartedActivity
+        assertEquals(0, reads.get())
+        activityController.pause().stop().destroy()
+        activityController =
+            Robolectric.buildActivity(Android6KioskActivity::class.java, redirect)
+                .create()
+        attachRestoredActivity()
+        activityController.start().resume().visible()
+        awaitCondition { mountedWebViews().size == 1 }
+        val link = Uri.parse(shadowOf(webView()).lastLoadedUrl)
+        assertEquals(text, link.resolveLocalFileLink(activity)?.readText())
+        assertEquals(1, reads.get())
+        activity.stopLockTask()
+    }
 
     @Test
     fun newerLinkSupersedesPendingAttachment() {

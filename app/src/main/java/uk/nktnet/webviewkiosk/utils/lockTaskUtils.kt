@@ -220,7 +220,11 @@ fun launchAndroid6KioskTask(
             putExtra(Constants.INTENT_HOME_LAUNCH, fromHome)
             putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, lockRequested)
         }
-    activity.startActivity(launchIntent)
+    if (lockRequested && activity is MainActivity) {
+        activity.startAndroid6LockTask(launchIntent)
+    } else {
+        activity.startActivity(launchIntent)
+    }
 
     // Only the HOME routing task belongs outside Recents. After splitting HOME
     // from LAUNCHER, excluding MainActivity's task would make ordinary app

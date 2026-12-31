@@ -1,6 +1,8 @@
 package uk.nktnet.webviewkiosk
 
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -137,7 +139,8 @@ open class MainActivity : AppCompatActivity() {
     // The browser and HOME tasks can both be waiting for a WebView. A link
     // belongs to the activity that received it, just like an attachment.
     private var pendingUrl: String? = null
-    private var pendingAndroid6HomeRedirect = false
+    private var pendingAndroid6HomeRedirect by mutableStateOf(false)
+    private var android6KioskStarting by mutableStateOf(false)
     private var pendingAndroid6LockRequest by mutableStateOf(false)
     // Keep the WebView gated until the first resumed host has a current policy.
     // Once cleared, a refresh or focus change must not replay the launch request.
@@ -449,8 +452,20 @@ open class MainActivity : AppCompatActivity() {
             // A pending HOME can replace a link or attachment. Wait before
             // starting either, but keep an already open WebView mounted.
             val awaitingHome = pendingWebViewLaunch && deferredHomeNavigation
+            // The Android 6 router can still draw frames after startActivity.
+            // Let the private task perform the first load and history reset.
+            val awaitingRedirect =
+                android6KioskStarting ||
+                    pendingAndroid6HomeRedirect ||
+                    (Build.VERSION.SDK_INT == Build.VERSION_CODES.M &&
+                        javaClass == MainActivity::class.java &&
+                        !launchLockReady)
             val webViewReady =
-                providerReady && historyReady && launchLockReady && !awaitingHome
+                providerReady &&
+                    historyReady &&
+                    launchLockReady &&
+                    !awaitingHome &&
+                    !awaitingRedirect
             val ownerIssue =
                 when {
                     launchLockReady -> null
@@ -629,7 +644,10 @@ open class MainActivity : AppCompatActivity() {
                     color = MaterialTheme.colorScheme.background,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    val upload = uploadingFileUri.takeUnless { awaitingHome }
+                    // Only the task that receives the launch should import its file.
+                    val upload = uploadingFileUri.takeUnless {
+                        awaitingHome || awaitingRedirect
+                    }
                     upload?.let { uri ->
                         UploadFileProgress(
                             context = this@MainActivity,
@@ -822,6 +840,44 @@ open class MainActivity : AppCompatActivity() {
         openContent(IntentResult(url = link))
     }
 
+    // Only the private Android 6 task can receive a lock redirect. Transfer
+    // the accepted content, never the original caller's intent or extras.
+    internal fun startAndroid6LockTask(redirect: Intent) {
+        pendingUrl?.let { redirect.putExtra(DEFERRED_LINK, it) }
+        uploadingFileUri?.let { uri ->
+            redirect.putExtra(PENDING_ATTACHMENT, uri)
+            if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+                redirect.clipData = ClipData.newRawUri(null, uri)
+                redirect.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        startActivity(redirect)
+        android6KioskStarting = !launchLockReady
+        // A failed start can be retried. Only retire the launch once Android
+        // accepts it, including its one-time reset-on-launch decision.
+        pendingUrl = null
+        uploadingFileUri = null
+        pendingWebViewLaunch = false
+    }
+
+    private fun launchContent(intent: Intent): IntentResult {
+        if (this !is Android6KioskActivity || intent.action != Intent.ACTION_MAIN) {
+            return handleMainIntent(intent)
+        }
+        val content =
+            IntentResult(
+                url = intent.getStringExtra(DEFERRED_LINK),
+                uploadUri =
+                    intent.getParcelableExtraSafely(
+                        PENDING_ATTACHMENT,
+                        Uri::class.java,
+                    ),
+            )
+        intent.removeExtra(DEFERRED_LINK)
+        intent.removeExtra(PENDING_ATTACHMENT)
+        return content
+    }
+
     private fun openContent(content: IntentResult): Boolean {
         if (content.url.isNullOrEmpty() && content.uploadUri == null) {
             return false
@@ -1009,6 +1065,8 @@ open class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         backButtonService.onBackPressedCallback.isEnabled = true
+        // Returning after an unlock must not repeat the redirect.
+        android6KioskStarting = false
         resumedSession = Any()
         // Focus can arrive before resume. A second singleTask intent can also
         // retain focus through pause/resume without another callback.
@@ -1044,6 +1102,8 @@ open class MainActivity : AppCompatActivity() {
             if (pendingAndroid6HomeRedirect) {
                 pendingAndroid6HomeRedirect = false
                 launchAndroid6KioskTask(this, fromHome = true)
+                android6KioskStarting = true
+                pendingWebViewLaunch = false
                 return
             }
         }
@@ -1304,7 +1364,7 @@ open class MainActivity : AppCompatActivity() {
             !intent.getBooleanExtraSafely(
                 Constants.INTENT_NAVIGATE_TO_WEBVIEW_SCREEN,
                 false,
-            ) && openContent(handleMainIntent(intent))
+            ) && openContent(launchContent(intent))
         ) {
             pendingAndroid6HomeRedirect = false
         }
@@ -1359,7 +1419,7 @@ open class MainActivity : AppCompatActivity() {
                 ManagedRestrictions.get(applicationContext).requestRefresh()
                 resolveDeferredHomeNavigation()
             }
-        } else if (openContent(handleMainIntent(intent))) {
+        } else if (openContent(launchContent(intent))) {
             openWebViewIfReady()
         }
     }
