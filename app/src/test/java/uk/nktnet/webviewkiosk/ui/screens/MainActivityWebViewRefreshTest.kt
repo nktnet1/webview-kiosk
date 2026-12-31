@@ -2277,6 +2277,16 @@ class MainActivityWebViewRefreshTest {
 
     @Test
     fun androidHomeClearsHistoryOnlyWhenClearHistoryOnHomeIsEnabled() {
+        checkAndroidHomeHistory(holdRefresh = false)
+    }
+
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    @Test
+    fun resumedAndroidHomeWaitsForPolicyBeforeChangingPageOrHistory() {
+        checkAndroidHomeHistory(holdRefresh = true)
+    }
+
+    private fun checkAndroidHomeHistory(holdRefresh: Boolean) {
         val settings = UserSettings(activity)
         val history = SystemSettings(activity)
         val pages =
@@ -2292,20 +2302,55 @@ class MainActivityWebViewRefreshTest {
             history.historyIndex = pages.lastIndex
             val before = webView()
 
-            activityController.newIntent(home)
-            frames()
+            if (holdRefresh) {
+                whileHomePolicyIsPending(home) {
+                    assertSame(before, webView())
+                    assertEquals(pages, history.historyStack)
+                    assertEquals(pages.lastIndex, history.historyIndex)
+                }
+            } else {
+                activityController.newIntent(home)
+            }
+
+            // Compose frames can finish before the HOME policy read returns.
+            // Wait for the replacement to mount even when no read is held.
+            awaitCondition {
+                val mounted = mountedWebViews().singleOrNull()
+                mounted != null && mounted !== before
+            }
 
             val after = webView()
             assertNotSame(before, after)
             assertEquals(settings.homeUrl, shadowOf(after).lastLoadedUrl)
-            assertEquals(
+            val expectedHistory =
                 if (clearOnHome) {
                     emptyList()
                 } else {
                     pages
-                },
-                history.historyStack,
-            )
+                }
+            assertEquals(expectedHistory, history.historyStack)
+            assertEquals(expectedHistory.lastIndex, history.historyIndex)
+        }
+    }
+
+    private fun whileHomePolicyIsPending(home: Intent, checkPending: () -> Unit) {
+        val store = ManagedRestrictions.get(activity)
+        awaitCondition { store.isCurrent }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            activityController.newIntent(home)
+            awaitCondition { entered.count == 0L }
+            assertFalse(store.isCurrent)
+            checkPending()
+        } finally {
+            BlockingRestrictionsShadow.onRead = null
+            release.countDown()
         }
     }
 

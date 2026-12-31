@@ -9,6 +9,7 @@ APP = ROOT / "app"
 MAIN = APP / "src/main"
 SMOKE = APP / "src/smokeRelease"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
+TOOLS = "{http://schemas.android.com/tools}"
 
 
 def resource_value(path, tag, name):
@@ -17,6 +18,18 @@ def resource_value(path, tag, name):
 
 
 class SmokeVariantIdentityTest(unittest.TestCase):
+    def test_shared_manifest_handles_both_dhizuku_permission_merges(self):
+        manifest = ET.parse(MAIN / "AndroidManifest.xml").getroot()
+        for permission in ("BUGREPORT", "SECURITY_LOG"):
+            with self.subTest(permission=permission):
+                name = f"com.rosan.dhizuku.permission.{permission}"
+                rule = manifest.find(f"uses-permission[@{ANDROID}name='{name}']")
+                self.assertIsNotNone(rule)
+                # The app merge removes these permissions. The host test merge
+                # repeats the removal when the declarations are already gone.
+                self.assertEqual("remove", rule.get(TOOLS + "node"))
+                self.assertEqual("true", rule.get(TOOLS + "ignore_warning"))
+
     def test_smoke_has_separate_package_without_changing_production(self):
         gradle = (APP / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn('applicationId = "uk.nktnet.webviewkiosk"', gradle)

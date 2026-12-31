@@ -315,11 +315,8 @@ internal class HomeAssistantMqttSession(
                 return
             }
             try {
-                val snapshot = readStatus(context)
-                if (active()) {
-                    status = snapshot
-                    publishState(snapshot)
-                }
+                val approved = restrictions.captureConfigurationApproval()
+                publishState(readStatus(context), approved)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -332,16 +329,20 @@ internal class HomeAssistantMqttSession(
         if (discovery == null || !active()) {
             return
         }
+        val approved = restrictions.captureConfigurationApproval()
         scope.launch(Dispatchers.Main) {
             if (event is OutboundApplicationRestrictionsChangedEvent) {
-                refreshSettings()
+                refreshSettings(approved)
                 return@launch
             }
-            stateUpdates.withLock { applyStateEvent(event) }
+            stateUpdates.withLock { applyStateEvent(event, approved) }
         }
     }
 
-    private suspend fun applyStateEvent(event: OutboundEventMessage) {
+    private suspend fun applyStateEvent(
+        event: OutboundEventMessage,
+        approved: () -> Boolean,
+    ) {
         if (!active()) {
             return
         }
@@ -381,17 +382,31 @@ internal class HomeAssistantMqttSession(
                     )
                 else -> return
             }
-        status = next
-        publishState(next)
+        publishState(next, approved)
     }
 
-    private fun publishState(snapshot: WebviewKioskStatus) {
-        discovery?.let { publish(it.stateTopic, BaseJson.encodeToString(snapshot)) }
-    }
-
-    private fun refreshSettings() {
+    // Resume can start a refresh after dispatch to main or during a history read.
+    // Keep the update in its original position until the policy check finishes.
+    // A rejected snapshot must not feed a later event through the status cache.
+    private suspend fun publishState(
+        snapshot: WebviewKioskStatus,
+        approved: () -> Boolean,
+    ) {
         val ha = discovery ?: return
-        if (!active()) {
+        val payload = BaseJson.encodeToString(snapshot)
+        if (
+            restrictions.awaitApproval { active() && approved() } &&
+                publish(ha.stateTopic, payload) != null
+        ) {
+            status = snapshot
+        }
+    }
+
+    private suspend fun refreshSettings(
+        approved: () -> Boolean = restrictions.captureConfigurationApproval(),
+    ) {
+        val ha = discovery ?: return
+        if (!restrictions.awaitApproval { active() && approved() }) {
             return
         }
         runCatching {
@@ -432,6 +447,7 @@ internal class HomeAssistantMqttSession(
         if (!active()) {
             return true
         }
+        val approved = restrictions.captureConfigurationApproval()
         val encoded =
             OutboundResponseJsonParser.encodeToJsonElement<OutboundResponseMessage>(
                     response,
@@ -461,16 +477,11 @@ internal class HomeAssistantMqttSession(
         )
         if (response is OutboundStatusResponse) {
             scope.launch(Dispatchers.Main) {
-                stateUpdates.withLock {
-                    if (active()) {
-                        status = response.data
-                        publishState(response.data)
-                    }
-                }
+                stateUpdates.withLock { publishState(response.data, approved) }
             }
         }
         if (response is OutboundSettingsResponse) {
-            scope.launch(Dispatchers.Main) { refreshSettings() }
+            scope.launch(Dispatchers.Main) { refreshSettings(approved) }
         }
         return true
     }

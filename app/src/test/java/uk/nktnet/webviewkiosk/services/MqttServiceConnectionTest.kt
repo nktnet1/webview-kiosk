@@ -39,6 +39,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -75,6 +76,7 @@ import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.publishRestrictions
+import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsRequest
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundStatusRequest
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundScreenOffEvent
@@ -1499,6 +1501,176 @@ class MqttServiceConnectionTest {
     }
 
     @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun homeAssistantUrlEventSurvivesRefreshBeforeMainDispatch() {
+        checkHomeAssistantRefresh { connection, ha ->
+            val url = "https://example.com/queued-event"
+            MqttManager.publishUrlChangedEvent(url)
+            awaitEventWithoutMain(connection, url)
+            ha.stateTopic to url
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun homeAssistantManagedSettingsEventSurvivesRefreshBeforeMainDispatch() {
+        checkHomeAssistantRefresh { connection, ha ->
+            MqttManager.publishApplicationRestrictionsChangedEvent()
+            awaitEventWithoutMain(connection, "application_restrictions_changed")
+            ha.settingsStateTopic to "device.brightness"
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun homeAssistantStatusReplySurvivesRefreshBeforeMainDispatch() {
+        checkHomeAssistantRefresh { _, ha ->
+            val url = "https://example.com/queued-response"
+            MqttManager.publishStatusResponse(
+                InboundStatusRequest(responseTopic = ha.responseTopic("get_status")),
+                getStatus(context).copy(currentUrl = url),
+            )
+            ha.stateTopic to url
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun homeAssistantSettingsReplySurvivesRefreshBeforeMainDispatch() {
+        checkHomeAssistantRefresh { _, ha ->
+            MqttManager.publishSettingsResponse(
+                InboundSettingsRequest(
+                    responseTopic = ha.responseTopic("get_settings"),
+                ),
+                JsonObject(emptyMap()),
+            )
+            ha.settingsStateTopic to "device.brightness"
+        }
+    }
+
+    // The ordinary MQTT publication follows the handoff to Home Assistant.
+    // Keep main paused until the broker sees it so the refresh lands in that gap.
+    private suspend fun awaitEventWithoutMain(
+        connection: LoopbackMqttBroker.Connection,
+        marker: String,
+    ) {
+        withTimeout(5.seconds) {
+            while (
+                connection.publications.none {
+                    it.topic == "test/events" && marker in it.payload
+                }
+            ) {
+                broker.assertHealthy()
+                delay(1.milliseconds)
+            }
+        }
+    }
+
+    private fun checkHomeAssistantRefresh(
+        queue:
+            suspend (LoopbackMqttBroker.Connection, HomeAssistantDiscovery) -> Pair<
+                    String,
+                    String,
+                >,
+    ) {
+        settings.mqttHomeAssistantEnabled = true
+        val connection = connect()
+        val ha = homeAssistant()
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        connection.publications.clear()
+        val [topic, marker] = runBlocking { queue(connection, ha) }
+        withHeldRestrictions(Bundle()) {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(connection.publications.any { it.topic == topic })
+        }
+        val publication =
+            awaitPublication(connection, topic) { marker in it.payload }
+        assertTrue(publication.retain)
+        assertEquals(1, connection.publications.count { it.topic == topic })
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun homeAssistantRejectedUrlCannotResurfaceInTheNextState() {
+        settings.mqttHomeAssistantEnabled = true
+        val connection = connect()
+        val ha = homeAssistant()
+        awaitPublication(connection, ha.availabilityTopic, "online")
+        connection.publications.clear()
+        val url = "https://example.com/old-policy"
+        MqttManager.publishUrlChangedEvent(url)
+        runBlocking { awaitEventWithoutMain(connection, url) }
+        withHeldRestrictions(Bundle().apply { putInt("device.brightness", 19) }) {
+            release ->
+            shadowOf(Looper.getMainLooper()).idle()
+            release.countDown()
+            runBlocking { ManagedRestrictions.get(context).awaitCurrent() }
+        }
+        MqttManager.publishScreenOffEvent()
+        awaitPublication(connection, ha.stateTopic) {
+            !JSONObject(it.payload).getBoolean("isDeviceInteractive")
+        }
+        assertFalse(
+            connection.publications.any {
+                it.topic == ha.stateTopic && url in it.payload
+            },
+        )
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun homeAssistantAnnouncementWaitsForStateAcrossRefreshDuringHistoryRead() {
+        val connection = connect()
+        val config =
+            (field("config").get(MqttManager) as MqttConfig).copy(
+                homeAssistantEnabled = true,
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val reading = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<WebviewKioskStatus>()
+        val session =
+            HomeAssistantMqttSession(
+                context,
+                field("client").get(MqttManager) as Mqtt5AsyncClient,
+                config,
+                scope,
+                isActive = MqttManager::isConnected,
+                log = { _, _ -> },
+                readStatus = {
+                    reading.complete(Unit)
+                    gate.await()
+                },
+            )
+        try {
+            val ha = requireNotNull(session.discovery)
+            val initial = runBlocking { getStatus(context) }
+            session.start()
+            awaitCondition { reading.isCompleted }
+            withHeldRestrictions(Bundle()) {
+                gate.complete(initial)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(
+                    connection.publications.any { it.topic == ha.stateTopic },
+                )
+            }
+            awaitPublication(connection, ha.availabilityTopic, "online")
+            assertEquals(
+                listOf(ha.stateTopic, ha.settingsStateTopic, ha.availabilityTopic),
+                connection.publications
+                    .map { it.topic }
+                    .filter {
+                        it == ha.stateTopic ||
+                            it == ha.settingsStateTopic ||
+                            it == ha.availabilityTopic
+                    },
+            )
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun homeAssistantEventsDuringStatusInitialisationPreserveEarlierUpdates() {
         // Use the connected client without starting a second discovery chain.
         val connection = connect()
@@ -1563,6 +1735,16 @@ class MqttServiceConnectionTest {
 
     @Test
     fun newerStatusResponseWinsWhenAnEarlierUrlEventWaitsForHistory() {
+        checkQueuedStateOrder(refresh = false)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun homeAssistantRetainsEventAndReplyOrderAcrossRefreshDuringHistoryRead() {
+        checkQueuedStateOrder(refresh = true)
+    }
+
+    private fun checkQueuedStateOrder(refresh: Boolean) {
         val connection = connect()
         val config =
             (field("config").get(MqttManager) as MqttConfig).copy(
@@ -1610,7 +1792,17 @@ class MqttServiceConnectionTest {
             )
             awaitPublication(connection, topic)
             shadowOf(Looper.getMainLooper()).idle()
-            gate.complete(initial)
+            if (refresh) {
+                withHeldRestrictions(Bundle()) {
+                    gate.complete(initial)
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertFalse(
+                        connection.publications.any { it.topic == ha.stateTopic },
+                    )
+                }
+            } else {
+                gate.complete(initial)
+            }
 
             awaitCondition {
                 connection.publications.count { it.topic == ha.stateTopic } == 2
