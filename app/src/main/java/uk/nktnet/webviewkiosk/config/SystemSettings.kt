@@ -87,15 +87,22 @@ class SystemSettings(val context: Context) {
             }
         }
         set(value) {
-            store.edit {
-                if (value == null) {
-                    it.remove(UNIFIEDPUSH_ENDPOINT)
-                } else {
-                    it[UNIFIEDPUSH_ENDPOINT] =
-                        Json.encodeToString(UnifiedPushEndpoint.serializer(), value)
-                }
-            }
+            store.edit { it.setEndpoint(value) }
         }
+
+    private fun MutablePreferences.setEndpoint(value: UnifiedPushEndpoint?) {
+        if (value == null) {
+            remove(UNIFIEDPUSH_ENDPOINT)
+        } else {
+            this[UNIFIEDPUSH_ENDPOINT] =
+                Json.encodeToString(UnifiedPushEndpoint.serializer(), value)
+        }
+    }
+
+    internal suspend fun saveEndpoint(
+        endpoint: UnifiedPushEndpoint?,
+        approved: () -> Boolean,
+    ): Boolean = store.commit(approved) { it.setEndpoint(endpoint) }
 
     var urlBeforeNavigation by mutableStateOf("")
     var urlBeingHandled by mutableStateOf("")

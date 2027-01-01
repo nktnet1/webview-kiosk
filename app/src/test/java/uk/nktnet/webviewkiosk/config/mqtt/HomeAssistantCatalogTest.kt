@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.config.mqtt
 import android.content.RestrictionEntry
 import android.os.Build
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -218,7 +219,7 @@ class HomeAssistantCatalogTest {
     }
 
     @Test
-    fun numberBoundsMatchTheEffectiveSettingsImportBounds() {
+    fun numberBoundsMatchTheEffectiveSettingsImportBounds() = runBlocking {
         val settings = UserSettings(context)
         HomeAssistantSetting.load(context)
             .filter { it.type == RestrictionEntry.TYPE_INTEGER }

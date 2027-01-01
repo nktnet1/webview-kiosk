@@ -2,13 +2,16 @@ package uk.nktnet.webviewkiosk.config
 
 import android.content.Context
 import android.os.Build
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -162,7 +165,7 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun importPublishesOneCompleteEditAndDetachesObservers() {
+    fun importPublishesOneCompleteEditAndDetachesObservers() = runBlocking {
         val settings = UserSettings(app)
         val observed = mutableListOf<Pair<String, Boolean>>()
         val json =
@@ -188,36 +191,166 @@ class SettingsStoreTest {
         )
     }
 
-    @Test
-    fun failedWritesRevertOnlyWhenNoNewerEditIsPending() = runBlocking {
+    private class DelayedStore : DataStore<Preferences> {
+        override val data = MutableStateFlow(emptyPreferences())
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val file =
-            object : DataStore<Preferences> {
-                override val data = MutableStateFlow(emptyPreferences())
-                var fail = true
+        var failure: Exception? = null
+        var updates = 0
 
-                override suspend fun updateData(
-                    transform: suspend (t: Preferences) -> Preferences,
-                ): Preferences {
-                    if (fail) {
-                        started.complete(Unit)
-                        release.await()
-                        fail = false
-                        throw IOException("write failed")
-                    }
-                    data.value = transform(data.value)
-                    return data.value
-                }
+        override suspend fun updateData(
+            transform: suspend (t: Preferences) -> Preferences,
+        ): Preferences {
+            updates++
+            started.complete(Unit)
+            release.await()
+            failure?.let {
+                failure = null
+                throw it
             }
+            data.value = transform(data.value)
+            return data.value
+        }
+    }
+
+    @Test
+    fun damagedSettingsAreReportedWithoutOpeningTheKioskOrErasingData() =
+        runBlocking {
+            ManagedRestrictions.closeForTest(app)
+            SettingsStores.closeForTest(app)
+            val file = app.preferencesDataStoreFile(UserSettingsKeys.PREFS_NAME)
+            file.parentFile!!.mkdirs()
+            val invalid = byteArrayOf(0x0a, 0x10, 0x01)
+            file.writeBytes(invalid)
+            val stores = SettingsStores.get(app)
+            val result = runCatching { stores.load() }
+            assertTrue(result.exceptionOrNull() is CorruptionException)
+            assertEquals(
+                SettingsStores.LoadFailure.CORRUPT,
+                stores.loadFailure.value,
+            )
+            assertTrue(runCatching { stores.user.snapshot }.isFailure)
+            assertTrue(file.readBytes().contentEquals(invalid))
+        }
+
+    @Test
+    fun failedImportIsNeverVisibleAndDoesNotUndoLaterEdits() = runBlocking {
+        val file = DelayedStore()
+        val store = SettingsStore(file, this)
+        store.load()
+        val settings = UserSettings(app, store)
+        val key = UserSettingsKeys.WebContent.HOME_URL
+        val original = settings.homeUrl
+        var notifications = 0
+        val json = JSONObject().put(key, "imported").toString()
+        settings
+            .observeChanges(stringPreferencesKey(key)) { notifications++ }
+            .use {
+                file.failure = IOException("out of space")
+                val result = async { runCatching { settings.importJson(json) } }
+                file.started.await()
+                assertEquals(original, settings.homeUrl)
+                settings.lockOnLaunch = true
+                file.release.complete(Unit)
+                assertTrue(result.await().exceptionOrNull() is IOException)
+                store.awaitWrites()
+                assertEquals(0, notifications)
+                assertEquals(original, settings.homeUrl)
+                assertTrue(settings.lockOnLaunch)
+                assertEquals(store.snapshot, file.data.value)
+                assertTrue(settings.importJson(json))
+                assertEquals("imported", settings.homeUrl)
+                assertEquals(1, notifications)
+            }
+    }
+
+    @Test
+    fun overlappingImportHonoursLaterLocalChoicesAndRechecksQueuedApproval() =
+        runBlocking {
+            val file = DelayedStore()
+            val store = SettingsStore(file, this)
+            store.load()
+            val settings = UserSettings(app, store)
+            settings.homeUrl = "local"
+            val json =
+                JSONObject()
+                    .put(UserSettingsKeys.WebContent.HOME_URL, "remote")
+                    .put(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, true)
+            val first =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    settings.importJson(json.toString())
+                }
+            file.started.await()
+            assertFalse(settings.lockOnLaunch)
+            var approved = true
+            val second =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    settings.importJson(json.toString()) { approved }
+                }
+            approved = false
+            // Re-selecting the visible value is still an edit to the pending import.
+            settings.homeUrl = "local"
+            settings.brightness = 65
+            file.release.complete(Unit)
+            assertTrue(first.await())
+            assertFalse(second.await())
+            store.awaitWrites()
+            assertEquals("local", settings.homeUrl)
+            assertEquals(65, settings.brightness)
+            assertTrue(settings.lockOnLaunch)
+            assertEquals(store.snapshot, file.data.value)
+        }
+
+    @Test
+    fun partialImportWritesOnlySuppliedKeysAndSkipsUnchangedValues() = runBlocking {
+        val file = DelayedStore()
+        file.release.complete(Unit)
+        val store = SettingsStore(file, this)
+        store.load()
+        val settings = UserSettings(app, store)
+        val json =
+            JSONObject()
+                .put(UserSettingsKeys.WebContent.HOME_URL, "example")
+                .put(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, true)
+                .toString()
+        assertTrue(settings.importJson("{}"))
+        assertEquals(0, file.updates)
+        assertTrue(settings.importJson(json))
+        assertTrue(settings.importJson(json))
+        assertEquals(1, file.updates)
+        assertEquals(2, file.data.value.asMap().size)
+    }
+
+    @Test
+    fun aBurstWhileStorageIsBusySavesOnlyTheFirstAndLastSnapshot() = runBlocking {
+        val file = DelayedStore()
+        val store = SettingsStore(file, this)
+        store.load()
+        val settings = UserSettings(app, store)
+        settings.brightness = 0
+        file.started.await()
+        for (value in 1..100) {
+            settings.brightness = value
+            assertEquals(value, settings.brightness)
+        }
+        file.release.complete(Unit)
+        store.awaitWrites()
+        assertEquals(2, file.updates)
+        assertEquals(store.snapshot, file.data.value)
+    }
+
+    @Test
+    fun failedWritesRevertOnlyWhenNoNewerEditIsPending() = runBlocking {
+        val file = DelayedStore()
+        file.failure = IOException("write failed")
         val store = SettingsStore(file, this)
         store.load()
         val settings = UserSettings(app, store = store)
         settings.homeUrl = "one"
-        started.await()
+        file.started.await()
         settings.homeUrl = "two"
         settings.lockOnLaunch = true
-        release.complete(Unit)
+        file.release.complete(Unit)
         store.awaitWrites()
         assertEquals(
             "two",
@@ -225,10 +358,12 @@ class SettingsStoreTest {
                     stringPreferencesKey(UserSettingsKeys.WebContent.HOME_URL)],
         )
         assertTrue(settings.lockOnLaunch)
-        file.fail = true
+        assertEquals(0L, store.rollbacks.value)
+        file.failure = IllegalStateException("storage unavailable")
         settings.homeUrl = "three"
         store.awaitWrites()
         assertEquals("two", settings.homeUrl)
+        assertEquals(1L, store.rollbacks.value)
         settings.homeUrl = "four"
         store.awaitWrites()
         assertEquals(

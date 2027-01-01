@@ -12,8 +12,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import java.io.IOException
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -51,8 +53,10 @@ private constructor(
     val context: Context,
     private val resolveVariables: Boolean,
     private val store: SettingsStore,
-    private val draft: MutablePreferences? = null,
+    private val draft: ImportDraft? = null,
 ) {
+    private class ImportDraft(val source: JSONObject, val values: MutablePreferences)
+
     constructor(
         context: Context,
         resolveVariables: Boolean = true,
@@ -107,18 +111,23 @@ private constructor(
                     if (policy.containsKey(key.name)) {
                         managed(policy)
                     } else {
-                        (draft ?: store.snapshot).valueOrNull(key)
+                        (draft?.values ?: store.snapshot).valueOrNull(key)
                     },
                 )
             }
 
             override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+                // A partial import must not materialize unrelated defaults or
+                // normalize values that the sender never supplied.
+                if (draft != null && !draft.source.has(key.name)) {
+                    return
+                }
                 if (isRestricted(key.name)) {
                     return
                 }
                 val encoded = encode(value)
                 if (draft != null) {
-                    draft[key] = encoded
+                    draft.values[key] = encoded
                 } else {
                     store.edit { it[key] = encoded }
                 }
@@ -455,7 +464,20 @@ private constructor(
             if (current == previous) {
                 return
             }
-            refreshMutualTlsState()
+            // Invalidate cached decisions immediately, but only discard saved
+            // aliases after the new rule set survives a disk write.
+            val aliases = SystemSettings(context).mutualTlsAliases
+            val revision = aliases.invalidateSelections()
+            val _ = runCatching { WebView.clearClientCertPreferences(null) }
+            store.afterWrites {
+                if (mutualTlsPref == current) {
+                    aliases.enqueueRetain(activeSiteKeys(), revision)
+                } else if (aliases.isCurrent(revision)) {
+                    // Discard decisions made using the rolled-back rules.
+                    aliases.invalidateSelections()
+                    val _ = runCatching { WebView.clearClientCertPreferences(null) }
+                }
+            }
         }
 
     var sslErrorMode by
@@ -1102,10 +1124,11 @@ private constructor(
             true,
         )
 
+    private fun activeSiteKeys() =
+        parseMutualTlsRules(mutualTls)?.map { it.siteKey }?.toSet() ?: emptySet()
+
     fun refreshMutualTlsState() {
-        val activeSiteKeys =
-            parseMutualTlsRules(mutualTls)?.map { it.siteKey }?.toSet() ?: emptySet()
-        SystemSettings(context).mutualTlsAliases.enqueueRetain(activeSiteKeys)
+        SystemSettings(context).mutualTlsAliases.enqueueRetain(activeSiteKeys())
         val _ = runCatching { WebView.clearClientCertPreferences(null) }
     }
 
@@ -1669,19 +1692,39 @@ private constructor(
             }
     }
 
-    fun importJson(jsonStr: String): Boolean {
-        return try {
-            val json = JSONObject(jsonStr)
-            val previous = mutualTls
-            store.edit { applyImport(json, it) }
-            if (mutualTls != previous) {
-                refreshMutualTlsState()
+    suspend fun importJson(
+        jsonStr: String,
+        approved: (() -> Boolean)? = null,
+    ): Boolean {
+        var changedRules: String? = null
+        val saved =
+            try {
+                val json = JSONObject(jsonStr)
+                val key = stringPreferencesKey(UserSettingsKeys.WebEngine.MUTUAL_TLS)
+                val applySettings: (MutablePreferences) -> Unit = { values ->
+                    val previous = values.valueOrNull(key)
+                    applyImport(json, values)
+                    changedRules = values.valueOrNull(key)?.takeIf { it != previous }
+                }
+                if (approved == null) {
+                    store.commit(update = applySettings)
+                } else {
+                    restrictions.withPolicyApproval(approved) { allowed ->
+                        store.commit(allowed, applySettings)
+                    } == true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(javaClass.simpleName, "Failed to import JSON", e)
+                return false
             }
-            true
-        } catch (e: Exception) {
-            Log.e(javaClass.simpleName, "Failed to import JSON", e)
-            false
+        if (saved && changedRules != null && mutualTls == changedRules) {
+            refreshMutualTlsState()
         }
+        return saved
     }
 
     // Parse into a single draft. Observers never see a partially imported
@@ -1692,7 +1735,7 @@ private constructor(
                 context,
                 resolveVariables = false,
                 store = store,
-                draft = values,
+                draft = ImportDraft(json, values),
             ),
         ) {
             homeUrl = json.optString(UserSettingsKeys.WebContent.HOME_URL, homeUrl)
@@ -2537,13 +2580,17 @@ private constructor(
         )
     }
 
-    fun importBase64(base64: String): Boolean {
-        return try {
-            val decoded = String(Base64.decode(base64, Base64.NO_WRAP))
-            importJson(decoded)
-        } catch (e: Exception) {
-            Log.e(javaClass.simpleName, "Failed to import base64", e)
-            false
-        }
+    suspend fun importBase64(
+        base64: String,
+        approved: (() -> Boolean)? = null,
+    ): Boolean {
+        val decoded =
+            try {
+                String(Base64.decode(base64, Base64.NO_WRAP), Charsets.UTF_8)
+            } catch (e: IllegalArgumentException) {
+                Log.e(javaClass.simpleName, "Failed to import base64", e)
+                return false
+            }
+        return importJson(decoded, approved)
     }
 }

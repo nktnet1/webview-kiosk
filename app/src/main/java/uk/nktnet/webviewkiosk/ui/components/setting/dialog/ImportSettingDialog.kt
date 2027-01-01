@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,51 +106,80 @@ fun ImportSettingsDialog(
     var selectedTab by remember { mutableStateOf(ImportTab.Base64) }
     val tabs = ImportTab.entries.toTypedArray()
     val pendingRequest = remember { mutableStateOf<Any?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val enabled = pendingRequest.value == null && !saving
     val promptTitle = stringResource(R.string.ui_authentication_required)
     val promptDescription =
         stringResource(R.string.ui_please_reauthenticate_to_import_settings)
 
     fun dismiss() {
+        if (saving) {
+            return
+        }
         AuthenticationManager.cancelReauthentication(pendingRequest.value)
         pendingRequest.value = null
         onDismiss()
     }
 
-    fun applyImport(text: String, tab: ImportTab) {
-        if (!AuthenticationManager.canSaveSettings(userSettings)) {
-            return
-        }
-        val success =
-            if (tab == ImportTab.Base64) {
-                userSettings.importBase64(text)
-            } else {
-                userSettings.importJson(text)
-            }
-        if (success) {
-            activityScope.launch { updateDeviceSettings(context) }
-            ToastManager.show(
-                context,
-                context.getString(R.string.ui_imported_settings_successfully),
-            )
-            dismiss()
-        } else {
-            importError = true
-            ToastManager.show(
-                context,
-                context.getString(
-                    if (tab == ImportTab.Base64) {
-                        R.string
-                            .ui_failed_to_import_base64_you_may_need_to_switch_tabs
-                    } else {
-                        R.string.ui_failed_to_import_json_you_may_need_to_switch_tabs
-                    },
-                ),
-            )
-        }
-    }
-
     fun showVerificationError(message: Int) {
         ToastManager.show(context, context.getString(message))
+    }
+
+    fun applyImport(text: String, tab: ImportTab) {
+        if (saving) {
+            return
+        }
+        val approved =
+            AuthenticationManager.captureSettingsWriteApproval(userSettings)
+                ?: return
+        saving = true
+        activityScope.launch {
+            val success =
+                try {
+                    if (tab == ImportTab.Base64) {
+                        userSettings.importBase64(text, approved)
+                    } else {
+                        userSettings.importJson(text, approved)
+                    }
+                } catch (e: IOException) {
+                    Log.e(
+                        Constants.APP_SCHEME,
+                        "Could not save imported settings",
+                        e,
+                    )
+                    ToastManager.show(
+                        context,
+                        context.getString(R.string.ui_settings_commit_failed),
+                    )
+                    return@launch
+                } finally {
+                    saving = false
+                }
+            if (success) {
+                ToastManager.show(
+                    context,
+                    context.getString(R.string.ui_imported_settings_successfully),
+                )
+                dismiss()
+                updateDeviceSettings(context)
+            } else if (approved()) {
+                importError = true
+                ToastManager.show(
+                    context,
+                    context.getString(
+                        if (tab == ImportTab.Base64) {
+                            R.string
+                                .ui_failed_to_import_base64_you_may_need_to_switch_tabs
+                        } else {
+                            R.string
+                                .ui_failed_to_import_json_you_may_need_to_switch_tabs
+                        },
+                    ),
+                )
+            } else {
+                showVerificationError(R.string.ui_settings_auth_verification_failed)
+            }
+        }
     }
 
     DisposableEffect(Unit) {
@@ -219,12 +250,16 @@ fun ImportSettingsDialog(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
 
+                if (saving) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+
                 PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
                     tabs.forEach { tab ->
                         Tab(
                             selected = selectedTab == tab,
                             onClick = { selectedTab = tab },
-                            enabled = pendingRequest.value == null,
+                            enabled = enabled,
                             text = { Text(tab.name) },
                             selectedContentColor = MaterialTheme.colorScheme.primary,
                             unselectedContentColor =
@@ -238,7 +273,7 @@ fun ImportSettingsDialog(
                 Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     OutlinedTextField(
                         value = importText,
-                        enabled = pendingRequest.value == null,
+                        enabled = enabled,
                         onValueChange = {
                             importText = it
                             importError = false
@@ -274,7 +309,7 @@ fun ImportSettingsDialog(
                     ) {
                         IconButton(
                             onClick = { importText = "" },
-                            enabled = pendingRequest.value == null,
+                            enabled = enabled,
                         ) {
                             Icon(
                                 painter =
@@ -285,7 +320,7 @@ fun ImportSettingsDialog(
                             )
                         }
                         IconButton(
-                            enabled = pendingRequest.value == null,
+                            enabled = enabled,
                             onClick = submit@{
                                     if (
                                         !AuthenticationManager.canSaveSettings(
@@ -325,7 +360,7 @@ fun ImportSettingsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     TextButton(
-                        enabled = pendingRequest.value == null,
+                        enabled = enabled,
                         onClick = {
                             try {
                                 fileLauncher.launch(
@@ -357,6 +392,7 @@ fun ImportSettingsDialog(
 
                     Row {
                         TextButton(
+                            enabled = !saving,
                             onClick = ::dismiss,
                             colors =
                                 ButtonDefaults.textButtonColors(
@@ -369,7 +405,7 @@ fun ImportSettingsDialog(
                         Spacer(Modifier.width(8.dp))
 
                         TextButton(
-                            enabled = pendingRequest.value == null,
+                            enabled = enabled,
                             onClick = {
                                 // Authenticate the exact snapshot that will be
                                 // applied.

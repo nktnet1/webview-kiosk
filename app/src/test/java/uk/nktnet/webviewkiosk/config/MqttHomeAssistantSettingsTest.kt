@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.config
 import android.content.Context
 import android.content.RestrictionsManager
 import android.os.Bundle
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,13 +40,13 @@ class MqttHomeAssistantSettingsTest {
 
         settings.mqttHomeAssistantEnabled = true
         settings.mqttHomeAssistantDeviceName = "Kitchen"
-        assertTrue(settings.importJson("{}"))
+        assertTrue(runBlocking { settings.importJson("{}") })
         assertTrue(settings.mqttHomeAssistantEnabled)
         assertEquals("Kitchen", settings.mqttHomeAssistantDeviceName)
     }
 
     @Test
-    fun discoverySettingsRoundTripThroughExportAndRemoteImport() {
+    fun discoverySettingsRoundTripThroughExportAndRemoteImport() = runBlocking {
         settings.mqttHomeAssistantEnabled = true
         settings.mqttHomeAssistantDiscoveryPrefix = "custom/discovery"
         settings.mqttHomeAssistantStatusTopic = "custom/ha-status"
@@ -87,13 +88,15 @@ class MqttHomeAssistantSettingsTest {
                 },
             )
 
-        settings.importJson(
-            JSONObject()
-                .put(enabledKey, false)
-                .put(prefixKey, "local")
-                .put(nameKey, "Local")
-                .toString(),
-        )
+        runBlocking {
+            settings.importJson(
+                JSONObject()
+                    .put(enabledKey, false)
+                    .put(prefixKey, "local")
+                    .put(nameKey, "Local")
+                    .toString(),
+            )
+        }
 
         assertTrue(settings.mqttHomeAssistantEnabled)
         assertEquals("managed/discovery", settings.mqttHomeAssistantDiscoveryPrefix)

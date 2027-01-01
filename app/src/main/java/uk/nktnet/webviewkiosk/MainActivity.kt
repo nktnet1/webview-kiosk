@@ -64,6 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
@@ -333,18 +334,23 @@ open class MainActivity : AppCompatActivity() {
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             CircularProgressIndicator()
-                            val loadFailed by
+                            val failure by
                                 SettingsStores.get(applicationContext)
-                                    .loadFailed
+                                    .loadFailure
                                     .collectAsState()
                             Text(
-                                if (loadFailed) {
-                                    stringResource(R.string.ui_settings_load_failed)
-                                } else {
-                                    stringResource(
-                                        R.string.ui_loading_value,
-                                        stringResource(R.string.ui_settings),
-                                    )
+                                when (failure) {
+                                    SettingsStores.LoadFailure.CORRUPT ->
+                                        stringResource(R.string.ui_settings_corrupt)
+                                    SettingsStores.LoadFailure.IO ->
+                                        stringResource(
+                                            R.string.ui_settings_load_failed,
+                                        )
+                                    null ->
+                                        stringResource(
+                                            R.string.ui_loading_value,
+                                            stringResource(R.string.ui_settings),
+                                        )
                                 },
                             )
                         }
@@ -400,6 +406,14 @@ open class MainActivity : AppCompatActivity() {
                 addAction(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
             },
         )
+
+        lifecycleScope.launch {
+            SettingsStores.get(applicationContext).user.rollbacks.drop(1).collect {
+                if (isApplicationEventHost()) {
+                    updateDeviceSettings(this@MainActivity)
+                }
+            }
+        }
 
         restrictionBinding =
             ManagedRestrictions.get(applicationContext).observeChanges {

@@ -6,6 +6,7 @@ import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import androidx.datastore.preferences.preferencesDataStoreFile
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -54,6 +55,7 @@ import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
+import uk.nktnet.webviewkiosk.config.SettingsStores
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -892,6 +894,45 @@ class UnifiedPushManagerTest {
             },
         )
     }
+
+    @Test
+    fun failedRegistrationWriteDoesNotPublishOrReportSuccessAndCanRetry() =
+        runBlocking {
+            SettingsStores.get(context).system.awaitWrites()
+            val file = context.preferencesDataStoreFile(SystemSettings.PREFS_NAME)
+            val backup = file.resolveSibling("saved-endpoint")
+            // Make the atomic replacement fail in this test application's private
+            // directory.
+            check(file.renameTo(backup))
+            try {
+                check(file.mkdir())
+                UnifiedPushManager.handleNewEndpoint(
+                    context,
+                    endpoint(),
+                    currentInstance,
+                )
+                assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
+                assertTrue(
+                    UnifiedPushManager.debugLogHistory.any {
+                        it.tag == "registration save failed"
+                    },
+                )
+                assertFalse(
+                    UnifiedPushManager.debugLogHistory.any {
+                        it.tag == "new endpoint"
+                    },
+                )
+            } finally {
+                check(file.delete())
+                check(backup.renameTo(file))
+            }
+            UnifiedPushManager.handleNewEndpoint(
+                context,
+                endpoint(),
+                currentInstance,
+            )
+            assertEquals(endpoint().url, settings.unifiedpushEndpoint?.url)
+        }
 
     @Test
     fun currentEndpointStoresCredentialsAndTemporaryStatusWhenAllowed() =

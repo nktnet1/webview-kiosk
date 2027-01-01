@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,7 +35,7 @@ class BackgroundMediaPlaybackSettingsTest {
     }
 
     @Test
-    fun defaultsFalseAndPersistsAndRoundTrips() {
+    fun defaultsFalseAndPersistsAndRoundTrips() = runBlocking {
         assertFalse(settings.backgroundMediaPlayback)
         assertFalse(settings.exportJson().getBoolean(key))
         settings.backgroundMediaPlayback = true
@@ -48,7 +49,7 @@ class BackgroundMediaPlaybackSettingsTest {
     }
 
     @Test
-    fun olderImportsPreserveCurrentValue() {
+    fun olderImportsPreserveCurrentValue() = runBlocking {
         assertTrue(settings.importJson("{}"))
         assertFalse(settings.backgroundMediaPlayback)
         settings.backgroundMediaPlayback = true
@@ -57,7 +58,7 @@ class BackgroundMediaPlaybackSettingsTest {
     }
 
     @Test
-    fun managedValuesOverridePreferencesAndCannotBeChangedLocally() {
+    fun managedValuesOverridePreferencesAndCannotBeChangedLocally() = runBlocking {
         settings.backgroundMediaPlayback = true
         shadowOf(restrictions)
             .publishRestrictions(Bundle().apply { putBoolean(key, false) })

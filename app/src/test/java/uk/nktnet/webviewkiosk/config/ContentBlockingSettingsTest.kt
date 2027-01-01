@@ -45,7 +45,7 @@ class ContentBlockingSettingsTest {
     }
 
     @Test
-    fun defaultsToEnabledAndRoundTripsWithoutChangingLegacyImports() {
+    fun defaultsToEnabledAndRoundTripsWithoutChangingLegacyImports() = runBlocking {
         assertTrue(settings.enableContentBlocking)
         settings.enableContentBlocking = false
         assertFalse(UserSettings(context).enableContentBlocking)
@@ -64,7 +64,7 @@ class ContentBlockingSettingsTest {
     }
 
     @Test
-    fun managedValuesOverrideLocalValuesAndPreventWrites() {
+    fun managedValuesOverrideLocalValuesAndPreventWrites() = runBlocking {
         for (managed in listOf(true, false)) {
             settings.enableContentBlocking = !managed
             shadowOf(restrictions)

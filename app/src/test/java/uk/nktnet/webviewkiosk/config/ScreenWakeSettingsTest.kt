@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,7 +35,7 @@ class ScreenWakeSettingsTest {
     }
 
     @Test
-    fun defaultsOffAndBothValuesPersistAndRoundTripJson() {
+    fun defaultsOffAndBothValuesPersistAndRoundTripJson() = runBlocking {
         assertFalse(settings.refreshOnScreenWake)
         assertFalse(settings.exportJson().getBoolean(key))
         settings.refreshOnScreenWake = true
@@ -48,7 +49,7 @@ class ScreenWakeSettingsTest {
     }
 
     @Test
-    fun olderImportsPreserveTheCurrentWakePreference() {
+    fun olderImportsPreserveTheCurrentWakePreference() = runBlocking {
         assertTrue(settings.importJson("{}"))
         assertFalse(settings.refreshOnScreenWake)
         settings.refreshOnScreenWake = true
@@ -57,7 +58,7 @@ class ScreenWakeSettingsTest {
     }
 
     @Test
-    fun managedValuesOverrideLocalSettingsAndRejectImportsAndWrites() {
+    fun managedValuesOverrideLocalSettingsAndRejectImportsAndWrites() = runBlocking {
         settings.refreshOnScreenWake = true
         shadowOf(restrictions)
             .publishRestrictions(Bundle().apply { putBoolean(key, false) })

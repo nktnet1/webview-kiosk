@@ -150,13 +150,23 @@ internal class MutualTlsAliasRepository(
         CompletableDeferred<Boolean>().also { retain(activeSites, it) }
 
     @Synchronized
-    fun enqueueRetain(activeSites: Set<String>) = retain(activeSites, null)
+    fun enqueueRetain(activeSites: Set<String>, expectedRevision: Long? = null) =
+        retain(activeSites, null, expectedRevision)
+
+    // Interactive rule changes take effect immediately. Pruning must wait
+    // until storage confirms that those rules will survive a restart.
+    @Synchronized fun invalidateSelections(): Long = ++revision
 
     private fun retain(
         activeSites: Set<String>,
         result: CompletableDeferred<Boolean>?,
+        expectedRevision: Long? = null,
     ) {
-        revision++
+        if (expectedRevision == null) {
+            revision++
+        } else if (!isCurrent(expectedRevision)) {
+            return
+        }
         val sites = activeSites.toSet()
         enqueue(false, result) {
             retain(sites)

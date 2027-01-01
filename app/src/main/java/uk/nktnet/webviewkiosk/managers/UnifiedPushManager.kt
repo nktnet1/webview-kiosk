@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.managers
 
 import android.content.Context
 import android.util.Log
+import java.io.IOException
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -415,7 +416,17 @@ object UnifiedPushManager {
                             context,
                             settingsMessage,
                             RemoteMessageManager.RemoteMessage.Source.UNIFIEDPUSH,
-                        )
+                        ) {
+                            configurationApproval() &&
+                                userSettings.unifiedPushEnabled &&
+                                acceptsRegistration() &&
+                                (message.decrypted ||
+                                    userSettings
+                                        .unifiedPushProcessUnencryptedMessages) &&
+                                (settingsMessage.targetUsernames.isNullOrEmpty() ||
+                                    userSettings.mqttUsername in
+                                        settingsMessage.targetUsernames)
+                        }
                     }
                     "" -> {
                         ToastManager.show(
@@ -540,6 +551,7 @@ object UnifiedPushManager {
         while (true) {
             restrictions.awaitCurrent()
             val approved = restrictions.captureConfigurationApproval()
+            val template = userSettings.raw().unifiedPushInstance
             val expected = getInstance(userSettings)
             val next =
                 when {
@@ -558,10 +570,34 @@ object UnifiedPushManager {
             if (!acceptsInstance(expected, instance, event)) {
                 return
             }
+            try {
+                val saveCredentials = next?.redacted == false
+                if (
+                    !systemSettings.saveEndpoint(next) {
+                        approved() &&
+                            userSettings.raw().unifiedPushInstance == template &&
+                            (next == null ||
+                                userSettings.unifiedPushStoreEndpointCredentials ==
+                                    saveCredentials)
+                    }
+                ) {
+                    continue
+                }
+            } catch (e: IOException) {
+                Log.e(javaClass.simpleName, "Could not save registration", e)
+                addDebugLog("registration save failed", "instance: $instance")
+                ToastManager.show(
+                    context,
+                    context.getString(R.string.ui_settings_commit_failed),
+                )
+                return
+            }
             stored = next
             break
         }
-        systemSettings.unifiedpushEndpoint = stored
+        if (systemSettings.unifiedpushEndpoint != stored) {
+            return
+        }
         if (stored == null) {
             ToastManager.show(
                 context,

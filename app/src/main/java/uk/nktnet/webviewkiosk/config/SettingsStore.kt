@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.MutablePreferences
@@ -14,21 +15,33 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.managers.ToastManager
 
 /** One DataStore per file, shared by all activities, services and receivers. */
 internal class SettingsStores private constructor(private val app: Context) {
     private val job = SupervisorJob()
-    private val scope = CoroutineScope(job + Dispatchers.IO)
+    // Filter index transactions can wait for DataStore from an IO worker.
+    // Keep the store workers independent of that dispatcher's parallelism limit.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val scope = CoroutineScope(job + Dispatchers.IO.limitedParallelism(4))
     private val stores = mutableMapOf<String, DataStore<Preferences>>()
 
     @Synchronized
@@ -68,15 +81,30 @@ internal class SettingsStores private constructor(private val app: Context) {
             ::reportSaveFailure,
         )
 
-    val loadFailed = MutableStateFlow(false)
+    enum class LoadFailure {
+        IO,
+        CORRUPT,
+    }
+
+    val loadFailure = MutableStateFlow<LoadFailure?>(null)
 
     suspend fun load() {
         try {
-            user.load()
-            system.load(SystemSettings::ensureInstanceId)
-            loadFailed.value = false
+            // The files have independent migrations. Keep both behind the
+            // startup gate without making one read wait for the other.
+            coroutineScope {
+                val local = async { user.load() }
+                system.load(SystemSettings::ensureInstanceId)
+                local.await()
+            }
+            loadFailure.value = null
         } catch (error: IOException) {
-            loadFailed.value = true
+            loadFailure.value =
+                if (error is CorruptionException) {
+                    LoadFailure.CORRUPT
+                } else {
+                    LoadFailure.IO
+                }
             throw error
         }
     }
@@ -123,7 +151,8 @@ internal inline fun <reified T> Preferences.valueOrNull(
 /**
  * Synchronous WebView callbacks and policy checks need the latest value immediately.
  * The startup gate loads the first snapshot on IO. All subsequent changes go through
- * edit, which publishes the complete edit before returning to the caller.
+ * edit for immediate feedback or commit for changes that require durability before
+ * publication. Neither path holds the snapshot monitor across disk IO.
  */
 internal class SettingsStore(
     private val dataStore: DataStore<Preferences>,
@@ -136,6 +165,11 @@ internal class SettingsStore(
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var current: Preferences? = null
     private var writer: Job? = null
+    private val writes = Mutex()
+    private lateinit var saved: Preferences
+    private var staged: Preferences? = null
+    val rollbacks: StateFlow<Long>
+        field = MutableStateFlow(0L)
 
     val snapshot: Preferences
         get() = checkNotNull(current) { "Settings have not finished loading" }
@@ -150,54 +184,139 @@ internal class SettingsStore(
                 }
             synchronized(this) {
                 if (current == null) {
+                    saved = loaded
                     current = loaded
                 }
             }
         }
     }
 
+    private fun Preferences.updated(
+        update: (MutablePreferences) -> Unit,
+    ): Preferences {
+        val draft = toMutablePreferences()
+        update(draft)
+        return if (draft == this) {
+            this
+        } else {
+            draft.toPreferences()
+        }
+    }
+
+    // Use only pure assignments here. If an import is in flight, the same
+    // assignment must win whether that import succeeds or fails.
     fun edit(update: (MutablePreferences) -> Unit) {
         val before: Preferences
         val after: Preferences
         synchronized(this) {
             before = snapshot
-            val draft = before.toMutablePreferences()
-            update(draft)
-            if (draft == before) {
+            after = before.updated(update)
+            val previousStage = staged
+            staged = previousStage?.updated(update)
+            if (after === before && staged === previousStage) {
                 return
             }
-            after = draft.toPreferences()
             current = after
             if (writer == null) {
-                writer = scope.launch { save(before) }
+                writer = scope.launch { save() }
             }
         }
-        notifyChanges(before, after)
+        if (after !== before) {
+            notifyChanges(before, after)
+        }
     }
 
-    // Only one writer can run. While a write is in flight newer snapshots already
-    // include all intervening edits, so even a long drag needs no unbounded queue.
-    private suspend fun save(initial: Preferences) {
-        var saved = initial
-        var pending: Preferences
-        while (true) {
-            pending = snapshot
-            try {
-                saved = dataStore.updateData { pending }
-            } catch (error: IOException) {
-                Log.e("SettingsStore", "Unable to save settings", error)
-            }
+    // Keep uncommitted imports and endpoint credentials private. A later
+    // interactive edit is visible immediately and survives either outcome.
+    suspend fun commit(
+        approved: () -> Boolean = { true },
+        update: (MutablePreferences) -> Unit,
+    ): Boolean = writes.withLock {
+        val pending =
             synchronized(this) {
-                if (current === pending) {
-                    writer = null
-                    current = saved
-                    break
+                val next = snapshot.updated(update)
+                if (!approved()) {
+                    return false
                 }
+                staged = next
+                next
+            }
+        withContext(NonCancellable) {
+            val before: Preferences
+            val after: Preferences
+            try {
+                persist(pending)
+            } catch (error: Throwable) {
+                synchronized(this@SettingsStore) { staged = null }
+                throw error
+            }
+            synchronized(this@SettingsStore) {
+                before = snapshot
+                after = checkNotNull(staged)
+                staged = null
+                current = after
+            }
+            if (before != after) {
+                notifyChanges(before, after)
             }
         }
-        if (pending != saved) {
-            notifyChanges(pending, saved)
-            onSaveFailure()
+        true
+    }
+
+    private suspend fun persist(pending: Preferences) {
+        if (pending == saved) {
+            return
+        }
+        try {
+            saved = dataStore.updateData { pending }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw IOException("Unable to save settings", error)
+        }
+    }
+
+    // A newer snapshot already includes all intervening edits. Keep at most
+    // one ordinary write in flight and recheck after each disk operation.
+    private suspend fun save() {
+        while (true) {
+            val finished = writes.withLock {
+                val pending = snapshot
+                try {
+                    persist(pending)
+                } catch (error: IOException) {
+                    Log.e("SettingsStore", "Unable to save settings", error)
+                }
+                synchronized(this) {
+                    if (current !== pending) {
+                        return@withLock false
+                    }
+                    writer = null
+                    current = saved
+                }
+                if (pending != saved) {
+                    notifyChanges(pending, saved)
+                    rollbacks.value++
+                    onSaveFailure()
+                }
+                true
+            }
+            if (finished) {
+                return
+            }
+        }
+    }
+
+    fun afterWrites(action: () -> Unit) {
+        val active = synchronized(this) { writer }
+        if (active == null) {
+            action()
+        } else {
+            active.invokeOnCompletion { cause ->
+                if (cause == null) {
+                    main.post { action() }
+                }
+            }
         }
     }
 

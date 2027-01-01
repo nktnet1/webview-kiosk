@@ -586,7 +586,9 @@ class ManagedRestrictionsTest {
             val action =
                 if (importing) {
                     val key = UserSettingsKeys.Device.Owner.LockTaskFeature.HOME
-                    assertTrue(settings.importJson("""{"$key":false}"""))
+                    runBlocking {
+                        assertTrue(settings.importJson("""{"$key":false}"""))
+                    }
                     activity.lifecycleScope.launch { updateDeviceSettings(activity) }
                 } else {
                     activity.lifecycleScope.requestManualLock(

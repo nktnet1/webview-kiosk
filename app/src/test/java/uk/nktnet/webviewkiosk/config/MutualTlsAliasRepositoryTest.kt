@@ -85,6 +85,24 @@ class MutualTlsAliasRepositoryTest {
     }
 
     @Test
+    fun delayedPruningCannotRemoveAliasesAfterAnotherRuleChange() = runBlocking {
+        val original = repository.revision
+        val write = repository.remember(site, "first", original)
+        worker.drain()
+        assertTrue(write.await())
+        val pending = repository.invalidateSelections()
+        assertFalse(repository.isCurrent(original))
+        val next = repository.invalidateSelections()
+        repository.enqueueRetain(emptySet(), pending)
+        worker.drain()
+        assertEquals("first", database.mutualTlsAliasDao().alias(site))
+        repository.enqueueRetain(emptySet(), next)
+        worker.drain()
+        assertNull(database.mutualTlsAliasDao().alias(site))
+        assertTrue(repository.isCurrent(next))
+    }
+
+    @Test
     fun writesAreOrderedBeforeLookupsWithoutBlockingCaller() = runBlocking {
         val revision = repository.revision
         val write = repository.remember(site, "first", revision)

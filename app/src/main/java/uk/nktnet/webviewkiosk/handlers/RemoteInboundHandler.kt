@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import android.webkit.WebView
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -216,13 +217,25 @@ object RemoteInboundHandler {
         }
     }
 
-    fun handleInboundSettings(
+    suspend fun handleInboundSettings(
         context: Context,
         settings: InboundSettingsMessage,
         source: RemoteMessageManager.RemoteMessage.Source,
+        approved: () -> Boolean,
     ) {
         val userSettings = UserSettings(context)
-        if (!userSettings.importJson(settings.data.settings.toString())) {
+        try {
+            if (
+                !userSettings.importJson(settings.data.settings.toString(), approved)
+            ) {
+                return
+            }
+        } catch (e: IOException) {
+            Log.e(javaClass.simpleName, "Could not save inbound settings", e)
+            ToastManager.show(
+                context,
+                context.getString(R.string.ui_settings_commit_failed),
+            )
             return
         }
         RemoteMessageManager.emitSettingsApplied(settings, source)

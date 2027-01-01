@@ -108,6 +108,13 @@ fun FloatingToolbar(
     var isDragging by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
 
+    fun finishDrag() {
+        if (isDragging) {
+            isDragging = false
+            systemSettings.setMenuOffset(offsetX, offsetY)
+        }
+    }
+
     val primaryColor = MaterialTheme.colorScheme.primary
     val tintColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.95f)
 
@@ -202,21 +209,25 @@ fun FloatingToolbar(
                     .clip(CircleShape)
                     .background(primaryColor)
                     .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { isDragging = true },
-                            onDragEnd = { isDragging = false },
-                            onDragCancel = { isDragging = false },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val [clampedX, clampedY] =
-                                clampOffset(
-                                    offsetX + dragAmount.x,
-                                    offsetY + dragAmount.y,
-                                    bounds,
-                                )
-                            offsetX = clampedX
-                            offsetY = clampedY
-                            systemSettings.setMenuOffset(offsetX, offsetY)
+                        try {
+                            detectDragGestures(
+                                onDragStart = { isDragging = true },
+                                onDragEnd = ::finishDrag,
+                                onDragCancel = ::finishDrag,
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val [clampedX, clampedY] =
+                                    clampOffset(
+                                        offsetX + dragAmount.x,
+                                        offsetY + dragAmount.y,
+                                        bounds,
+                                    )
+                                offsetX = clampedX
+                                offsetY = clampedY
+                            }
+                        } finally {
+                            // The toolbar can leave composition mid-gesture.
+                            finishDrag()
                         }
                     },
         ) {

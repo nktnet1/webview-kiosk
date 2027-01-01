@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Base64
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,7 +93,7 @@ class SettingsAccessAuthSettingsTest {
     }
 
     @Test
-    fun directImportsAllowRemoteUpdatesInBothDirections() {
+    fun directImportsAllowRemoteUpdatesInBothDirections() = runBlocking {
         assertTrue(settings.importJson(JSONObject().put(key, "OFF").toString()))
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -233,7 +234,7 @@ class SettingsAccessAuthSettingsTest {
     }
 
     @Test
-    fun managedSettingsNeverNeedManualImportVerification() {
+    fun managedSettingsNeverNeedManualImportVerification() = runBlocking {
         shadowOf(restrictions)
             .publishRestrictions(Bundle().apply { putString(key, "REQUIRE") })
         assertFalse(
@@ -326,7 +327,7 @@ class SettingsAccessAuthSettingsTest {
     }
 
     @Test
-    fun managedRestrictionsOverrideButDoNotOverwriteLocalPreference() {
+    fun managedRestrictionsOverrideButDoNotOverwriteLocalPreference() = runBlocking {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
         shadowOf(restrictions)
             .publishRestrictions(Bundle().apply { putString(key, "OFF") })
