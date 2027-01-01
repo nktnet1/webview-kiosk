@@ -20,6 +20,7 @@ fun SettingListItem(
     title: String,
     description: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Column(
@@ -33,7 +34,7 @@ fun SettingListItem(
                     color = MaterialTheme.colorScheme.outline,
                     shape = MaterialTheme.shapes.medium,
                 )
-                .clickable { onClick() }
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(16.dp),
     ) {
         Text(
