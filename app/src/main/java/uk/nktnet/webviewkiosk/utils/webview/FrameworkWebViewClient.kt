@@ -17,21 +17,25 @@ import androidx.annotation.RequiresApi
 import androidx.webkit.WebViewClientCompat
 
 /**
- * The HTTP-error callback in pre-73 Chromium WebView can crash while constructing a
- * WebResourceResponse with an empty reason phrase (Chromium issue 925887).
+ * Older providers use the public WebResourceResponse constructor for compat
+ * callbacks. It rejects HTTP statuses above 599 and empty reason phrases before
+ * onReceivedHttpError runs. The framework path uses the unchecked constructor.
  *
- * Chromium only takes that buggy support-library path when the installed client is a
- * WebViewClientCompat. Register a framework WebViewClient instead, but forward every
- * callback overridden by our compat client so its navigation and error handling
- * remain unchanged. Keep these forwarders in sync with createCustomWebview's compat
- * client.
+ * Use the framework callback path wherever Android also supplies frame metadata to
+ * shouldOverrideUrlLoading. On API 21-23 only compat can distinguish iframes.
  *
- * References:
- * - https://stackoverflow.com/questions/57414530/illegalstateexception-reasonphrase-cant-be-empty-with-android-webview
- * - https://bugs.chromium.org/p/chromium/issues/detail?id=925887
- * - https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/webkit/WebResourceResponse.java#155
+ * Chromium documents both cases in SharedWebViewContentsClientAdapter.
+ * https://chromium.googlesource.com/chromium/src/android_webview/glue/+/refs/heads/main/java/src/com/android/webview/chromium/SharedWebViewContentsClientAdapter.java
  */
-internal class LegacyWebViewClient(private val delegate: WebViewClientCompat) :
+internal fun WebViewClientCompat.forWebViewRegistration(): WebViewClient =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        FrameworkWebViewClient(this)
+    } else {
+        this
+    }
+
+// Keep these forwarders in sync with the callbacks in createCustomWebview.
+private class FrameworkWebViewClient(private val delegate: WebViewClientCompat) :
     WebViewClient() {
     override fun onReceivedClientCertRequest(
         view: WebView?,

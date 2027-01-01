@@ -1,14 +1,16 @@
 package uk.nktnet.webviewkiosk.utils
 
 import android.os.Build
+import androidx.webkit.WebViewClientCompat
 import java.security.KeyPairGenerator
 import java.security.spec.NamedParameterSpec
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import uk.nktnet.webviewkiosk.utils.webview.forWebViewRegistration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -32,9 +34,7 @@ class LegacyWebViewSdkCompatibilityTest {
 
     @Test
     fun lollipopAndMarshmallowKeepCompatNavigation() {
-        val sdk = Build.VERSION.SDK_INT
-        assertFalse(needsFrameworkWebViewClient(sdk, "67.0.3396.87"))
-        assertFalse(needsFrameworkWebViewClient(sdk, "72.0.3626.105"))
-        assertFalse(needsFrameworkWebViewClient(sdk, null))
+        val client = WebViewClientCompat()
+        assertSame(client, client.forWebViewRegistration())
     }
 }

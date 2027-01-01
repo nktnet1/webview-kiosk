@@ -9,10 +9,10 @@ import android.webkit.ClientCertRequest
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.TestWebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewClientCompat
 import org.junit.Assert.assertEquals
@@ -24,60 +24,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import uk.nktnet.webviewkiosk.utils.webview.LegacyWebViewClient
+import uk.nktnet.webviewkiosk.utils.webview.forWebViewRegistration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
-class LegacyWebViewClientTest {
+class FrameworkWebViewClientTest {
     @Test
-    fun olderAndroidKeepsCompatNavigationEvenOnVulnerableProviders() {
-        for (sdk in
-            listOf(
-                Build.VERSION_CODES.LOLLIPOP,
-                Build.VERSION_CODES.LOLLIPOP_MR1,
-                Build.VERSION_CODES.M,
-            )) {
-            assertFalse(needsFrameworkWebViewClient(sdk, "67.0.3396.87"))
-            assertFalse(needsFrameworkWebViewClient(sdk, "72.0.3626.105"))
-            assertFalse(needsFrameworkWebViewClient(sdk, null))
-        }
-    }
-
-    @Test
-    fun requestAwareAndroidUsesFrameworkOnlyForVulnerableProviders() {
-        for (sdk in
-            listOf(
-                Build.VERSION_CODES.N,
-                Build.VERSION_CODES.N_MR1,
-                Build.VERSION_CODES.P,
-                Build.VERSION_CODES.BAKLAVA,
-            )) {
-            assertFalse(needsFrameworkWebViewClient(sdk, "66.0.3359.158"))
-            assertTrue(needsFrameworkWebViewClient(sdk, "67.0.3396.87"))
-            assertTrue(needsFrameworkWebViewClient(sdk, "72.0.3626.105"))
-            assertFalse(needsFrameworkWebViewClient(sdk, "73.0.3683.90"))
-            assertFalse(needsFrameworkWebViewClient(sdk, "130.0.6723.73"))
-        }
-    }
-
-    @Test
-    fun unknownOrInvalidProviderVersionsKeepCompatNavigation() {
-        for (sdk in
-            listOf(
-                Build.VERSION_CODES.M,
-                Build.VERSION_CODES.N,
-                Build.VERSION_CODES.N_MR1,
-                Build.VERSION_CODES.P,
-                Build.VERSION_CODES.BAKLAVA,
-            )) {
-            assertFalse(needsFrameworkWebViewClient(sdk, null))
-            assertFalse(needsFrameworkWebViewClient(sdk, "not-a-version"))
-            assertFalse(needsFrameworkWebViewClient(sdk, "0"))
-            assertFalse(needsFrameworkWebViewClient(sdk, ""))
-        }
-    }
-
-    @Test
+    @Config(sdk = [Build.VERSION_CODES.N, Build.VERSION_CODES.P])
     fun frameworkClientPreservesNavigationInterceptionAndErrorCallbacks() {
         val events = mutableListOf<String>()
         val response = WebResourceResponse("text/html", "UTF-8", null)
@@ -157,7 +110,7 @@ class LegacyWebViewClientTest {
                     events += "legacy-resource:$errorCode"
                 }
             }
-        val client: WebViewClient = LegacyWebViewClient(delegate)
+        val client = delegate.forWebViewRegistration()
         val webView = WebView(RuntimeEnvironment.getApplication())
         val url = "https://example.invalid/page"
         val request = documentRequest(url)
@@ -180,6 +133,11 @@ class LegacyWebViewClientTest {
         assertSame(response, client.shouldInterceptRequest(webView, request))
         client.doUpdateVisitedHistory(webView, url, false)
         client.onReceivedHttpError(webView, request, serverError)
+        client.onReceivedError(
+            webView,
+            request,
+            TestWebResourceError(-2, "Host not found"),
+        )
         client.onReceivedError(webView, -2, "Host not found", url)
         client.onPageFinished(webView, url)
 
@@ -192,6 +150,7 @@ class LegacyWebViewClientTest {
                 "intercept",
                 "history",
                 "http:503",
+                "resource:-2",
                 "legacy-resource:-2",
                 "finish:$url",
             ),
@@ -240,7 +199,7 @@ class LegacyWebViewClientTest {
                     return true
                 }
             }
-        val client: WebViewClient = LegacyWebViewClient(delegate)
+        val client = delegate.forWebViewRegistration()
         val webView = WebView(RuntimeEnvironment.getApplication())
 
         client.onReceivedClientCertRequest(webView, null)

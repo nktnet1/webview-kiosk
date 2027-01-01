@@ -20,6 +20,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 import android.view.animation.LinearInterpolator
+import android.webkit.TestWebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -37,7 +38,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.navigation.NavHostController
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewClientCompat
 import java.io.ByteArrayInputStream
 import java.util.concurrent.CountDownLatch
@@ -622,13 +622,8 @@ class MainActivityWebViewRefreshTest {
         assertEquals(listOf(0.1f), loadingProgress())
         assertTrue(hasLoadingIcon())
 
-        val error =
-            object : WebResourceErrorCompat() {
-                override fun getErrorCode(): Int = -8
-
-                override fun getDescription(): CharSequence = "Connection timed out"
-            }
-        (webView.webViewClient as WebViewClientCompat).onReceivedError(
+        val error = TestWebResourceError(-8, "Connection timed out")
+        webView.webViewClient.onReceivedError(
             webView,
             documentRequest(url),
             error,
@@ -1009,15 +1004,10 @@ class MainActivityWebViewRefreshTest {
     @Test
     fun subframeErrorsKeepProgressWhileMainFrameErrorsHideIt() {
         val webView = webView()
-        val client = webView.webViewClient as WebViewClientCompat
+        val client = webView.webViewClient
         val chrome = requireNotNull(webView.webChromeClient)
         val url = "https://example.invalid/signage"
-        val error =
-            object : WebResourceErrorCompat() {
-                override fun getErrorCode(): Int = -2
-
-                override fun getDescription(): CharSequence = "Unable to connect"
-            }
+        val error = TestWebResourceError(-2, "Unable to connect")
         webView.loadUrl(url)
         client.onPageStarted(webView, url, null)
         chrome.onProgressChanged(webView, 45)
@@ -1033,6 +1023,29 @@ class MainActivityWebViewRefreshTest {
         chrome.onProgressChanged(webView, 20)
         frames()
         assertTrue(loadingProgress().isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun frameworkClientAcceptsNonstandardHttpErrorsWithoutRetrying() {
+        UserSettings(activity).refreshOnLoadingErrorIntervalSeconds = 5
+        val webView = webView()
+        val client = webView.webViewClient
+        // Affected providers throw before dispatching to a compat client.
+        assertFalse(client is WebViewClientCompat)
+
+        val url = "https://example.invalid/signage"
+        loadWithMarker(webView, url)
+        // The framework can deliver codes rejected by the public constructor.
+        val response =
+            object : WebResourceResponse("text/plain", null, null) {
+                override fun getStatusCode(): Int = 600
+            }
+        client.onReceivedHttpError(webView, documentRequest(url), response)
+        frames()
+        shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+        frames()
+        assertLoadMarker(webView, expected = true)
     }
 
     @Test
@@ -1108,14 +1121,9 @@ class MainActivityWebViewRefreshTest {
     fun loadingErrorRetriesAreIndependentOfAllowRefreshAndRespectInterval() {
         val settings = UserSettings(activity)
         val webView = webView()
-        val client = webView.webViewClient as WebViewClientCompat
+        val client = webView.webViewClient
         val url = "https://example.invalid/signage"
-        val connectionError =
-            object : WebResourceErrorCompat() {
-                override fun getErrorCode(): Int = -2
-
-                override fun getDescription(): CharSequence = "Unable to connect"
-            }
+        val connectionError = TestWebResourceError(-2, "Unable to connect")
         for (serverError in listOf(false, true)) {
             for ([interval, allowed, retries] in
                 listOf(

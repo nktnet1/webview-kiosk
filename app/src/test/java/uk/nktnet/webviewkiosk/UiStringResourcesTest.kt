@@ -7,7 +7,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.GlobalVariableName
+import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.appearance.customBlockPageHtmlExample
 
 /**
  * Regression checks for exact on-screen text after moving Kotlin literals to
@@ -181,11 +183,8 @@ class UiStringResourcesTest {
                 "      <h1 style=\"font-size:4rem;\">Blocked</h1>\n" +
                 "      <p style=\"font-size:3rem;\">This site is not accessible.</p>\n" +
                 "    </div>\n\nor as a redirect:\n" +
-                "    <meta http-equiv=\"refresh\" content=\"0; url=https://example.org\">",
-            context.getString(
-                R.string.ui_custom_block_page_html_example,
-                "https://example.org",
-            ),
+                "    <meta http-equiv=\"refresh\" content=\"0; url=${Constants.WEBSITE_URL}\">",
+            context.resources.customBlockPageHtmlExample(),
         )
     }
 
