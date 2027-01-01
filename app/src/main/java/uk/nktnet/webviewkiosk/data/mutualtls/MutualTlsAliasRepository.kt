@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -169,6 +170,19 @@ internal class MutualTlsAliasRepository(
         @SuppressLint("StaticFieldLeak")
         private var instance: MutualTlsAliasRepository? = null
         @SuppressLint("StaticFieldLeak") private var owner: Context? = null
+
+        // A policy refresh can queue retention just before Robolectric shuts
+        // down. Drain this application's serial worker before closing Room.
+        @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+        suspend fun drainForTest(context: Context) {
+            val worker =
+                synchronized(this) {
+                    instance?.takeIf { owner === context.applicationContext }?.worker
+                } ?: return
+            val drained = CompletableDeferred<Unit>()
+            worker.execute { drained.complete(Unit) }
+            drained.await()
+        }
 
         @Synchronized
         fun get(context: Context): MutualTlsAliasRepository {

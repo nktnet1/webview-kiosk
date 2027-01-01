@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -449,9 +450,13 @@ open class MainActivity : AppCompatActivity() {
             navController = rememberNavController()
             val providerReady by WebViewStartup.ready.collectAsState()
             val historyReady by systemSettings.history.ready.collectAsState()
-            // A pending HOME can replace a link or attachment. Wait before
-            // starting either, but keep an already open WebView mounted.
-            val awaitingHome = pendingWebViewLaunch && deferredHomeNavigation
+            // A completed import can be waiting for its first load even in an
+            // already running task. Keep the current page mounted for a plain HOME.
+            val awaitingHome =
+                deferredHomeNavigation &&
+                    (pendingWebViewLaunch ||
+                        pendingUrl != null ||
+                        uploadingFileUri != null)
             // The Android 6 router can still draw frames after startActivity.
             // Let the private task perform the first load and history reset.
             val awaitingRedirect =
@@ -644,11 +649,18 @@ open class MainActivity : AppCompatActivity() {
                     color = MaterialTheme.colorScheme.background,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    // Only the task that receives the launch should import its file.
-                    val upload = uploadingFileUri.takeUnless {
-                        awaitingHome || awaitingRedirect
+                    // A content provider may allow just one read. Defer a new
+                    // import while HOME is pending, but keep an existing copy
+                    // alive until HOME is approved or another launch replaces it.
+                    var activeUpload by remember { mutableStateOf<Uri?>(null) }
+                    val upload = uploadingFileUri.takeUnless { uri ->
+                        awaitingRedirect || (awaitingHome && activeUpload != uri)
                     }
                     upload?.let { uri ->
+                        DisposableEffect(uri) {
+                            activeUpload = uri
+                            onDispose { activeUpload = null }
+                        }
                         UploadFileProgress(
                             context = this@MainActivity,
                             uri = uri,

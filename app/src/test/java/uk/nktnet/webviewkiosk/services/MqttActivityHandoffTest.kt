@@ -28,7 +28,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -83,7 +82,6 @@ import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage
 import uk.nktnet.webviewkiosk.managers.ToastManager
-import uk.nktnet.webviewkiosk.states.LockStateSingleton
 import uk.nktnet.webviewkiosk.utils.initMqttForegroundService
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
@@ -104,8 +102,6 @@ class MqttActivityHandoffTest {
     private var serviceController: ServiceController<MqttForegroundService>? = null
     private lateinit var savedFields: Map<String, Any?>
     private var savedCancellation = false
-    private var savedMonitoringJob: Job? = null
-    private var savedMonitoringStarted = false
     private val publications = mutableListOf<LoopbackMqttBroker.Publication>()
     private val appliedSettings =
         CopyOnWriteArrayList<RemoteMessage<InboundSettingsMessage>>()
@@ -148,10 +144,6 @@ class MqttActivityHandoffTest {
         mqttField("reconnectCancellation").let {
             it.set(MqttManager, it.type.getConstructor().newInstance())
         }
-        savedMonitoringJob =
-            lockField("monitoringJob").get(LockStateSingleton) as Job?
-        savedMonitoringStarted =
-            lockField("isStarted").getBoolean(LockStateSingleton)
         MqttManager.clearLogs()
         broker = LoopbackMqttBroker()
         settings =
@@ -210,14 +202,6 @@ class MqttActivityHandoffTest {
                 (mqttField("pendingCancelConnect").get(MqttManager) as AtomicBoolean)
                     .set(savedCancellation)
             }
-            val monitoringJob =
-                lockField("monitoringJob").get(LockStateSingleton) as Job?
-            if (monitoringJob !== savedMonitoringJob) {
-                monitoringJob?.cancel()
-            }
-            lockField("monitoringJob").set(LockStateSingleton, savedMonitoringJob)
-            lockField("isStarted")
-                .setBoolean(LockStateSingleton, savedMonitoringStarted)
             ToastManager.cancel()
         }
     }
@@ -2262,11 +2246,6 @@ class MqttActivityHandoffTest {
                 .apply { isAccessible = true }
                 .get(RemoteMessageManager) as Collection<*>)
             .size
-
-    private fun lockField(name: String) =
-        LockStateSingleton.javaClass.getDeclaredField(name).apply {
-            isAccessible = true
-        }
 
     private class ActivityHost(
         val controller: ActivityController<out MainActivity>,

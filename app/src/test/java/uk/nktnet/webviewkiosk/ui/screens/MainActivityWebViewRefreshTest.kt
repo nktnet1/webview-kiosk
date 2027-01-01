@@ -2136,16 +2136,99 @@ class MainActivityWebViewRefreshTest {
             awaitCondition { entered.count == 0L }
             assertTrue(mountedWebViews().isEmpty())
             activityController.newIntent(next)
-            frames()
-            assertEquals(
-                expected,
-                mountedWebViews().singleOrNull()?.let { shadowOf(it).lastLoadedUrl },
-            )
+            // HOME needs an asynchronous policy check before replacing the upload.
+            awaitCondition { mountedWebViews().size == 1 }
+            assertEquals(expected, shadowOf(webView()).lastLoadedUrl)
         } finally {
             release.countDown()
         }
         awaitCondition { closed.count == 0L }
         assertEquals(expected, shadowOf(webView()).lastLoadedUrl)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun homeCannotOpenAnImportedFileWhileItsPolicyReadIsPending() {
+        checkHomeDuringImport(coldLaunch = false, allowHome = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun disabledHomeOpensTheCompletedImportOnlyAfterThePolicyRead() {
+        checkHomeDuringImport(coldLaunch = false, allowHome = false)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun enabledHomeSupersedesAnInFlightLaunchImport() {
+        checkHomeDuringImport(coldLaunch = true, allowHome = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun disabledHomeDoesNotRestartAnInFlightLaunchImport() {
+        checkHomeDuringImport(coldLaunch = true, allowHome = false)
+    }
+
+    private fun checkHomeDuringImport(coldLaunch: Boolean, allowHome: Boolean) {
+        val homePage = "https://example.invalid/home"
+        UserSettings(activity).apply {
+            allowGoHome = allowHome
+            homeUrl = homePage
+        }
+        val uri = Uri.parse("content://test.import/once.txt")
+        val reads = AtomicInteger()
+        val release = CountDownLatch(1)
+        val text = "A single document"
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            reads.incrementAndGet()
+            check(release.await(15, TimeUnit.SECONDS))
+            ByteArrayInputStream(text.toByteArray())
+        }
+        try {
+            val document = Intent(Intent.ACTION_VIEW, uri)
+            if (coldLaunch) {
+                activityController.pause().stop().destroy()
+                activityController =
+                    Robolectric.buildActivity(MainActivity::class.java, document)
+                        .create()
+                attachRestoredActivity()
+                activityController.start().resume().visible()
+            } else {
+                activityController.newIntent(document)
+            }
+            awaitCondition { reads.get() == 1 && loadingProgress().isNotEmpty() }
+            assertTrue(mountedWebViews().isEmpty())
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            whileHomePolicyIsPending(home) {
+                if (!coldLaunch) {
+                    // Let a warm import finish first. On a cold launch keep
+                    // the provider open until the HOME decision arrives.
+                    release.countDown()
+                    awaitCondition {
+                        mountedWebViews().isNotEmpty() || loadingProgress().isEmpty()
+                    }
+                }
+                assertTrue(
+                    "The attachment must not load before HOME is resolved",
+                    mountedWebViews().isEmpty(),
+                )
+            }
+            awaitCondition { ManagedRestrictions.get(activity).isCurrent }
+        } finally {
+            release.countDown()
+        }
+        awaitCondition { mountedWebViews().size == 1 }
+        assertEquals("A shared document may only be readable once", 1, reads.get())
+        val loaded = shadowOf(webView()).lastLoadedUrl
+        if (allowHome) {
+            assertEquals(homePage, loaded)
+        } else {
+            assertEquals(
+                text,
+                Uri.parse(loaded).resolveLocalFileLink(activity)?.readText(),
+            )
+        }
     }
 
     @Test

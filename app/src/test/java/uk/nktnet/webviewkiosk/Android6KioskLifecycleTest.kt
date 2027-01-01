@@ -37,7 +37,6 @@ import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
-import uk.nktnet.webviewkiosk.states.LockStateSingleton
 import uk.nktnet.webviewkiosk.utils.launchAndroid6KioskTask
 import uk.nktnet.webviewkiosk.utils.tryLockTask
 
@@ -54,8 +53,6 @@ class Android6KioskLifecycleTest {
     private lateinit var settings: UserSettings
     private val activities = mutableListOf<ActivityController<out MainActivity>>()
     private var originalSdk = Build.VERSION_CODES.P
-    private var savedMonitoringJob: Job? = null
-    private var savedMonitoringStarted = false
 
     @Before
     fun setUp() {
@@ -77,10 +74,6 @@ class Android6KioskLifecycleTest {
                 resetOnInactivitySeconds = 0
                 supportPdfRendering = false
             }
-        savedMonitoringJob =
-            monitoringField("monitoringJob").get(LockStateSingleton) as Job?
-        savedMonitoringStarted =
-            monitoringField("isStarted").getBoolean(LockStateSingleton)
         originalSdk = Build.VERSION.SDK_INT
         setSdk(Build.VERSION_CODES.M)
     }
@@ -105,15 +98,6 @@ class Android6KioskLifecycleTest {
                 controller.destroy()
             }
         } finally {
-            val currentMonitoringJob =
-                monitoringField("monitoringJob").get(LockStateSingleton) as Job?
-            if (currentMonitoringJob !== savedMonitoringJob) {
-                currentMonitoringJob?.cancel()
-            }
-            monitoringField("monitoringJob")
-                .set(LockStateSingleton, savedMonitoringJob)
-            monitoringField("isStarted")
-                .setBoolean(LockStateSingleton, savedMonitoringStarted)
             setSdk(originalSdk)
         }
     }
@@ -766,9 +750,4 @@ class Android6KioskLifecycleTest {
 
     private fun setSdk(sdk: Int) =
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
-
-    private fun monitoringField(name: String) =
-        LockStateSingleton.javaClass.getDeclaredField(name).apply {
-            isAccessible = true
-        }
 }
