@@ -31,6 +31,28 @@ def job_body(workflow: str, name: str) -> str:
 
 
 class CiWorkflowTest(unittest.TestCase):
+    def test_ci_can_start_gradle_without_the_foojay_plugin(self):
+        settings = (ROOT / "settings.gradle.kts").read_text(encoding="utf-8")
+        criteria = (ROOT / "gradle/gradle-daemon-jvm.properties").read_text(encoding="utf-8")
+        # Only the daemon update may request Foojay, even on a cold runner.
+        guarded_request = (
+            'val taskNames = gradle.startParameter.taskNames '
+            'if (taskNames.any { it.removePrefix(":") == "updateDaemonJvm" }) { '
+            'id("org.gradle.toolchains.foojay-resolver-convention")'
+        )
+        before, request, after = " ".join(settings.split()).partition(guarded_request)
+        self.assertTrue(request, "Foojay must be requested only for updateDaemonJvm")
+        self.assertNotRegex(before + after, r"org\.gradle\.toolchains[.:]foojay-resolver")
+        self.assertIn("toolchainVendor=JETBRAINS", criteria.splitlines())
+        self.assertIn("toolchainVersion=21", criteria.splitlines())
+        for workflow, job in ((TESTS, "android"), (RELEASE, "build")):
+            with self.subTest(job=job):
+                setup, command, _ = job_body(workflow, job).partition("sh gradlew")
+                self.assertTrue(command)
+                self.assertIn("uses: actions/setup-java@", setup)
+                self.assertIn("distribution: jetbrains", setup)
+                self.assertRegex(setup, r"(?m)^ +java-version: 21$")
+
     def test_android_ci_verifies_app_and_release_uses_the_same_checks(self):
         android = job_body(TESTS, "android")
         for required in (
