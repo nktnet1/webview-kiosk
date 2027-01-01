@@ -12,12 +12,13 @@ pluginManagement {
     }
 }
 
-// Normal builds use the JDK and download URLs in gradle-daemon-jvm.properties.
-// Only refreshing those URLs needs a toolchain resolver.
-if (
-    gradle.startParameter.taskNames.any { it.removePrefix(":") == "updateDaemonJvm" }
-) {
-    apply(from = "gradle/update-daemon-jvm.settings.gradle.kts")
+plugins {
+    // Normal builds use the URLs in gradle-daemon-jvm.properties. Guard the
+    // request itself because even 'apply false' would resolve the plugin.
+    val taskNames = gradle.startParameter.taskNames
+    if (taskNames.any { it.removePrefix(":") == "updateDaemonJvm" }) {
+        id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+    }
 }
 
 @Suppress("UnstableApiUsage")

@@ -34,8 +34,15 @@ class CiWorkflowTest(unittest.TestCase):
     def test_ci_can_start_gradle_without_the_foojay_plugin(self):
         settings = (ROOT / "settings.gradle.kts").read_text(encoding="utf-8")
         criteria = (ROOT / "gradle/gradle-daemon-jvm.properties").read_text(encoding="utf-8")
-        # Even a plugin declared with 'apply false' needs resolving on a cold runner.
-        self.assertNotRegex(settings, r"org\.gradle\.toolchains[.:]foojay-resolver")
+        # Only the daemon update may request Foojay, even on a cold runner.
+        guarded_request = (
+            'val taskNames = gradle.startParameter.taskNames '
+            'if (taskNames.any { it.removePrefix(":") == "updateDaemonJvm" }) { '
+            'id("org.gradle.toolchains.foojay-resolver-convention")'
+        )
+        before, request, after = " ".join(settings.split()).partition(guarded_request)
+        self.assertTrue(request, "Foojay must be requested only for updateDaemonJvm")
+        self.assertNotRegex(before + after, r"org\.gradle\.toolchains[.:]foojay-resolver")
         self.assertIn("toolchainVendor=JETBRAINS", criteria.splitlines())
         self.assertIn("toolchainVersion=21", criteria.splitlines())
         for workflow, job in ((TESTS, "android"), (RELEASE, "build")):
