@@ -341,8 +341,7 @@ class MqttShutdownTest {
     @Test
     fun latePublishAcknowledgementsFromReplacedClientsAreNotLoggedAsCurrent() {
         val original = installClient()
-        manager.publishScreenOnEvent()
-        assertEquals(1, original.count("publish.send"))
+        publishScreenOnAndAwaitSend(original)
         val successes = manager.debugLogHistory.count { it.tag == "publish success" }
         val errors = manager.debugLogHistory.count { it.tag == "publish error" }
 
@@ -362,7 +361,7 @@ class MqttShutdownTest {
     @Test
     fun latePublishAcknowledgementFromAnEarlierSessionOfTheSameClientIsIgnored() {
         val client = installClient()
-        manager.publishScreenOnEvent()
+        publishScreenOnAndAwaitSend(client)
         val successes = manager.debugLogHistory.count { it.tag == "publish success" }
         val errors = manager.debugLogHistory.count { it.tag == "publish error" }
         val epoch = field("subscriptionEpoch").get(manager) as AtomicLong
@@ -390,7 +389,7 @@ class MqttShutdownTest {
     fun currentClientPublishAcknowledgementsRemainVisible() {
         val client = installClient()
         val successes = manager.debugLogHistory.count { it.tag == "publish success" }
-        manager.publishScreenOnEvent()
+        publishScreenOnAndAwaitSend(client)
         client.event.succeed()
 
         // The runtime future may schedule completion on an executor instead of
@@ -488,6 +487,18 @@ class MqttShutdownTest {
         assertEquals(1, replacement.count("disconnect.send"))
         assertNull(field("pendingDisconnect").get(manager))
         assertFalse(cancellation().get())
+    }
+
+    private fun publishScreenOnAndAwaitSend(client: RecordingClient) {
+        manager.publishScreenOnEvent()
+        // Finish policy verification before changing the session or acknowledging
+        // the publication. An event dropped before send cannot test a late reply.
+        runBlocking {
+            withTimeout(3.seconds) {
+                scopeJob.children.filterNot { it in savedJobs }.toList().joinAll()
+            }
+        }
+        assertEquals(1, client.count("publish.send"))
     }
 
     private fun stop(probe: StopProbe) {

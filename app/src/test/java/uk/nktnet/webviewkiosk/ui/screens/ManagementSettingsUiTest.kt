@@ -38,6 +38,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.navigation.NavController
 import com.rosan.dhizuku.aidl.IDhizukuRequestPermissionListener
 import java.util.concurrent.TimeUnit
+import kotlin.reflect.KMutableProperty1
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,18 +64,23 @@ import org.robolectric.util.ReflectionHelpers
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
 import uk.nktnet.webviewkiosk.activation.ActivationResult
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.data.ManagementCapabilities
 import uk.nktnet.webviewkiosk.config.data.ManagementOwner
 import uk.nktnet.webviewkiosk.config.data.ManagementUserType
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.publishRestrictions
+import uk.nktnet.webviewkiosk.managers.BlockingOwnerShadow
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.DhizukuResolver
+import uk.nktnet.webviewkiosk.managers.duringOwnerRefresh
 import uk.nktnet.webviewkiosk.ui.components.setting.ManagementStatusCard
 import uk.nktnet.webviewkiosk.ui.components.setting.ShizukuActivationSection
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.owner.locktaskfeature.LockTaskFeatureBlockActivityStartInTaskSetting
@@ -745,6 +751,156 @@ class ManagementSettingsUiTest {
         click(message(R.string.ui_save))
         assertEquals(true, saved)
         assertNoText(message(R.string.ui_save))
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun saveHomeSurvivesRefreshDuringCapabilityRead() {
+        checkFeatureSave(
+            R.string.device_owner_lock_task_feature_home_title,
+            UserSettings::lockTaskFeatureHome,
+        ) {
+            LockTaskFeatureHomeSetting(null)
+        }
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun saveOverviewSurvivesRefreshDuringCapabilityRead() {
+        checkFeatureSave(
+            R.string.device_owner_lock_task_feature_overview_title,
+            UserSettings::lockTaskFeatureOverview,
+        ) {
+            LockTaskFeatureOverviewSetting(null)
+        }
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun saveGlobalActionsSurvivesRefreshDuringCapabilityRead() {
+        checkFeatureSave(
+            R.string.device_owner_lock_task_feature_global_actions_title,
+            UserSettings::lockTaskFeatureGlobalActions,
+        ) {
+            LockTaskFeatureGlobalActionsSetting(null)
+        }
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun saveNotificationsSurvivesRefreshDuringCapabilityRead() {
+        checkFeatureSave(
+            R.string.device_owner_lock_task_feature_notifications_title,
+            UserSettings::lockTaskFeatureNotifications,
+        ) {
+            LockTaskFeatureNotificationsSetting(null)
+        }
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun saveSystemInfoSurvivesRefreshDuringCapabilityRead() {
+        checkFeatureSave(
+            R.string.device_owner_lock_task_feature_system_info_title,
+            UserSettings::lockTaskFeatureSystemInfo,
+        ) {
+            LockTaskFeatureSystemInfoSetting(null)
+        }
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun saveKeyguardSurvivesRefreshDuringCapabilityRead() {
+        checkFeatureSave(
+            R.string.device_owner_lock_task_feature_keyguard_title,
+            UserSettings::lockTaskFeatureKeyguard,
+        ) {
+            LockTaskFeatureKeyguardSetting(null)
+        }
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.R, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun saveBlockActivityStartInTaskSurvivesRefreshDuringCapabilityRead() {
+        checkFeatureSave(
+            R.string
+                .device_owner_lock_task_feature_block_activity_start_in_task_title,
+            UserSettings::lockTaskFeatureBlockActivityStartInTask,
+        ) {
+            LockTaskFeatureBlockActivityStartInTaskSetting(null)
+        }
+    }
+
+    private fun checkFeatureSave(
+        title: Int,
+        feature: KMutableProperty1<UserSettings, Boolean>,
+        field: @Composable () -> Unit,
+    ) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        shadowOf(manager)
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        val settings =
+            UserSettings(app).apply {
+                settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+                // Overview and Notifications require Home.
+                lockTaskFeatureHome = true
+            }
+        feature.set(settings, false)
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        render(content = field)
+        openField(message(title))
+        click(message(R.string.ui_select))
+        click(message(R.string.ui_true))
+
+        duringOwnerRefresh(
+            app,
+            whilePending = {
+                frames()
+                assertFalse(feature.get(settings))
+                assertText(message(R.string.ui_save))
+            },
+        ) {
+            click(message(R.string.ui_save))
+        }
+
+        // Deliver the approval with the frame clock paused. A write can land
+        // after the last frame, before Compose removes the old dialog.
+        awaitMainThreadCondition { feature.get(settings) }
+        assertTrue(feature.get(UserSettings(app)))
+        awaitPolicyChange {
+            nodes().none { it.config.contains(SemanticsProperties.IsDialog) }
+        }
+        assertNoText(message(R.string.ui_save))
+        assertText(message(R.string.ui_true))
+        assertNoText(message(R.string.ui_false))
+        openField(message(title))
+        awaitPolicyText(R.string.ui_save)
+        assertText(message(R.string.ui_true))
+        assertNoText(message(R.string.ui_false))
     }
 
     private fun restrictHome() {

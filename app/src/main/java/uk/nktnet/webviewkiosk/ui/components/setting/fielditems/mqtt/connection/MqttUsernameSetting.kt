@@ -10,7 +10,7 @@ import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 
 @Composable
-fun MqttUsernameSetting() {
+fun MqttUsernameSetting(onSaved: (String) -> Unit) {
     val context = LocalContext.current
     val userSettings = remember { UserSettings(context) }
     val settingKey = UserSettingsKeys.Mqtt.Connection.USERNAME
@@ -21,6 +21,9 @@ fun MqttUsernameSetting() {
         settingKey = settingKey,
         restricted = userSettings.isRestricted(settingKey),
         isMultiline = false,
-        onSave = { userSettings.mqttUsername = it },
+        onSave = {
+            userSettings.mqttUsername = it
+            onSaved(userSettings.mqttUsername)
+        },
     )
 }

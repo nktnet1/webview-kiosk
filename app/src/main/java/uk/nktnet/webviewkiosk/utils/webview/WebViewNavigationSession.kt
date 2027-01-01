@@ -1,5 +1,10 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+
 /** State owned by one WebView, including loads that have not committed yet. */
 internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean) {
     private data class Load(
@@ -8,6 +13,7 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
         var historyEntryId: String?,
         var awaitingRedirectCommit: Boolean = false,
         var hasCommittedDifferentUrl: Boolean = false,
+        var previousCertificateRequests: List<Job> = emptyList(),
     )
 
     private var load: Load? = null
@@ -15,8 +21,26 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
     private var committedHistoryIndex: Int? = null
     private var committedOriginalUrl: String? = null
     private var sameDocumentNavigation = false
+    private var certificateRequests: CoroutineScope? = null
 
     fun isActive(): Boolean = !disposed && isOwnerActive()
+
+    // A document can still request certificates for subresources after its
+    // main frame finishes. PDF requests have their own source-token lifetime.
+    fun documentCertificateScope(viewScope: CoroutineScope): CoroutineScope {
+        val context = viewScope.coroutineContext
+        return certificateRequests
+            ?: CoroutineScope(context + SupervisorJob(context[Job])).also {
+                certificateRequests = it
+            }
+    }
+
+    fun cancelCertificateRequests() {
+        load?.previousCertificateRequests = emptyList()
+        val previous = certificateRequests
+        certificateRequests = null
+        previous?.cancel()
+    }
 
     fun beginLoad(
         url: String,
@@ -27,6 +51,15 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
         if (!isActive()) {
             return false
         }
+        replaceLoad(
+            url,
+            currentEntryId.takeIf { sameNavigationUrl(historyUrl, currentEntryUrl) },
+        )
+        cancelCertificateRequests()
+        return true
+    }
+
+    private fun replaceLoad(url: String, historyEntryId: String?) {
         committedHistoryIndex = null
         committedOriginalUrl = null
         sameDocumentNavigation = false
@@ -34,17 +67,18 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
             Load(
                 requestedUrl = url,
                 latestUrl = url,
-                historyEntryId =
-                    currentEntryId.takeIf {
-                        sameNavigationUrl(historyUrl, currentEntryUrl)
-                    },
+                historyEntryId = historyEntryId,
             )
-        return true
     }
 
-    fun mainFrameNavigation(url: String, isRedirect: Boolean?) {
+    fun mainFrameNavigation(
+        url: String,
+        isRedirect: Boolean?,
+        currentUrl: String? = null,
+        hasFrameMetadata: Boolean = isRedirect != null,
+    ): Boolean {
         if (!isActive()) {
-            return
+            return false
         }
         val pending = load
         // Before API 24 the override callback cannot distinguish a redirect.
@@ -53,8 +87,30 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
             pending.latestUrl = url
             pending.awaitingRedirectCommit = true
         } else {
-            beginLoad(url, null, null)
+            replaceLoad(url, null)
         }
+
+        // Fragment changes can stay in the same document, and a URL-only
+        // override may be an iframe. Wait for onPageStarted in those cases.
+        val startsDocument =
+            hasFrameMetadata &&
+                (currentUrl == null ||
+                    url == currentUrl ||
+                    url.substringBefore('#') != currentUrl.substringBefore('#'))
+        if (startsDocument) {
+            cancelCertificateRequests()
+        } else {
+            // A certificate challenge for the next document can arrive before
+            // onPageStarted. Only retire requests already in flight here.
+            load?.previousCertificateRequests =
+                certificateRequests
+                    ?.coroutineContext
+                    ?.get(Job)
+                    ?.children
+                    ?.toList()
+                    .orEmpty()
+        }
+        return startsDocument
     }
 
     fun acceptsPageStart(url: String?): Boolean {
@@ -68,8 +124,15 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
     }
 
     // POST loads can start without a shouldOverrideUrlLoading callback.
-    fun pageStarted(url: String): Boolean =
-        load == null && beginLoad(url, null, null)
+    fun pageStarted(url: String): Boolean {
+        val pending = load ?: return beginLoad(url, null, null)
+        // The accepted start may be for the original request when a later
+        // URL-only override came from an iframe.
+        val previous = pending.previousCertificateRequests
+        pending.previousCertificateRequests = emptyList()
+        previous.forEach { it.cancel() }
+        return false
+    }
 
     fun acceptsHistory(
         url: String?,
@@ -187,6 +250,7 @@ internal class WebViewNavigationSession(private val isOwnerActive: () -> Boolean
         }
         disposed = true
         load = null
+        cancelCertificateRequests()
         return true
     }
 }

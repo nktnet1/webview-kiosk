@@ -152,7 +152,8 @@ private suspend fun preparePackageLaunch(
     canProceed: () -> Boolean,
 ): PackageLaunchPolicy? =
     withContext(Dispatchers.IO) {
-        if (!canProceed()) {
+        val restrictions = ManagedRestrictions.get(context)
+        if (!restrictions.awaitApproval(canProceed)) {
             return@withContext null
         }
         val lockTaskMode = getPackageLaunchLockMode(activityManager)
@@ -191,7 +192,6 @@ private suspend fun preparePackageLaunch(
         }
         // Wait outside the policy mutex so a managed refresh cannot stall
         // unrelated device-owner work.
-        val restrictions = ManagedRestrictions.get(context)
         if (!restrictions.awaitCurrentForPolicy()) {
             return@withContext null
         }
@@ -199,10 +199,7 @@ private suspend fun preparePackageLaunch(
         val canUsePolicy = {
             canUseLockMode() && configurationApproval()
         }
-        DeviceOwnerManager.withPolicy {
-            if (!canUsePolicy()) {
-                return@withPolicy null
-            }
+        DeviceOwnerManager.withPolicy(context, canUsePolicy) { permittedNow ->
             val dpm =
                 context.getSystemService(Context.DEVICE_POLICY_SERVICE)
                     as DevicePolicyManager
@@ -231,8 +228,12 @@ private suspend fun preparePackageLaunch(
             DeviceOwnerManager.initBlocking(context.applicationContext)
             val requiresHome =
                 DeviceOwnerManager.getCapabilities(context).lockTaskFeatures
+            if (!permittedNow()) {
+                return@withPolicy null
+            }
             val userSettings = UserSettings(context)
-            if (requiresHome && !userSettings.lockTaskFeatureHome) {
+            val homeAllowed = { !requiresHome || userSettings.lockTaskFeatureHome }
+            if (!homeAllowed()) {
                 ToastManager.show(
                     context,
                     context.getString(
@@ -242,14 +243,9 @@ private suspend fun preparePackageLaunch(
                 )
                 return@withPolicy null
             }
-            val canLaunch = {
-                canUsePolicy() && (!requiresHome || userSettings.lockTaskFeatureHome)
-            }
-            if (!canLaunch()) {
-                return@withPolicy null
-            }
-            applyLockTaskFeatures(context, canLaunch)
-            if (!canLaunch()) {
+            val update =
+                applyLockTaskFeatures(context) { permittedNow() && homeAllowed() }
+            if (update != FeatureUpdate.COMPLETE) {
                 return@withPolicy null
             }
             PackageLaunchPolicy(
@@ -257,7 +253,7 @@ private suspend fun preparePackageLaunch(
                 options = ActivityOptions.makeBasic().setLockTaskEnabled(true),
                 intentFlags =
                     Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
-                canDispatch = canLaunch,
+                canDispatch = { canUsePolicy() && homeAllowed() },
             )
         }
     }
@@ -268,13 +264,15 @@ internal suspend fun openPackageAsync(
     activityName: String? = null,
     intent: Intent? = null,
     canDispatch: () -> Boolean = { true },
+    awaitApproval: suspend () -> Boolean = { true },
 ) =
     withContext(Dispatchers.Main.immediate) {
         val caller = currentCoroutineContext()
+        // Remote commands use the application context and their own approval.
+        val localApproval =
+            (context as? MainActivity)?.captureResumedSessionApproval()
         val canProceed = {
-            caller.isActive &&
-                canDispatch() &&
-                (context as? MainActivity)?.isPolicyEventHost() != false
+            caller.isActive && localApproval?.invoke() != false && canDispatch()
         }
         try {
             val activityManager =
@@ -287,7 +285,10 @@ internal suspend fun openPackageAsync(
                     canProceed,
                 ) ?: return@withContext
 
-            if (!canProceed()) {
+            // A resume can start a managed refresh during the lock-mode
+            // query. Suspend outside the owner mutex, then recheck the caller.
+            val restrictions = ManagedRestrictions.get(context)
+            if (!awaitApproval() || !restrictions.awaitApproval(canProceed)) {
                 return@withContext
             }
             val launchIntent =
@@ -303,7 +304,10 @@ internal suspend fun openPackageAsync(
             if (launchIntent != null) {
                 // Recheck the current mode and approved settings after the
                 // worker returns and immediately before dispatch.
-                if (!policy.canDispatch()) {
+                if (
+                    !awaitApproval() ||
+                        !restrictions.awaitApproval(policy.canDispatch)
+                ) {
                     return@withContext
                 }
                 if (policy.isLocked) {

@@ -1,14 +1,18 @@
 package uk.nktnet.webviewkiosk.ui.screens
 
 import android.app.ActivityManager
+import android.app.admin.DevicePolicyManager
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Insets
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
 import android.view.View
@@ -22,8 +26,10 @@ import android.webkit.WebView
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.platform.WindowRecomposerPolicy
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
@@ -33,23 +39,32 @@ import androidx.navigation.NavHostController
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewClientCompat
+import java.io.ByteArrayInputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -66,31 +81,51 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowWebView
+import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.Android6KioskActivity
+import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.FilterListStore
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.HistoryTestApplication
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.historyIndex
 import uk.nktnet.webviewkiosk.config.historyStack
 import uk.nktnet.webviewkiosk.config.option.ImmersiveModeOption
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
 import uk.nktnet.webviewkiosk.config.option.RefreshOnNetworkAvailableOption
+import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
+import uk.nktnet.webviewkiosk.config.remote.outbound.OutboundDisconnectingEvent.DisconnectCause
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.BlockingOwnerShadow
+import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
+import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
+import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
+import uk.nktnet.webviewkiosk.managers.duringOwnerRefresh
+import uk.nktnet.webviewkiosk.services.LoopbackMqttBroker
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
+import uk.nktnet.webviewkiosk.testing.ShadowOsWithRename
 import uk.nktnet.webviewkiosk.utils.WEBVIEW_RECREATION_REQUEST_KEY
 import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
+import uk.nktnet.webviewkiosk.utils.openPackageAsync
+import uk.nktnet.webviewkiosk.utils.requestManualLock
+import uk.nktnet.webviewkiosk.utils.resolveLocalFileLink
+import uk.nktnet.webviewkiosk.utils.unlockWithAuthIfRequiredAsync
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
@@ -101,7 +136,7 @@ import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
 @Config(sdk = [Build.VERSION_CODES.P])
 @LooperMode(LooperMode.Mode.PAUSED)
 class MainActivityWebViewRefreshTest {
-    private lateinit var activityController: ActivityController<MainActivity>
+    private lateinit var activityController: ActivityController<out MainActivity>
     private lateinit var activity: MainActivity
     private lateinit var view: ComposeView
     private lateinit var recomposer: Recomposer
@@ -1950,6 +1985,325 @@ class MainActivityWebViewRefreshTest {
         }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun android6HomeRedirectDoesNotResetHistoryInTheRoutingTask() {
+        UserSettings(activity).resetOnLaunch = true
+        val history = SystemSettings(activity)
+        val pages = listOf(HistoryEntry(url = "https://example.org/previous"))
+        history.historyStack = pages
+        history.historyIndex = 0
+        activityController.pause().stop().destroy()
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        activityController =
+            Robolectric.buildActivity(HomeActivity::class.java, home).create()
+        attachRestoredActivity()
+        activityController.start().resume().visible()
+        awaitCondition { shadowOf(activity).peekNextStartedActivity() != null }
+        val redirect = shadowOf(activity).nextStartedActivity
+        assertEquals(
+            Android6KioskActivity::class.java.name,
+            redirect.component?.className,
+        )
+        frames()
+        assertEquals(pages, history.historyStack)
+        assertTrue(mountedWebViews().isEmpty())
+
+        activityController.pause().stop().start().resume().visible()
+        awaitCondition { mountedWebViews().size == 1 }
+        assertEquals(pages, history.historyStack)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M])
+    fun android6RoutingTaskDoesNotOpenAPageBeforeThePrivateTaskTakesOver() {
+        val link = Uri.parse("https://example.org/meeting")
+        UserSettings(activity).lockOnLaunch = true
+        activityController.pause().stop().destroy()
+        activityController =
+            Robolectric.buildActivity(
+                    MainActivity::class.java,
+                    Intent(Intent.ACTION_VIEW, link),
+                )
+                .create()
+        attachRestoredActivity()
+        activityController.start().resume().visible()
+        awaitCondition { shadowOf(activity).peekNextStartedActivity() != null }
+        val redirect = shadowOf(activity).nextStartedActivity
+        assertEquals(
+            Android6KioskActivity::class.java.name,
+            redirect.component?.className,
+        )
+        // Starting another task is asynchronous. Frames can still arrive
+        // before the current activity receives onPause.
+        frames()
+        assertTrue(
+            "The browser rendered before the kiosk locked",
+            mountedWebViews().isEmpty(),
+        )
+        activityController.pause().stop().start().resume().visible()
+        awaitCondition { mountedWebViews().size == 1 }
+        assertEquals("about:blank", shadowOf(webView()).lastLoadedUrl)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class],
+    )
+    fun android6LockedDocumentIsImportedOnceByTheVisibleKiosk() {
+        val uri = Uri.parse("content://test.import/plan.txt")
+        val text = "Shared during the Android 6 lock redirect"
+        val reads = AtomicInteger()
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            reads.incrementAndGet()
+            ByteArrayInputStream(text.toByteArray())
+        }
+        UserSettings(activity).lockOnLaunch = true
+        activityController.pause().stop().destroy()
+        val release = CountDownLatch(1)
+        try {
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(15, TimeUnit.SECONDS))
+                Bundle()
+            }
+            val launch = Intent(Intent.ACTION_VIEW, uri)
+            activityController =
+                Robolectric.buildActivity(MainActivity::class.java, launch).create()
+            attachRestoredActivity()
+            activityController.start().resume().visible()
+            frames()
+            assertFalse(activity.launchLockReady)
+            assertEquals(0, reads.get())
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+        }
+
+        awaitCondition { shadowOf(activity).peekNextStartedActivity() != null }
+        val redirect = shadowOf(activity).nextStartedActivity
+        assertEquals(0, reads.get())
+        activityController.pause().stop().destroy()
+        activityController =
+            Robolectric.buildActivity(Android6KioskActivity::class.java, redirect)
+                .create()
+        attachRestoredActivity()
+        activityController.start().resume().visible()
+        awaitCondition { mountedWebViews().size == 1 }
+        val link = Uri.parse(shadowOf(webView()).lastLoadedUrl)
+        assertEquals(text, link.resolveLocalFileLink(activity)?.readText())
+        assertEquals(1, reads.get())
+        activity.stopLockTask()
+    }
+
+    @Test
+    fun newerLinkSupersedesPendingAttachment() {
+        val target = "https://example.invalid/newer"
+        checkPendingAttachment(Intent(Intent.ACTION_VIEW, Uri.parse(target)), target)
+    }
+
+    @Test
+    fun enabledHomeSupersedesPendingAttachment() {
+        val settings =
+            UserSettings(activity).apply {
+                allowGoHome = true
+                homeUrl = "https://example.invalid/home"
+            }
+        checkPendingAttachment(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            settings.homeUrl,
+        )
+    }
+
+    private fun checkPendingAttachment(next: Intent, expected: String) {
+        val uri = Uri.parse("content://test.import/incoming.pdf")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            entered.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+            object : ByteArrayInputStream(byteArrayOf(1, 2, 3)) {
+                override fun close() {
+                    super.close()
+                    closed.countDown()
+                }
+            }
+        }
+        try {
+            activityController.newIntent(Intent(Intent.ACTION_VIEW, uri))
+            awaitCondition { entered.count == 0L }
+            assertTrue(mountedWebViews().isEmpty())
+            activityController.newIntent(next)
+            // HOME needs an asynchronous policy check before replacing the upload.
+            awaitCondition { mountedWebViews().size == 1 }
+            assertEquals(expected, shadowOf(webView()).lastLoadedUrl)
+        } finally {
+            release.countDown()
+        }
+        awaitCondition { closed.count == 0L }
+        assertEquals(expected, shadowOf(webView()).lastLoadedUrl)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun homeCannotOpenAnImportedFileWhileItsPolicyReadIsPending() {
+        checkHomeDuringImport(coldLaunch = false, allowHome = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun disabledHomeOpensTheCompletedImportOnlyAfterThePolicyRead() {
+        checkHomeDuringImport(coldLaunch = false, allowHome = false)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun enabledHomeSupersedesAnInFlightLaunchImport() {
+        checkHomeDuringImport(coldLaunch = true, allowHome = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class, ShadowOsWithRename::class])
+    fun disabledHomeDoesNotRestartAnInFlightLaunchImport() {
+        checkHomeDuringImport(coldLaunch = true, allowHome = false)
+    }
+
+    private fun checkHomeDuringImport(coldLaunch: Boolean, allowHome: Boolean) {
+        val homePage = "https://example.invalid/home"
+        UserSettings(activity).apply {
+            allowGoHome = allowHome
+            homeUrl = homePage
+        }
+        val uri = Uri.parse("content://test.import/once.txt")
+        val reads = AtomicInteger()
+        val release = CountDownLatch(1)
+        val text = "A single document"
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            reads.incrementAndGet()
+            check(release.await(15, TimeUnit.SECONDS))
+            ByteArrayInputStream(text.toByteArray())
+        }
+        try {
+            val document = Intent(Intent.ACTION_VIEW, uri)
+            if (coldLaunch) {
+                activityController.pause().stop().destroy()
+                activityController =
+                    Robolectric.buildActivity(MainActivity::class.java, document)
+                        .create()
+                attachRestoredActivity()
+                activityController.start().resume().visible()
+            } else {
+                activityController.newIntent(document)
+            }
+            awaitCondition { reads.get() == 1 && loadingProgress().isNotEmpty() }
+            assertTrue(mountedWebViews().isEmpty())
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            whileHomePolicyIsPending(home) {
+                if (!coldLaunch) {
+                    // Let a warm import finish first. On a cold launch keep
+                    // the provider open until the HOME decision arrives.
+                    release.countDown()
+                    awaitCondition {
+                        mountedWebViews().isNotEmpty() || loadingProgress().isEmpty()
+                    }
+                }
+                assertTrue(
+                    "The attachment must not load before HOME is resolved",
+                    mountedWebViews().isEmpty(),
+                )
+            }
+            awaitCondition { ManagedRestrictions.get(activity).isCurrent }
+        } finally {
+            release.countDown()
+        }
+        awaitCondition { mountedWebViews().size == 1 }
+        assertEquals("A shared document may only be readable once", 1, reads.get())
+        val loaded = shadowOf(webView()).lastLoadedUrl
+        if (allowHome) {
+            assertEquals(homePage, loaded)
+        } else {
+            assertEquals(
+                text,
+                Uri.parse(loaded).resolveLocalFileLink(activity)?.readText(),
+            )
+        }
+    }
+
+    @Test
+    fun externalLinkDuringSettingsRestorationOpensOnceWhenWebViewIsReady() {
+        val link = "https://example.invalid/next"
+        restoreSettingsWith(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+        assertEquals(link, shadowOf(webView()).lastLoadedUrl)
+    }
+
+    @Config(shadows = [ShadowOsWithRename::class])
+    @Test
+    fun attachmentDuringSettingsRestorationOpensTheImportedFile() {
+        val uri = Uri.parse("content://test.import/incoming.txt")
+        val text = "Shared during startup"
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            ByteArrayInputStream(text.toByteArray())
+        }
+        restoreSettingsWith(Intent(Intent.ACTION_VIEW, uri))
+        val link = Uri.parse(shadowOf(webView()).lastLoadedUrl)
+        assertEquals(
+            "Loaded $link",
+            text,
+            link.resolveLocalFileLink(activity)?.readText(),
+        )
+    }
+
+    @Test
+    fun homeDuringSettingsRestorationOpensWhenWebViewIsReady() {
+        val settings =
+            UserSettings(activity).apply {
+                allowGoHome = true
+                homeUrl = "https://example.invalid/home"
+            }
+        restoreSettingsWith(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+        )
+        assertEquals(settings.homeUrl, shadowOf(webView()).lastLoadedUrl)
+    }
+
+    @Test
+    fun disabledHomeDuringSettingsRestorationKeepsSettingsOpen() {
+        UserSettings(activity).allowGoHome = false
+        restoreSettingsWith(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            expectedRoute = Screen.Settings.route,
+        )
+    }
+
+    private fun restoreSettingsWith(
+        intent: Intent,
+        expectedRoute: String = Screen.WebView.route,
+    ) {
+        controller().navigate(Screen.Settings.route)
+        frames()
+        assertEquals(Screen.Settings.route, controller().currentDestination?.route)
+        // Android can redeliver a launch to a restored task before the first
+        // frame has installed the navigation graph.
+        val state = Bundle()
+        activityController.pause().saveInstanceState(state).stop().destroy()
+        activityController =
+            Robolectric.buildActivity(MainActivity::class.java).create(state)
+        attachRestoredActivity()
+        activityController
+            .start()
+            .restoreInstanceState(state)
+            .newIntent(intent)
+            .resume()
+            .visible()
+        awaitCondition { controller().currentBackStackEntry != null }
+        repeat(3) { frames() }
+        assertEquals(expectedRoute, controller().currentDestination?.route)
+        assertNull(activity.consumeWebViewStartUrl())
+    }
+
+    @Test
     fun acceptedExternalUrlRecreatesTheWebViewAndLoadsTheNewTarget() {
         val before = webView()
         val url = "https://example.invalid/external?revision=2"
@@ -1966,8 +2320,56 @@ class MainActivityWebViewRefreshTest {
         assertEquals("", SystemSettings(activity).intentUrl)
     }
 
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    @Test
+    fun homeCannotClearHistoryWhileTheResumeReadIsDisablingIt() {
+        val store = ManagedRestrictions.get(activity)
+        runBlocking { store.awaitCurrent() }
+        UserSettings(activity).apply {
+            allowGoHome = true
+            clearHistoryOnHome = true
+        }
+        val history = SystemSettings(activity)
+        val pages = listOf(HistoryEntry(url = "https://example.invalid/previous"))
+        history.historyStack = pages
+        history.historyIndex = 0
+        val before = webView()
+        val release = CountDownLatch(1)
+        try {
+            activityController.pause()
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle().apply {
+                    putBoolean(UserSettingsKeys.WebBrowsing.ALLOW_GO_HOME, false)
+                }
+            }
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            activityController.newIntent(home).resume()
+            assertFalse(store.isCurrent)
+            frames()
+            assertEquals(pages, history.historyStack)
+            assertSame(before, webView())
+            release.countDown()
+            awaitCondition { store.isCurrent && !UserSettings(activity).allowGoHome }
+            assertEquals(pages, history.historyStack)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+        }
+    }
+
     @Test
     fun androidHomeClearsHistoryOnlyWhenClearHistoryOnHomeIsEnabled() {
+        checkAndroidHomeHistory(holdRefresh = false)
+    }
+
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    @Test
+    fun resumedAndroidHomeWaitsForPolicyBeforeChangingPageOrHistory() {
+        checkAndroidHomeHistory(holdRefresh = true)
+    }
+
+    private fun checkAndroidHomeHistory(holdRefresh: Boolean) {
         val settings = UserSettings(activity)
         val history = SystemSettings(activity)
         val pages =
@@ -1983,20 +2385,55 @@ class MainActivityWebViewRefreshTest {
             history.historyIndex = pages.lastIndex
             val before = webView()
 
-            activityController.newIntent(home)
-            frames()
+            if (holdRefresh) {
+                whileHomePolicyIsPending(home) {
+                    assertSame(before, webView())
+                    assertEquals(pages, history.historyStack)
+                    assertEquals(pages.lastIndex, history.historyIndex)
+                }
+            } else {
+                activityController.newIntent(home)
+            }
+
+            // Compose frames can finish before the HOME policy read returns.
+            // Wait for the replacement to mount even when no read is held.
+            awaitCondition {
+                val mounted = mountedWebViews().singleOrNull()
+                mounted != null && mounted !== before
+            }
 
             val after = webView()
             assertNotSame(before, after)
             assertEquals(settings.homeUrl, shadowOf(after).lastLoadedUrl)
-            assertEquals(
+            val expectedHistory =
                 if (clearOnHome) {
                     emptyList()
                 } else {
                     pages
-                },
-                history.historyStack,
-            )
+                }
+            assertEquals(expectedHistory, history.historyStack)
+            assertEquals(expectedHistory.lastIndex, history.historyIndex)
+        }
+    }
+
+    private fun whileHomePolicyIsPending(home: Intent, checkPending: () -> Unit) {
+        val store = ManagedRestrictions.get(activity)
+        awaitCondition { store.isCurrent }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            activityController.newIntent(home)
+            awaitCondition { entered.count == 0L }
+            assertFalse(store.isCurrent)
+            checkPending()
+        } finally {
+            BlockingRestrictionsShadow.onRead = null
+            release.countDown()
         }
     }
 
@@ -2184,6 +2621,467 @@ class MainActivityWebViewRefreshTest {
     }
 
     @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun mqttBackSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.MQTT, back = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun mqttForwardSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.MQTT, back = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushBackSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.UNIFIEDPUSH, back = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushForwardSurvivesResumeDuringHistoryLookup() {
+        checkRemoteNavigation(Source.UNIFIEDPUSH, back = false)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun remoteBackCannotNavigateAfterPushIsDisabledDuringHistoryLookup() {
+        checkRemoteNavigation(Source.UNIFIEDPUSH, back = true, disable = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun remoteForwardCannotOverrideANewerLoadWhileWaitingForSettings() {
+        checkRemoteNavigation(Source.MQTT, back = false, supersede = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "lock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "lock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "lock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "unlock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "unlock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "unlock")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttDeviceLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "lock_device")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushDeviceLockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "lock_device")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localLockedAppLaunchSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "launch_package")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun mqttLockedAppLaunchSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.MQTT, "launch_package")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun unifiedPushLockedAppLaunchSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(Source.UNIFIEDPUSH, "launch_package")
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun authenticatedUnlockSurvivesRefreshDuringPolicyRead() {
+        checkKioskActionDuringRefresh(null, "unlock", authenticate = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun localLockSurvivesRefreshDuringFeaturePreparation() {
+        checkKioskActionDuringRefresh(null, "lock", interruptRead = 2)
+    }
+
+    @Suppress(
+        "DEPRECATION",
+    ) // Robolectric exposes the per-activity lock flag only here.
+    private fun checkKioskActionDuringRefresh(
+        source: Source?,
+        command: String,
+        authenticate: Boolean = false,
+        interruptRead: Int = 1,
+    ) {
+        val app = activity.application
+        val preferences = UserSettings(app)
+        val dpm = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val player = ComponentName("example.player", "example.player.LaunchActivity")
+        shadowOf(app.packageManager).apply {
+            addActivityIfNotPresent(player).exported = true
+            addIntentFilterForActivity(
+                player,
+                IntentFilter(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                },
+            )
+        }
+        shadowOf(dpm).setDeviceOwner(admin)
+        dpm.setLockTaskPackages(admin, arrayOf(app.packageName, player.packageName))
+        preferences.lockTaskFeatureHome = true
+        awaitMainThreadResult {
+            ManagedRestrictions.get(app).awaitCurrent()
+            DeviceOwnerManager.init(app)
+        }
+        val broker =
+            if (source == Source.MQTT) {
+                LoopbackMqttBroker()
+            } else {
+                null
+            }
+        val locks = AtomicInteger()
+        BlockingOwnerShadow.onDeviceLock = { locks.incrementAndGet() }
+        try {
+            val connection = connectCommandBroker(broker)
+            if (command == "unlock" || command == "launch_package") {
+                activity.startLockTask()
+                shadowOf(app.getSystemService(ActivityManager::class.java))
+                    .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+            }
+            val action =
+                duringOwnerRefresh(
+                    app,
+                    interruptRead,
+                    whilePending = {
+                        assertEquals(0, locks.get())
+                        assertNull(shadowOf(app).peekNextStartedActivity())
+                        assertEquals(
+                            command == "unlock" || command == "launch_package",
+                            shadowOf(activity).isLockTask,
+                        )
+                    },
+                ) {
+                    if (source == null) {
+                        startLocalKioskAction(
+                            command,
+                            player.packageName,
+                            authenticate,
+                        )
+                    } else {
+                        val completed =
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                RemoteMessageManager.commandsFlow.first {
+                                    it.source == source &&
+                                        it.message.messageId == "policy"
+                                }
+                            }
+                        val payload =
+                            JSONObject()
+                                .put("messageId", "policy")
+                                .put("command", command)
+                                .put("interact", false)
+                        if (command == "launch_package") {
+                            payload.put(
+                                "data",
+                                JSONObject().put("packageName", player.packageName),
+                            )
+                        }
+                        sendRemoteCommand(connection, payload)
+                        completed
+                    }
+                }
+            awaitCondition { action.isCompleted }
+            assertFalse(action.isCancelled)
+            when (command) {
+                "lock" -> {
+                    assertTrue(shadowOf(activity).isLockTask)
+                    val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+                    assertEquals(home, dpm.getLockTaskFeatures(admin) and home)
+                }
+                "unlock" -> assertFalse(shadowOf(activity).isLockTask)
+                "lock_device" -> assertEquals(1, locks.get())
+                "launch_package" -> {
+                    assertEquals(
+                        player,
+                        shadowOf(app).nextStartedActivity?.component,
+                    )
+                    assertNull(shadowOf(app).nextStartedActivity)
+                }
+            }
+        } finally {
+            BlockingOwnerShadow.onDeviceLock = null
+            if (broker != null) {
+                MqttManager.disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
+                broker.close()
+            }
+        }
+    }
+
+    private fun startLocalKioskAction(
+        command: String,
+        packageName: String,
+        authenticate: Boolean,
+    ): Job {
+        val preferences = UserSettings(activity)
+        return when (command) {
+            "lock" ->
+                scope.requestManualLock(activity, activity::isApplicationEventHost)
+            "launch_package" ->
+                scope.launch { openPackageAsync(activity, packageName) }
+            "unlock" ->
+                if (authenticate) {
+                    preferences.unlockAuthRequirement =
+                        UnlockAuthRequirementOption.REQUIRE
+                    preferences.customAuthPassword = "test-password"
+                    AuthenticationManager.showUnlockAuthenticationPrompt(
+                        "Unlock",
+                        "Unlock",
+                    )
+                    AuthenticationManager.customAuthSuccess(
+                        AuthenticationManager.customAuthRequest.value,
+                    )
+                    assertTrue(AuthenticationManager.hasValidSession())
+                    checkNotNull(activity.completePendingUnlockAuthentication())
+                } else {
+                    preferences.unlockAuthRequirement =
+                        UnlockAuthRequirementOption.OFF
+                    scope.launch { unlockWithAuthIfRequiredAsync(activity) }
+                }
+            else -> error(command)
+        }
+    }
+
+    private fun connectCommandBroker(
+        broker: LoopbackMqttBroker?,
+    ): LoopbackMqttBroker.Connection? {
+        val app = activity.application
+        return broker?.let {
+            UserSettings(app).apply {
+                mqttUseForegroundService = false
+                mqttServerHost = "127.0.0.1"
+                mqttServerPort = it.port
+                mqttClientId = "webview-navigation"
+                mqttUseTls = false
+                mqttUseWebSocket = false
+                mqttAutomaticReconnect = false
+                mqttSubscribeCommandTopic = "test/navigation"
+                mqttEnabled = true
+            }
+            MqttManager.connect(app)
+            it.awaitConnection().also { socket ->
+                socket.acknowledgeConnect()
+                awaitCondition { "test/navigation" in socket.subscriptions }
+            }
+        }
+    }
+
+    private fun sendRemoteCommand(
+        connection: LoopbackMqttBroker.Connection?,
+        payload: JSONObject,
+    ) {
+        val app = activity.application
+        val preferences = UserSettings(app)
+        if (connection != null) {
+            connection.publish("test/navigation", payload.toString())
+        } else {
+            preferences.unifiedPushEnabled = true
+            preferences.unifiedPushInstance = "navigation"
+            payload.put("type", "command")
+            runBlocking {
+                UnifiedPushManager.handleMessage(
+                    app,
+                    PushMessage(
+                        payload.toString().toByteArray(),
+                        decrypted = true,
+                    ),
+                    "navigation",
+                )
+            }
+        }
+    }
+
+    private fun checkRemoteNavigation(
+        source: Source,
+        back: Boolean,
+        disable: Boolean = false,
+        supersede: Boolean = false,
+    ) {
+        val app = activity.application
+        val preferences = UserSettings(app)
+        val settings = SystemSettings(app)
+        val view = webView()
+        val pages = listOf("https://example.invalid/a", "https://example.invalid/b")
+        val start =
+            if (back) {
+                1
+            } else {
+                0
+            }
+        val target = 1 - start
+        view.loadUrl(pages[start])
+        view.webViewClient.onPageStarted(view, pages[start], null)
+        view.webViewClient.onPageFinished(view, pages[start])
+        settings.historyStack = pages.map { HistoryEntry(url = it) }
+        settings.historyIndex = start
+        frames()
+        assertEquals(pages[start], settings.currentUrl)
+        val broker =
+            if (source == Source.MQTT) {
+                LoopbackMqttBroker()
+            } else {
+                null
+            }
+        val release = CountDownLatch(1)
+        val completed =
+            scope.async(start = CoroutineStart.UNDISPATCHED) {
+                RemoteMessageManager.commandsFlow.first {
+                    it.message.messageId == "navigate"
+                }
+            }
+        try {
+            val connection = connectCommandBroker(broker)
+            val payload =
+                JSONObject()
+                    .put("messageId", "navigate")
+                    .put(
+                        "command",
+                        if (back) {
+                            "go_back"
+                        } else {
+                            "go_forward"
+                        },
+                    )
+                    .put("interact", false)
+            withPausedHistoryWorker { queued ->
+                sendRemoteCommand(connection, payload)
+                awaitCondition { queued.isNotEmpty() }
+                assertFalse(completed.isCompleted)
+                activityController.pause()
+                BlockingRestrictionsShadow.onRead = {
+                    check(release.await(10, TimeUnit.SECONDS))
+                    Bundle()
+                }
+                activityController.resume()
+                assertFalse(ManagedRestrictions.get(app).isCurrent)
+            }
+            // The lookup returned while the unchanged settings read is pending.
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(completed.isCompleted)
+            assertEquals(start, settings.historyIndex)
+            if (disable) {
+                preferences.unifiedPushEnabled = false
+            }
+            if (supersede) {
+                settings.history.onLoadStarted()
+            }
+            release.countDown()
+            awaitCondition { completed.isCompleted }
+            assertEquals(source, runBlocking { completed.await() }.source)
+            assertSame(view, webView())
+            val expected =
+                if (disable || supersede) {
+                    start
+                } else {
+                    target
+                }
+            assertEquals(pages[expected], shadowOf(view).lastLoadedUrl)
+            assertEquals(pages[expected], settings.currentUrl)
+            assertEquals(expected, settings.historyIndex)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            completed.cancel()
+            if (broker != null) {
+                MqttManager.disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
+                broker.close()
+            }
+        }
+    }
+
+    @Test
     @Config(shadows = [CompletedProgressWebView::class])
     fun untrackedMainFramePageStartSupersedesPendingTraversal() {
         val previous = "https://example.invalid/previous"
@@ -2255,14 +3153,14 @@ class MainActivityWebViewRefreshTest {
         @Suppress("unused") @Implementation fun getProgress(): Int = reportedProgress
     }
 
-    private fun <T> withPausedHistoryWorker(action: () -> T): T {
+    private fun <T> withPausedHistoryWorker(action: (ArrayDeque<Runnable>) -> T): T {
         val application =
             RuntimeEnvironment.getApplication() as HistoryTestApplication
         val queued = ArrayDeque<Runnable>()
         val previous = application.historyWorker
         application.historyWorker = Executor(queued::addLast)
         return try {
-            action()
+            action(queued)
         } finally {
             application.historyWorker = previous
             while (queued.isNotEmpty()) {
@@ -2271,6 +3169,7 @@ class MainActivityWebViewRefreshTest {
         }
     }
 
+    @OptIn(InternalComposeUiApi::class)
     @Test
     fun recreatingActivityRemountsItsWebViewAndRetainsNavigationState() {
         val before = webView()
@@ -2285,22 +3184,18 @@ class MainActivityWebViewRefreshTest {
             1,
             oldEntry.savedStateHandle.get<Int>(WEBVIEW_RECREATION_REQUEST_KEY),
         )
+        // recreate() attaches the window before it returns. Use the test clock
+        // from the first frame so Robolectric can idle during startup animations.
         val oldView = view
-        val oldScope = scope
-        val oldRecomposer = recomposer
-
-        activityController = activityController.recreate()
+        activityController =
+            WindowRecomposerPolicy.withFactory({ recomposer }) {
+                activityController.recreate()
+            }
         oldView.disposeComposition()
-        oldRecomposer.cancel()
-        oldScope.cancel()
         activity = activityController.get()
         view =
             activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
                 as ComposeView
-        clock = BroadcastFrameClock()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
-        frameNanos = 0L
-        attachRecomposer()
         frames()
 
         val restored = webView()
@@ -2337,6 +3232,20 @@ class MainActivityWebViewRefreshTest {
             .getDeclaredField("navController")
             .apply { isAccessible = true }
             .get(activity) as NavHostController
+
+    private fun attachRestoredActivity() {
+        view.disposeComposition()
+        recomposer.cancel()
+        scope.cancel()
+        activity = activityController.get()
+        view =
+            activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                as ComposeView
+        clock = BroadcastFrameClock()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
+        frameNanos = 0L
+        attachRecomposer()
+    }
 
     private fun attachRecomposer() {
         recomposer = Recomposer(scope.coroutineContext)

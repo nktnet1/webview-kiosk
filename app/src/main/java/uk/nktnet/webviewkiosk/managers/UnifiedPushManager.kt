@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.managers
 import android.content.Context
 import android.util.Log
 import java.util.Date
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
@@ -19,8 +20,10 @@ import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.utils.BaseJson
+import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
 import uk.nktnet.webviewkiosk.utils.isPackageInstalled
 import uk.nktnet.webviewkiosk.utils.isValidVapidPublicKey
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 
 data class UnifiedPushLogEntry(
     val timestamp: Date,
@@ -189,20 +192,20 @@ object UnifiedPushManager {
     fun getInstance(context: Context): String = getInstance(UserSettings(context))
 
     private fun getInstance(userSettings: UserSettings): String =
-        userSettings.unifiedPushInstance.let {
-            if (it.isNotEmpty()) {
-                it.trim()
-            } else {
-                INSTANCE_DEFAULT
-            }
+        normalizeInstance(userSettings.unifiedPushInstance)
+
+    private fun normalizeInstance(value: String): String =
+        if (value.isNotEmpty()) {
+            value.trim()
+        } else {
+            INSTANCE_DEFAULT
         }
 
     private fun acceptsInstance(
-        context: Context,
+        expectedInstance: String,
         instance: String,
         event: String,
     ): Boolean {
-        val expectedInstance = getInstance(context)
         if (instance == expectedInstance) {
             return true
         }
@@ -228,7 +231,10 @@ object UnifiedPushManager {
         instance: String,
     ) {
         val restrictions = ManagedRestrictions.get(context)
-        if (!restrictions.awaitCurrentForPolicy()) {
+        // The distributor may deliver a message before Android notifies us
+        // of a policy change. Read through the shared worker on every delivery.
+        val revision = restrictions.requestDeliveryCheck()
+        if (!restrictions.awaitCurrentForPolicy(revision)) {
             addDebugLog(
                 "message received (ignored)",
                 "instance: $instance\nReason:\n- managed settings are unavailable",
@@ -236,8 +242,13 @@ object UnifiedPushManager {
             return
         }
         val configurationApproval = restrictions.captureConfigurationApproval()
-        fun hasCurrentConfiguration(): Boolean {
-            if (configurationApproval()) {
+        suspend fun hasCurrentConfiguration(): Boolean {
+            // A resume can start another read while we decode the payload.
+            // Wait for that read, keeping the original configuration approval.
+            if (
+                configurationApproval() ||
+                    (restrictions.awaitCurrentForPolicy() && configurationApproval())
+            ) {
                 return true
             }
             addDebugLog(
@@ -268,7 +279,32 @@ object UnifiedPushManager {
             return
         }
 
-        if (!acceptsInstance(context, instance, "message received")) {
+        // The service delivers on IO, but the queued command rechecks approval
+        // on the main thread. Never enter WebView from that last check.
+        val template = userSettings.raw().unifiedPushInstance
+        val resolver = GlobalVariableResolver(context.applicationContext)
+        val providerVariables =
+            if (template.contains(GlobalVariableResolver.userAgentToken)) {
+                WebViewStartup.awaitProviderReady(context)
+                resolver.webViewVariables()
+            } else {
+                emptyMap()
+            }
+        fun acceptsRegistration(): Boolean =
+            userSettings.raw().unifiedPushInstance == template &&
+                acceptsInstance(
+                    normalizeInstance(
+                        resolver.replace(
+                            template,
+                            providerVariables,
+                            trimResult = false,
+                        ),
+                    ),
+                    instance,
+                    "message received",
+                )
+
+        if (!acceptsRegistration()) {
             return
         }
 
@@ -294,16 +330,31 @@ object UnifiedPushManager {
                 val json = JSONObject(contentString)
                 val messageType = json.optString("type")
 
-                fun matchesTargets(
+                suspend fun acceptsDelivery(
                     targetInstances: Set<String>?,
                     targetUsernames: Set<String>?,
                 ): Boolean {
-                    val appInstanceId = SystemSettings(context).appInstanceId
-                    val matches =
-                        ((targetInstances.isNullOrEmpty() ||
-                            appInstanceId in targetInstances) &&
-                            (targetUsernames.isNullOrEmpty() ||
-                                userSettings.mqttUsername in targetUsernames))
+                    val systemSettings = SystemSettings(context)
+                    var matches: Boolean
+                    do {
+                        // Local changes do not advance the managed revision.
+                        // Recheck the registration and targets after each wait.
+                        if (
+                            !hasCurrentConfiguration() ||
+                                !userSettings.unifiedPushEnabled ||
+                                !acceptsRegistration() ||
+                                !(message.decrypted ||
+                                    userSettings
+                                        .unifiedPushProcessUnencryptedMessages)
+                        ) {
+                            return false
+                        }
+                        matches =
+                            (targetInstances.isNullOrEmpty() ||
+                                systemSettings.appInstanceId in targetInstances) &&
+                                (targetUsernames.isNullOrEmpty() ||
+                                    userSettings.mqttUsername in targetUsernames)
+                    } while (!configurationApproval())
                     if (!matches) {
                         addDebugLog(
                             "message received (ignored)",
@@ -330,10 +381,10 @@ object UnifiedPushManager {
                                 contentString,
                             )
                         if (
-                            !matchesTargets(
+                            !acceptsDelivery(
                                 commandMessage.targetInstances,
                                 commandMessage.targetUsernames,
-                            ) || !hasCurrentConfiguration()
+                            )
                         ) {
                             return
                         }
@@ -342,7 +393,9 @@ object UnifiedPushManager {
                             commandMessage,
                             instance,
                             message.decrypted,
-                        )
+                        ) {
+                            configurationApproval() && acceptsRegistration()
+                        }
                     }
                     "settings" -> {
                         val settingsMessage =
@@ -350,10 +403,10 @@ object UnifiedPushManager {
                                 contentString,
                             )
                         if (
-                            !matchesTargets(
+                            !acceptsDelivery(
                                 settingsMessage.targetInstances,
                                 settingsMessage.targetUsernames,
-                            ) || !hasCurrentConfiguration()
+                            )
                         ) {
                             return
                         }
@@ -393,6 +446,9 @@ object UnifiedPushManager {
                 )
             }
                 .onFailure { throwable ->
+                    if (throwable is CancellationException) {
+                        throw throwable
+                    }
                     addDebugLog(
                         "message handler error",
                         """
@@ -417,6 +473,7 @@ object UnifiedPushManager {
         command: InboundCommandMessage,
         instance: String,
         decrypted: Boolean,
+        configurationApproval: () -> Boolean,
     ) {
         val appContext = context.applicationContext
         val userSettings = UserSettings(appContext)
@@ -424,8 +481,8 @@ object UnifiedPushManager {
         val targetInstances = command.targetInstances
         val targetUsernames = command.targetUsernames
         val canDispatch = {
-            userSettings.unifiedPushEnabled &&
-                instance == getInstance(userSettings) &&
+            configurationApproval() &&
+                userSettings.unifiedPushEnabled &&
                 (decrypted || userSettings.unifiedPushProcessUnencryptedMessages) &&
                 (targetInstances.isNullOrEmpty() ||
                     systemSettings.appInstanceId in targetInstances) &&
@@ -455,58 +512,80 @@ object UnifiedPushManager {
         context: Context,
         endpoint: PushEndpoint,
         instance: String,
-    ) {
-        // Unlike payloads, registration state cannot simply be discarded if
-        // a warm managed configuration read is temporarily unavailable.
-        ManagedRestrictions.get(context).awaitCurrent()
-        if (!acceptsInstance(context, instance, "new endpoint")) {
-            return
-        }
-        ToastManager.show(
-            context,
-            context.getString(R.string.ui_unifiedpush_new_endpoint),
-        )
-        val systemSettings = SystemSettings(context)
-        val userSettings = UserSettings(context)
-        systemSettings.unifiedpushEndpoint =
-            if (userSettings.unifiedPushStoreEndpointCredentials) {
-                UnifiedPushEndpoint.fromPushEndpoint(
-                    endpoint,
-                    redacted = false,
-                )
-            } else {
-                UnifiedPushEndpoint.createRedactEndpoint(endpoint.temporary)
-            }
-        addDebugLog(
-            "new endpoint",
-            """
-            instance: $instance
-            temporary: ${endpoint.temporary}
-            url: ${endpoint.url}
-            """
-                .trimIndent(),
-        )
-    }
+    ) = updateRegistration(context, instance, endpoint)
 
-    suspend fun handleUnregistered(context: Context, instance: String) {
-        ManagedRestrictions.get(context).awaitCurrent()
-        if (!acceptsInstance(context, instance, "unregistered")) {
-            return
-        }
+    suspend fun handleUnregistered(context: Context, instance: String) =
+        updateRegistration(context, instance, null)
+
+    private suspend fun updateRegistration(
+        context: Context,
+        instance: String,
+        endpoint: PushEndpoint?,
+    ) {
+        // Unlike payloads, registration changes must survive a temporary outage.
+        // Recheck both the instance and credential policy if a broadcast or a
+        // newer configuration supersedes the read before we save the endpoint.
+        val restrictions = ManagedRestrictions.get(context)
+        restrictions.awaitRevision(restrictions.requestDeliveryCheck())
+        val userSettings = UserSettings(context)
         val systemSettings = SystemSettings(context)
-        systemSettings.unifiedpushEndpoint = null
-        ToastManager.show(
-            context,
-            context.getString(R.string.ui_unifiedpush_unregistered_called),
-        )
-        addDebugLog(
-            "unregistered",
-            "instance: $instance",
-        )
+        val event =
+            if (endpoint == null) {
+                "unregistered"
+            } else {
+                "new endpoint"
+            }
+        val stored: UnifiedPushEndpoint?
+        while (true) {
+            restrictions.awaitCurrent()
+            val approved = restrictions.captureConfigurationApproval()
+            val expected = getInstance(userSettings)
+            val next =
+                when {
+                    endpoint == null -> null
+                    userSettings.unifiedPushStoreEndpointCredentials ->
+                        UnifiedPushEndpoint.fromPushEndpoint(
+                            endpoint,
+                            redacted = false,
+                        )
+                    else ->
+                        UnifiedPushEndpoint.createRedactEndpoint(endpoint.temporary)
+                }
+            if (!approved()) {
+                continue
+            }
+            if (!acceptsInstance(expected, instance, event)) {
+                return
+            }
+            stored = next
+            break
+        }
+        systemSettings.unifiedpushEndpoint = stored
+        if (stored == null) {
+            ToastManager.show(
+                context,
+                context.getString(R.string.ui_unifiedpush_unregistered_called),
+            )
+            addDebugLog(event, "instance: $instance")
+        } else {
+            ToastManager.show(
+                context,
+                context.getString(R.string.ui_unifiedpush_new_endpoint),
+            )
+            addDebugLog(
+                event,
+                """
+                instance: $instance
+                temporary: ${stored.temporary}
+                url: ${stored.url}
+                """
+                    .trimIndent(),
+            )
+        }
     }
 
     fun handleTempUnavailable(context: Context, instance: String) {
-        if (!acceptsInstance(context, instance, "temp unavailable")) {
+        if (!acceptsInstance(getInstance(context), instance, "temp unavailable")) {
             return
         }
         ToastManager.show(
@@ -524,7 +603,7 @@ object UnifiedPushManager {
         reason: FailedReason,
         instance: String,
     ) {
-        if (!acceptsInstance(context, instance, "register failed")) {
+        if (!acceptsInstance(getInstance(context), instance, "register failed")) {
             return
         }
         ToastManager.show(

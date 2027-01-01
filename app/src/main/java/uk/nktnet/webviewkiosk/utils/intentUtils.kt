@@ -81,7 +81,7 @@ fun handleMainIntent(intent: Intent): IntentResult {
                 val textUrl = readIntentExtra {
                     intent.getStringExtra(Intent.EXTRA_TEXT)
                 }
-                if (textUrl != null && validateUrl(textUrl)) {
+                if (!textUrl.isNullOrBlank() && validateUrl(textUrl)) {
                     return IntentResult(url = textUrl.trim())
                 }
                 // Some apps share text/plain documents using EXTRA_STREAM rather

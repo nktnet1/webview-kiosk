@@ -2,22 +2,31 @@ package uk.nktnet.webviewkiosk.config
 
 import android.app.Application
 import android.app.Service
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.RestrictionsManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
+import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
+import com.hivemq.client.mqtt.MqttClientState
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -32,6 +41,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -42,16 +52,25 @@ import org.robolectric.util.ReflectionHelpers
 import org.unifiedpush.android.connector.data.PublicKeySet
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.Android6KioskActivity
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
+import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
+import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
+import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
+import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.services.UnifiedPushService
+import uk.nktnet.webviewkiosk.utils.applyLockTaskFeatures
+import uk.nktnet.webviewkiosk.utils.requestManualLock
+import uk.nktnet.webviewkiosk.utils.updateDeviceSettings
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
+import uk.nktnet.webviewkiosk.utils.webview.currentSslErrorMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P], shadows = [BlockingRestrictionsShadow::class])
@@ -227,6 +246,945 @@ class ManagedRestrictionsTest {
         BlockingRestrictionsShadow.onRead = { Bundle() }
         runBlocking { store.refresh() }
         assertFalse(settings.isRestricted(key))
+    }
+
+    @Test
+    fun coldLaunchLocksBeforeAdmissionWhenTheFirstReadCapturedDisabled() {
+        checkColdLaunchLock(initial = false, enabled = true)
+    }
+
+    @Test
+    fun coldLaunchDoesNotLockWhenTheFirstReadCapturedEnabled() {
+        checkColdLaunchLock(initial = true, enabled = false)
+    }
+
+    @Test
+    fun coldLaunchStillLocksAfterAnUnchangedRead() {
+        checkColdLaunchLock(initial = true, enabled = true)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkColdLaunchLock(initial: Boolean, enabled: Boolean) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        shadowOf(policy)
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        fun settings(value: Boolean) =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, value)
+            }
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            val captured = settings(initial)
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            captured
+        }
+        store = ManagedRestrictions.get(app)
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            BlockingRestrictionsShadow.onRead = { settings(enabled) }
+            val activity = controller.create().start().resume().get()
+            activity.onWindowFocusChanged(true)
+            assertFalse(store.isReady)
+            assertFalse(activity.launchLockReady)
+            release.countDown()
+            awaitMainThreadCondition { activity.launchLockReady }
+            // A later notification cannot undo a stale launch decision.
+            assertEquals(enabled, shadowOf(activity).isLockTask)
+            assertEquals(enabled, UserSettings(app).lockOnLaunch)
+            runBlocking { store.refresh() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(enabled, shadowOf(activity).isLockTask)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun warmLaunchHonoursLockEnabledByAnInFlightManagedRefresh() {
+        checkWarmLaunchLock(enabled = true, refresh = LaunchRefresh.IN_FLIGHT)
+    }
+
+    @Test
+    fun firstResumeChecksForNewLockPolicyBeforeTheBroadcastArrives() {
+        checkWarmLaunchLock(enabled = true, refresh = LaunchRefresh.START)
+    }
+
+    @Test
+    fun warmLaunchDoesNotLockUsingAStaleEnabledValue() {
+        checkWarmLaunchLock(enabled = false, refresh = LaunchRefresh.IN_FLIGHT)
+    }
+
+    @Test
+    fun resumeChecksForLockEnabledAfterTheStartReadBegan() {
+        checkWarmLaunchLock(enabled = true, refresh = LaunchRefresh.RESUME)
+    }
+
+    @Test
+    fun resumeChecksForLockDisabledAfterTheStartReadBegan() {
+        checkWarmLaunchLock(enabled = false, refresh = LaunchRefresh.RESUME)
+    }
+
+    private enum class LaunchRefresh {
+        IN_FLIGHT,
+        START,
+        RESUME,
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkWarmLaunchLock(
+        enabled: Boolean,
+        refresh: LaunchRefresh,
+    ) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        shadowOf(policy)
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        fun settings(lock: Boolean) =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, lock)
+            }
+        BlockingRestrictionsShadow.onRead = { settings(!enabled) }
+        runBlocking { store.refresh() }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            val captured =
+                if (refresh == LaunchRefresh.RESUME) {
+                    settings(!enabled)
+                } else {
+                    settings(enabled)
+                }
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            captured
+        }
+        if (refresh == LaunchRefresh.IN_FLIGHT) {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java).create().start()
+        val activity = controller.get()
+        try {
+            if (refresh != LaunchRefresh.IN_FLIGHT) {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+            }
+            if (refresh == LaunchRefresh.RESUME) {
+                // The start read has captured the old value and is still
+                // blocked. Only a later read can see the policy change.
+                BlockingRestrictionsShadow.onRead = { settings(enabled) }
+            }
+            controller.resume()
+            activity.onWindowFocusChanged(true)
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+            }
+            // A delayed refresh may outlast the policy timeout. Keep processing
+            // main-thread work without starting the old lock or admitting content.
+            shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+            assertFalse(activity.launchLockReady)
+            assertFalse(shadowOf(activity).isLockTask)
+            assertNull(ReflectionHelpers.getField<Job?>(activity, "launchLockJob"))
+
+            release.countDown()
+            awaitMainThreadCondition { activity.launchLockReady }
+            assertEquals(enabled, UserSettings(app).lockOnLaunch)
+            assertEquals(enabled, shadowOf(activity).isLockTask)
+            if (enabled) {
+                activity.stopLockTask()
+                activity.onWindowFocusChanged(false)
+                controller.pause().resume()
+                runBlocking { store.awaitCurrent() }
+                activity.onWindowFocusChanged(true)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(activity.launchLockReady)
+                assertFalse(shadowOf(activity).isLockTask)
+            }
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun ownerPreparationCannotRestoreHomeDuringManagedRemoval() {
+        checkDeferredHomeFeature(enabled = false)
+    }
+
+    @Test
+    fun ownerPreparationAppliesHomeAfterAnUnchangedRefresh() {
+        checkDeferredHomeFeature(enabled = true)
+    }
+
+    private fun checkDeferredHomeFeature(enabled: Boolean) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(policy).setDeviceOwner(admin)
+        val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        fun settings(value: Boolean) =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.Device.Owner.LockTaskFeature.HOME, value)
+            }
+        BlockingRestrictionsShadow.onRead = { settings(true) }
+        runBlocking { store.refresh() }
+        policy.setLockTaskPackages(admin, arrayOf(app.packageName))
+        policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            settings(enabled)
+        }
+        store.requestRefresh()
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val activity = controller.create().start().resume().get()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+            }
+            assertFalse(store.isCurrent)
+            assertEquals(0, policy.getLockTaskFeatures(admin) and home)
+            release.countDown()
+            awaitMainThreadCondition {
+                store.isCurrent &&
+                    ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                        .isCompleted
+            }
+            assertEquals(enabled, UserSettings(app).lockTaskFeatureHome)
+            assertEquals(enabled, policy.getLockTaskFeatures(admin) and home != 0)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun ownerSetupCannotReportSuccessAfterAnIdenticalRefreshSkippedHome() {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        shadowOf(policy).setDeviceOwner(admin)
+        policy.setLockTaskPackages(admin, arrayOf(app.packageName))
+        policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+        UserSettings(app).lockTaskFeatureHome = true
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val approved =
+            store.captureConfigurationApproval(requireUninterrupted = true)
+        // A routine message delivery check does not interrupt owner setup.
+        runBlocking { store.awaitRevision(store.requestDeliveryCheck()) }
+        assertTrue(approved())
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        try {
+            store.requestRefresh()
+            awaitMainThreadResult {
+                DeviceOwnerManager.withPolicy {
+                    applyLockTaskFeatures(app, approved)
+                }
+            }
+            assertEquals(0, policy.getLockTaskFeatures(admin) and home)
+        } finally {
+            release.countDown()
+        }
+        // The same policy is current again before the worker checks completion.
+        runBlocking { store.awaitCurrent() }
+        assertFalse("Owner preparation must retry the missed write", approved())
+        val retry = store.captureConfigurationApproval(requireUninterrupted = true)
+        awaitMainThreadResult {
+            DeviceOwnerManager.withPolicy { applyLockTaskFeatures(app, retry) }
+        }
+        assertTrue(retry())
+        assertEquals(home, policy.getLockTaskFeatures(admin) and home)
+    }
+
+    @Test
+    fun manualLockAppliesHomeChangeDuringAnUnchangedRefresh() {
+        checkHomeEdit(importing = false, holdRead = true)
+    }
+
+    @Test
+    fun importedHomeChangeReachesAndroidAfterAnUnchangedRefresh() {
+        checkHomeEdit(importing = true, holdRead = true)
+    }
+
+    @Test
+    fun manualLockAppliesHomeChangeAfterACompletedRefresh() {
+        checkHomeEdit(importing = false, holdRead = false)
+    }
+
+    @Test
+    fun importedHomeChangeReachesAndroidAfterACompletedRefresh() {
+        checkHomeEdit(importing = true, holdRead = false)
+    }
+
+    class FeatureLockActivity : MainActivity() {
+        val flagsAtLock = mutableListOf<Int>()
+
+        override fun startLockTask() {
+            val admin = ComponentName(this, WebviewKioskAdminReceiver::class.java)
+            flagsAtLock +=
+                getSystemService(DevicePolicyManager::class.java)
+                    .getLockTaskFeatures(admin)
+            super.startLockTask()
+        }
+    }
+
+    private fun checkHomeEdit(importing: Boolean, holdRead: Boolean) {
+        val policy = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val home = DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        shadowOf(policy).setDeviceOwner(admin)
+        policy.setLockTaskPackages(admin, arrayOf(app.packageName))
+        val settings = UserSettings(app)
+        settings.lockOnLaunch = false
+        settings.lockTaskFeatureHome = true
+        val controller =
+            Robolectric.buildActivity(FeatureLockActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                activity.launchLockReady &&
+                    store.isCurrent &&
+                    MqttManager.getState() == MqttClientState.DISCONNECTED &&
+                    ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                        .isCompleted
+            }
+            assertEquals(home, policy.getLockTaskFeatures(admin) and home)
+            if (!importing) {
+                settings.lockTaskFeatureHome = false
+            }
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle()
+            }
+            controller.pause().resume()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            if (!holdRead) {
+                release.countDown()
+                runBlocking { store.awaitCurrent() }
+            }
+            val subscriptions =
+                ReflectionHelpers.getField<MutableStateFlow<*>>(store, "current")
+                    .subscriptionCount
+            val previous = subscriptions.value
+            val action =
+                if (importing) {
+                    val key = UserSettingsKeys.Device.Owner.LockTaskFeature.HOME
+                    assertTrue(settings.importJson("""{"$key":false}"""))
+                    activity.lifecycleScope.launch { updateDeviceSettings(activity) }
+                } else {
+                    activity.lifecycleScope.requestManualLock(
+                        activity,
+                        activity::isApplicationEventHost,
+                    )
+                }
+            if (holdRead) {
+                // Wait for the action to suspend or finish. Releasing the read
+                // as soon as an owner job is enqueued can hide the lost write.
+                awaitMainThreadCondition {
+                    action.isCompleted || subscriptions.value > previous
+                }
+                // The policy worker must remain available to other callers.
+                awaitMainThreadResult { DeviceOwnerManager.withPolicy {} }
+                assertFalse(action.isCompleted)
+                assertTrue(activity.flagsAtLock.isEmpty())
+                assertEquals(home, policy.getLockTaskFeatures(admin) and home)
+                release.countDown()
+            }
+            awaitMainThreadCondition { store.isCurrent && action.isCompleted }
+            assertFalse(action.isCancelled)
+            assertFalse(settings.lockTaskFeatureHome)
+            assertEquals(0, policy.getLockTaskFeatures(admin) and home)
+            if (importing) {
+                assertTrue(activity.flagsAtLock.isEmpty())
+            } else {
+                assertEquals(0, activity.flagsAtLock.single() and home)
+            }
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun launcherTapPreservesColdStartLinkUntilSettingsLoad() {
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun newerLinkReplacesColdStartLinkBeforeSettingsLoad() {
+        val replacement = "https://example.com/new"
+        checkColdStartLink(
+            Intent(Intent.ACTION_VIEW, replacement.toUri()),
+            replacement,
+        )
+    }
+
+    @Test
+    fun incomingPlainTextCannotDiscardPendingColdStartLink() {
+        checkColdStartLink(
+            Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "A note without a URL"),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun emptyViewCannotDiscardPendingColdStartLink() {
+        checkColdStartLink(
+            Intent(Intent.ACTION_VIEW),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun disabledHomeCannotDiscardPendingColdStartLink() {
+        UserSettings(app).allowGoHome = false
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            "https://example.com/original",
+        )
+    }
+
+    @Test
+    fun enabledHomeReplacesPendingColdStartLink() {
+        val homepage = "https://example.com/home"
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = homepage
+        }
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            homepage,
+        )
+    }
+
+    @Test
+    fun externalStoragePreparationDoesNotRunOnTheActivityThread() {
+        val controller =
+            Robolectric.buildActivity(StoragePreparationActivity::class.java)
+                .create()
+        val activity = controller.get()
+        try {
+            awaitMainThreadCondition { activity.preparedOnMain != null }
+            assertEquals(false, activity.preparedOnMain)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun newLinkAfterHomeWinsWhileSettingsLoad() {
+        UserSettings(app).allowGoHome = true
+        val url = "https://example.com/after-home"
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            url,
+            followUp = Intent(Intent.ACTION_VIEW, url.toUri()),
+        )
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    fun privateKioskLockSurvivesASecondIntentWhileSettingsLoad() {
+        UserSettings(app).lockOnLaunch = false
+        val replacement = "https://example.com/private"
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN)
+                .putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, true),
+            replacement,
+            followUp = Intent(Intent.ACTION_VIEW, replacement.toUri()),
+            host = Android6KioskActivity::class.java,
+        ) { activity ->
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            activity.stopLockTask()
+        }
+    }
+
+    @Test
+    fun pendingHomeSurvivesRecreationDuringInitialPolicyRead() {
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = "https://example.com/home"
+        }
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            "https://example.com/home",
+            recreate = true,
+        )
+    }
+
+    @Test
+    fun initialHomeSurvivesRecreationDuringInitialPolicyRead() {
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = "https://example.com/home"
+        }
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            "https://example.com/home",
+            original = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            recreate = true,
+        )
+    }
+
+    @Test
+    fun disabledHomeKeepsLatestLinkAcrossColdRecreation() {
+        UserSettings(app).allowGoHome = false
+        val replacement = "https://example.com/new"
+        checkColdStartLink(
+            Intent(Intent.ACTION_VIEW, replacement.toUri()),
+            replacement,
+            followUp = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            recreate = true,
+        )
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    @Suppress(
+        "DEPRECATION",
+    ) // Robolectric exposes lock task state through this flag.
+    fun pendingPrivateLockSurvivesRecreationDuringInitialPolicyRead() {
+        UserSettings(app).lockOnLaunch = false
+        checkColdStartLink(
+            Intent(Intent.ACTION_MAIN)
+                .putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, true),
+            "https://example.com/original",
+            host = Android6KioskActivity::class.java,
+            recreate = true,
+        ) { activity ->
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            activity.stopLockTask()
+        }
+    }
+
+    @Test
+    fun homeTaskCannotConsumeTheBrowsersPendingLinkWhenGoHomeIsDisabled() {
+        checkHomeDuringBrowserLaunch(allowGoHome = false)
+    }
+
+    @Test
+    fun homeTaskCannotClearTheBrowsersPendingLinkWhenGoHomeIsEnabled() {
+        checkHomeDuringBrowserLaunch(allowGoHome = true)
+    }
+
+    @Test
+    fun openingALocalFileInHomeLeavesTheBrowsersPendingLinkAlone() {
+        checkHomeDuringBrowserLaunch(
+            allowGoHome = true,
+            localFile =
+                "https://appassets.androidplatform.net/web-content-files/plan.pdf",
+        )
+    }
+
+    private fun checkHomeDuringBrowserLaunch(
+        allowGoHome: Boolean,
+        localFile: String? = null,
+    ) {
+        val homepage = "https://example.com/home"
+        UserSettings(app).apply {
+            this.allowGoHome = allowGoHome
+            resetOnLaunch = false
+            homeUrl = homepage
+        }
+        val link = "https://example.com/pending"
+        val browser = startBrowserTask(link)
+        // HOME has a different task affinity. Switch before the provider is ready.
+        browser.pause().stop()
+        val home = startHomeTask()
+        val homeUrl =
+            try {
+                assertTrue(home.get().isApplicationEventHost())
+                awaitMainThreadCondition { home.get().launchLockReady }
+                localFile?.let(home.get()::queueLocalFile)
+                home.get().consumeWebViewStartUrl()
+            } finally {
+                home.pause().stop().destroy()
+            }
+        browser.start().resume()
+        try {
+            assertEquals(localFile ?: homepage.takeIf { allowGoHome }, homeUrl)
+            assertTrue(browser.get().isApplicationEventHost())
+            assertEquals(link, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun finishingBeforeWebViewStartupDoesNotReplayTheLinkInANewTask() {
+        val first = startBrowserTask("https://example.com/old")
+        first.get().finish()
+        first.pause().stop().destroy()
+        val next = startBrowserTask()
+        try {
+            assertNull(next.get().consumeWebViewStartUrl())
+        } finally {
+            next.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun pendingLinkFromThePreviousReleaseIsConsumedOnceAfterUpgrade() {
+        val legacy = "https://example.com/legacy"
+        val storage = SystemSettings(app)
+        storage.intentUrl = legacy
+        UserSettings(app).allowGoHome = false
+        val home = startHomeTask()
+        try {
+            assertNull(home.get().consumeWebViewStartUrl())
+        } finally {
+            home.pause().stop().destroy()
+        }
+        val browser = startBrowserTask()
+        try {
+            assertEquals(legacy, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
+            assertEquals("", storage.intentUrl)
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun newLaunchReplacesThePreviousReleasesPendingLink() {
+        val storage = SystemSettings(app)
+        storage.intentUrl = "https://example.com/legacy"
+        val latest = "https://example.com/fresh"
+        val browser = startBrowserTask(latest)
+        try {
+            assertEquals(latest, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
+            assertEquals("", storage.intentUrl)
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    private fun startBrowserTask(
+        url: String? = null,
+    ): ActivityController<MainActivity> {
+        val launch =
+            if (url == null) {
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            } else {
+                Intent(Intent.ACTION_VIEW, url.toUri())
+            }
+        return Robolectric.buildActivity(MainActivity::class.java, launch)
+            .create()
+            .start()
+            .resume()
+    }
+
+    private fun startHomeTask(): ActivityController<HomeActivity> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return Robolectric.buildActivity(HomeActivity::class.java, home)
+            .create()
+            .start()
+            .resume()
+    }
+
+    @Test
+    fun consumedExternalLaunchDoesNotReplayOnRecreation() {
+        val original = "https://example.com/initial"
+        val launch = Intent(Intent.ACTION_VIEW, original.toUri())
+        var controller =
+            Robolectric.buildActivity(MainActivity::class.java, launch)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertEquals(original, controller.get().consumeWebViewStartUrl())
+            controller = restoreHost(controller, MainActivity::class.java, launch)
+            assertNull(controller.get().consumeWebViewStartUrl())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recreationKeepsAnAttachmentThatArrivedAfterLaunch() {
+        val original = Intent(Intent.ACTION_MAIN)
+        val document = "content://example.com/document.pdf".toUri()
+        var controller =
+            Robolectric.buildActivity(MainActivity::class.java, original)
+                .create()
+                .start()
+                .resume()
+        try {
+            controller
+                .pause()
+                .newIntent(Intent(Intent.ACTION_VIEW, document))
+                .resume()
+            controller = restoreHost(controller, MainActivity::class.java, original)
+            assertEquals(
+                document,
+                ReflectionHelpers.callInstanceMethod<Uri?>(
+                    controller.get(),
+                    "getUploadingFileUri",
+                ),
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recreationCannotReplacePendingShareWithOriginalLaunch() {
+        val original = "https://example.com/initial"
+        val latest = "https://example.com/shared"
+        val launch = Intent(Intent.ACTION_VIEW, original.toUri())
+        var controller =
+            Robolectric.buildActivity(MainActivity::class.java, launch)
+                .create()
+                .start()
+                .resume()
+        try {
+            assertEquals(original, controller.get().consumeWebViewStartUrl())
+            val share =
+                Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, latest)
+            controller.pause().newIntent(share).resume()
+            controller = restoreHost(controller, MainActivity::class.java, launch)
+            assertEquals(latest, controller.get().consumeWebViewStartUrl())
+            assertNull(controller.get().consumeWebViewStartUrl())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // Restore state without attaching the loading animation to a window.
+    // Android can supply the task's original intent after process recreation.
+    private fun <T : MainActivity> restoreHost(
+        controller: ActivityController<out MainActivity>,
+        host: Class<T>,
+        original: Intent,
+    ): ActivityController<T> {
+        val state = Bundle()
+        controller.pause().saveInstanceState(state).stop().destroy()
+        return Robolectric.buildActivity(host, original)
+            .create(state)
+            .start()
+            .restoreInstanceState(state)
+            .resume()
+    }
+
+    private fun checkColdStartLink(
+        next: Intent,
+        expected: String,
+        followUp: Intent? = null,
+        host: Class<out MainActivity> = MainActivity::class.java,
+        original: Intent =
+            Intent(Intent.ACTION_VIEW, "https://example.com/original".toUri()),
+        recreate: Boolean = false,
+        verify: (MainActivity) -> Unit = {},
+    ) {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        var controller =
+            Robolectric.buildActivity(host, original).create().start().resume()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(ManagedRestrictions.get(app).isReady)
+            controller.pause().newIntent(next).resume()
+            if (followUp != null) {
+                controller.pause().newIntent(followUp).resume()
+            }
+            if (recreate) {
+                controller = restoreHost(controller, host, original)
+            }
+            val activity = controller.get()
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Any?>(activity, "userSettings") != null
+            }
+            assertEquals(expected, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
+            verify(activity)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun firstHomeTaskUsesTheManagedEnablementReadDuringStartup() {
+        val url = "https://example.com/home"
+        UserSettings(app).homeUrl = url
+        BlockingRestrictionsShadow.onRead = { homePolicy(false) }
+        runBlocking { store.refresh() }
+        // The process already has a snapshot, but the next launch is the
+        // first time Android can report the changed policy.
+        BlockingRestrictionsShadow.onRead = { homePolicy(true) }
+        val controller = startHomeTask()
+        try {
+            val activity = controller.get()
+            awaitMainThreadCondition { store.isCurrent && activity.launchLockReady }
+            assertTrue(UserSettings(app).allowGoHome)
+            assertEquals(url, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun returningHomeUsesNewlyEnabledPolicy() {
+        checkReturningHome(enabled = true)
+    }
+
+    @Test
+    fun returningHomeCannotDiscardAPendingFileWhenPolicyDisablesHome() {
+        checkReturningHome(enabled = false)
+    }
+
+    @Test
+    fun newerLinkSupersedesHomeWhileTheResumeReadIsPending() {
+        checkReturningHome(enabled = true, newerLink = "https://example.com/latest")
+    }
+
+    private fun homePolicy(enabled: Boolean) =
+        Bundle().apply {
+            putBoolean(UserSettingsKeys.WebBrowsing.ALLOW_GO_HOME, enabled)
+        }
+
+    private fun checkReturningHome(enabled: Boolean, newerLink: String? = null) {
+        val url = "https://example.com/home"
+        val file = "https://appassets.androidplatform.net/web-content-files/plan.pdf"
+        UserSettings(app).homeUrl = url
+        BlockingRestrictionsShadow.onRead = { homePolicy(!enabled) }
+        runBlocking { store.refresh() }
+        val controller = startHomeTask()
+        val release = CountDownLatch(1)
+        try {
+            val activity = controller.get()
+            awaitMainThreadCondition { store.isCurrent && activity.launchLockReady }
+            activity.consumeWebViewStartUrl()
+            activity.queueLocalFile(file)
+            val entered = CountDownLatch(1)
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                homePolicy(enabled)
+            }
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            controller
+                .pause()
+                .newIntent(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                )
+                .resume()
+            if (newerLink != null) {
+                controller
+                    .pause()
+                    .newIntent(Intent(Intent.ACTION_VIEW, newerLink.toUri()))
+                    .resume()
+            }
+            assertFalse(store.isCurrent)
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(enabled, UserSettings(app).allowGoHome)
+            val expected =
+                when {
+                    newerLink != null -> newerLink
+                    enabled -> url
+                    else -> file
+                }
+            assertEquals(expected, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun backDuringColdLaunchKeepsThePendingBrowserLink() {
+        val link = "https://example.com/pending"
+        checkBackDuringInitialRead(link) { startBrowserTask(link) }
+    }
+
+    @Test
+    fun backDuringColdLaunchKeepsTheHomeTaskOpen() {
+        val home = "https://example.com/home"
+        UserSettings(app).apply {
+            allowGoHome = true
+            homeUrl = home
+        }
+        checkBackDuringInitialRead(home, ::startHomeTask)
+    }
+
+    private fun checkBackDuringInitialRead(
+        expectedUrl: String,
+        start: () -> ActivityController<out MainActivity>,
+    ) {
+        ManagedRestrictions.closeForTest(app)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            Bundle()
+        }
+        val controller = start()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val activity = controller.get()
+            assertFalse(ManagedRestrictions.get(app).isReady)
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertFalse("Back closed the loading activity", activity.isFinishing)
+            assertTrue(activity.onBackPressedDispatcher.hasEnabledCallbacks())
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Any?>(activity, "userSettings") != null
+            }
+            assertEquals(expectedUrl, activity.consumeWebViewStartUrl())
+            assertNull(activity.consumeWebViewStartUrl())
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test
@@ -617,6 +1575,63 @@ class ManagedRestrictionsTest {
     }
 
     @Test
+    fun pendingPolicyCannotApproveRevokedClientAliasOrIgnoreServerErrors() {
+        val receiver = WebviewKioskAdminReceiver()
+        val settings = UserSettings(app)
+        fun chooseAlias() =
+            receiver.onChoosePrivateKeyAlias(
+                app,
+                Intent(),
+                app.applicationInfo.uid,
+                "https://example.com".toUri(),
+                "managed-alias",
+            )
+
+        BlockingRestrictionsShadow.onRead = {
+            Bundle().apply {
+                putString(
+                    UserSettingsKeys.WebEngine.MUTUAL_TLS,
+                    "example.com=managed-alias",
+                )
+                putString(
+                    UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
+                    SslErrorModeOption.PROCEED.name,
+                )
+            }
+        }
+        runBlocking { store.refresh() }
+        assertEquals("managed-alias", chooseAlias())
+        assertEquals(SslErrorModeOption.PROCEED, settings.currentSslErrorMode)
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingRestrictionsShadow.onRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            Bundle().apply {
+                putString(UserSettingsKeys.WebEngine.MUTUAL_TLS, "")
+                putString(
+                    UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
+                    SslErrorModeOption.BLOCK.name,
+                )
+            }
+        }
+        try {
+            store.requestRefresh()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(store.isCurrent)
+            // Both callbacks must answer without waiting on the worker.
+            assertNull(chooseAlias())
+            assertEquals(SslErrorModeOption.BLOCK, settings.currentSslErrorMode)
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+        }
+        assertNull(chooseAlias())
+        assertEquals(SslErrorModeOption.BLOCK, settings.currentSslErrorMode)
+    }
+
+    @Test
     fun configurationApprovalRejectsPendingAndChangedReadsButNotIdenticalRefreshes() {
         BlockingRestrictionsShadow.onRead = { restricted(false) }
         runBlocking { store.refresh() }
@@ -639,6 +1654,57 @@ class ManagedRestrictionsTest {
             BlockingRestrictionsShadow.onRead = { restricted(true) }
             runBlocking { store.refresh() }
             assertFalse(approval())
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun identicalRefreshFinishingBeforeWorkerReturnRetriesOnlyPreparation() {
+        checkInterruptedApproval(changed = false)
+    }
+
+    @Test
+    fun anInterruptedActionCannotAdoptAReplacementConfiguration() {
+        checkInterruptedApproval(changed = true)
+    }
+
+    private fun checkInterruptedApproval(changed: Boolean) = runBlocking {
+        BlockingRestrictionsShadow.onRead = { restricted(false) }
+        store.refresh()
+        val approved = store.captureConfigurationApproval()
+        val release = CountDownLatch(1)
+        var attempts = 0
+        var commits = 0
+        try {
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(5, TimeUnit.SECONDS))
+                restricted(changed)
+            }
+            val result =
+                store.withPolicyApproval(approved) { canDispatch ->
+                    if (++attempts == 1) {
+                        store.requestRefresh()
+                        assertFalse(canDispatch())
+                        release.countDown()
+                        // Lose the race to the settings worker before returning.
+                        store.awaitCurrent()
+                        assertTrue(store.isCurrent)
+                        return@withPolicyApproval false
+                    }
+                    assertTrue(canDispatch())
+                    commits++
+                    true
+                }
+            if (changed) {
+                assertNull(result)
+                assertEquals(1, attempts)
+                assertEquals(0, commits)
+            } else {
+                assertEquals(true, result)
+                assertEquals(2, attempts)
+                assertEquals(1, commits)
+            }
         } finally {
             release.countDown()
         }
@@ -829,5 +1895,14 @@ class BlockingRestrictionsShadow : ShadowRestrictionsManager() {
             Looper.myLooper() == Looper.getMainLooper(),
         )
         return onRead?.invoke() ?: super.getApplicationRestrictions()
+    }
+}
+
+class StoragePreparationActivity : MainActivity() {
+    @Volatile var preparedOnMain: Boolean? = null
+
+    override fun getExternalFilesDir(type: String?): File? {
+        preparedOnMain = Looper.myLooper() == Looper.getMainLooper()
+        return null
     }
 }

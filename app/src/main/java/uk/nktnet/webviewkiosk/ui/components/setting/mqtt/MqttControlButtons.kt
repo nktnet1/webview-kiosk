@@ -35,7 +35,8 @@ import uk.nktnet.webviewkiosk.managers.ToastManager
 
 @Composable
 fun MqttControlButtons() {
-    val context = LocalContext.current
+    // A restart callback may outlive this screen during a service handoff.
+    val context = LocalContext.current.applicationContext
     val userSettings = remember { UserSettings(context) }
     var mqttClientState by remember { mutableStateOf(MqttManager.getState()) }
 
@@ -149,7 +150,7 @@ fun MqttControlButtons() {
                         onClick = {
                             isRestarting = true
                             MqttManager.restart(
-                                context = context.applicationContext,
+                                context = context,
                                 cause =
                                     OutboundDisconnectingEvent.DisconnectCause
                                         .USER_INITIATED_RESTART,
@@ -231,7 +232,7 @@ fun MqttControlButtons() {
                     onClick = {
                         isConnecting = true
                         MqttManager.connect(
-                            context.applicationContext,
+                            context,
                             onConnected = {
                                 isConnecting = false
                                 ToastManager.show(

@@ -10,6 +10,7 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -99,26 +100,25 @@ class MutualTlsSelectionTest {
                     },
                 )
             assertSame(credentials, valid?.credentials)
-            // Outside the boot window, a missing grant should prompt immediately.
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(6))
+            val main = shadowOf(Looper.getMainLooper())
+            main.idleFor(Duration.ofHours(1))
             var attempts = 0
             val rejected =
-                selectMutualTlsCredentials(
+                selectOnMain(
                     configured,
                     unusedStorage,
-                    unusedStorage.revision,
-                    { true },
-                    { preselected ->
+                    chooseAlias = { preselected ->
                         assertEquals("configured", preselected)
                         "different"
                     },
-                    {
-                        attempts++
-                        null
-                    },
-                )
-            assertNull(rejected)
-            assertEquals(1, attempts)
+                ) {
+                    attempts++
+                    null
+                }
+            main.idleFor(Duration.ofSeconds(10))
+            assertTrue(rejected.isCompleted)
+            assertNull(rejected.await())
+            assertEquals(5, attempts)
         }
 
     @Test
@@ -144,14 +144,15 @@ class MutualTlsSelectionTest {
     // Run retries on the paused main looper so the tests can advance virtual time.
     private fun CoroutineScope.selectOnMain(
         site: MutualTlsRule = rule,
+        aliases: MutualTlsAliasRepository = repository,
         chooseAlias: suspend (String?) -> String? = { error("Should not prompt") },
         loadAlias: suspend (String) -> MutualTlsCredentials?,
     ) =
         async(Dispatchers.Main.immediate) {
             selectMutualTlsCredentials(
                 site,
-                repository,
-                repository.revision,
+                aliases,
+                aliases.revision,
                 { true },
                 chooseAlias,
                 loadAlias,
@@ -159,7 +160,89 @@ class MutualTlsSelectionTest {
         }
 
     @Test
+    fun navigationDuringRetryDoesNotPromptForThePreviousSite() = runBlocking {
+        repository.remember(rule.siteKey, "saved", repository.revision).await()
+        val navigation = WebViewNavigationSession { true }
+        val loads = mutableListOf<String>()
+        var prompts = 0
+        try {
+            navigation.beginLoad("https://example.com/", null, null)
+            val requests = navigation.documentCertificateScope(this)
+            val selections =
+                listOf(rule, rule.copy(alias = "configured")).map { site ->
+                    requests.selectOnMain(
+                        site,
+                        chooseAlias = {
+                            prompts++
+                            null
+                        },
+                    ) { alias ->
+                        loads.add(alias)
+                        null
+                    }
+                }
+
+            assertEquals(listOf("saved", "configured"), loads)
+            navigation.beginLoad("https://elsewhere.example/", null, null)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+
+            assertTrue(selections.all { it.isCancelled })
+            assertEquals(listOf("saved", "configured"), loads)
+            assertEquals(0, prompts)
+            assertEquals("saved", database.mutualTlsAliasDao().alias(rule.siteKey))
+            val nextSite = rule.copy(host = "elsewhere.example", alias = "next")
+            val next =
+                navigation.documentCertificateScope(this).selectOnMain(nextSite) {
+                    credentials
+                }
+            assertSame(credentials, next.await()?.credentials)
+        } finally {
+            navigation.dispose()
+        }
+    }
+
+    @Test
+    fun supersededPickerResultCannotSaveAnAliasOnTheNextPage() = runBlocking {
+        val navigation = WebViewNavigationSession { true }
+        val picker = CompletableDeferred<String>()
+        var loaded = false
+        try {
+            navigation.beginLoad("https://example.com/", null, null)
+            val selection =
+                navigation.documentCertificateScope(this).selectOnMain(
+                    chooseAlias = { picker.await() },
+                ) {
+                    loaded = true
+                    credentials
+                }
+            assertTrue(selection.isActive)
+            navigation.mainFrameNavigation(
+                "https://other.example/",
+                isRedirect = false,
+            )
+            picker.complete("late")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(selection.isCancelled)
+            assertFalse(loaded)
+            assertNull(database.mutualTlsAliasDao().alias(rule.siteKey))
+        } finally {
+            navigation.dispose()
+        }
+    }
+
+    @Test
     fun knownAliasesRecoverAfterBootWithoutForgettingOrPrompting() = runBlocking {
+        verifyKnownAliasesRecover()
+    }
+
+    @Test
+    fun firstUnlockHoursAfterBootStillRetriesSavedAndConfiguredAliases() =
+        runBlocking {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofHours(2))
+            verifyKnownAliasesRecover()
+        }
+
+    private suspend fun CoroutineScope.verifyKnownAliasesRecover() {
         repository.remember(rule.siteKey, "saved", repository.revision).await()
         rejectAliasWrites()
         val main = shadowOf(Looper.getMainLooper())
@@ -219,6 +302,30 @@ class MutualTlsSelectionTest {
             assertEquals(1, loads)
             assertEquals("saved", database.mutualTlsAliasDao().alias(rule.siteKey))
         }
+
+    @Test
+    fun interruptedRetryCannotForgetAliasIfPolicyRecovers() = runBlocking {
+        repository.remember(rule.siteKey, "saved", repository.revision).await()
+        var unavailable = false
+        val result =
+            selectMutualTlsCredentials(
+                rule,
+                repository,
+                repository.revision,
+                isActive = {
+                    val current = !unavailable
+                    unavailable = false
+                    current
+                },
+                chooseAlias = { error("Interrupted lookup must not prompt") },
+                loadAlias = {
+                    unavailable = true
+                    null
+                },
+            )
+        assertNull(result)
+        assertEquals("saved", database.mutualTlsAliasDao().alias(rule.siteKey))
+    }
 
     @Test
     fun cancellingDuringRetryLeavesTheRememberedAliasIntact() = runBlocking {

@@ -8,6 +8,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.utils.webview.withWebViewProvider
 
 internal class GlobalVariableResolver(
     private val appInstanceId: () -> String,
@@ -22,7 +23,7 @@ internal class GlobalVariableResolver(
         appName = { context.getString(R.string.app_name) },
         defaultUserAgent = {
             try {
-                WebSettings.getDefaultUserAgent(context)
+                withWebViewProvider { WebSettings.getDefaultUserAgent(context) }
             } catch (e: RuntimeException) {
                 // MQTT and UnifiedPush can run without a working WebView provider.
                 Log.w(
@@ -34,6 +35,18 @@ internal class GlobalVariableResolver(
             }
         },
     )
+
+    companion object {
+        val userAgentToken = $$"${$${GlobalVariableName.DEFAULT_USER_AGENT.name}}"
+    }
+
+    // Capture only provider-dependent values on a worker. Other variables
+    // remain live, and replacements still expand in a single pass.
+    fun webViewVariables(): Map<String, String> =
+        mapOf(
+            GlobalVariableName.DEFAULT_USER_AGENT.name to
+                (defaultUserAgent() ?: userAgentToken),
+        )
 
     fun replace(
         value: String,

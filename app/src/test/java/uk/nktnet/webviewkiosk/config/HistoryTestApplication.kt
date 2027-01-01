@@ -9,6 +9,8 @@ import kotlinx.coroutines.withTimeout
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 import uk.nktnet.webviewkiosk.data.mqtt.MqttDiscoveryRepository
+import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
+import uk.nktnet.webviewkiosk.states.LockStateSingleton
 
 class HistoryTestApplication : Application() {
     private val direct = Executor { it.run() }
@@ -53,7 +55,13 @@ class HistoryTestApplication : Application() {
         } finally {
             try {
                 val discovery = MqttDiscoveryRepository.get(this)
-                runBlocking { discovery.retireForTest() }
+                runBlocking {
+                    LockStateSingleton.stopMonitoringForTest()
+                    discovery.retireForTest()
+                    MutualTlsAliasRepository.drainForTest(
+                        this@HistoryTestApplication,
+                    )
+                }
                 WebviewKioskDatabase.closeForTest(this)
             } finally {
                 HistoryRepository.testFactory = null

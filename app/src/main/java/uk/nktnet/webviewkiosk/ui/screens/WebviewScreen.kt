@@ -62,6 +62,7 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.blocking.WebViewBlocker
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -117,6 +118,7 @@ import uk.nktnet.webviewkiosk.utils.exitImmersiveMode
 import uk.nktnet.webviewkiosk.utils.findLocalFileMatches
 import uk.nktnet.webviewkiosk.utils.getMimeType
 import uk.nktnet.webviewkiosk.utils.isSupportedFileURLMimeType
+import uk.nktnet.webviewkiosk.utils.requestManualLock
 import uk.nktnet.webviewkiosk.utils.shouldBeImmersed
 import uk.nktnet.webviewkiosk.utils.tryLockTask
 import uk.nktnet.webviewkiosk.utils.tryUnlockTask
@@ -897,12 +899,7 @@ fun WebviewScreen(navController: NavController) {
                     },
                     onLockClick = {
                         focusManager.clearFocus()
-                        scope.launch {
-                            tryLockTask(
-                                activity,
-                                canUseActivity = ::isCurrentWebView,
-                            )
-                        }
+                        scope.requestManualLock(activity, ::isCurrentWebView)
                     },
                     onUnlockClick = {
                         activity?.let {
@@ -994,6 +991,10 @@ fun WebviewScreen(navController: NavController) {
                 command,
                 canDispatch ->
                 val canHandleCommand = { canDispatch() && isCurrentWebView() }
+                val awaitSettings: suspend () -> Boolean = {
+                    val restrictions = ManagedRestrictions.get(context)
+                    restrictions.isCurrent || restrictions.awaitCurrentForPolicy()
+                }
                 // Navigation fades can keep both the outgoing and incoming WebViews
                 // composed.
                 when (command) {
@@ -1002,6 +1003,7 @@ fun WebviewScreen(navController: NavController) {
                                 ::customLoadUrl,
                                 systemSettings,
                                 canHandleCommand,
+                                awaitApproval = awaitSettings,
                             )
                             .await()
                     is InboundGoForwardCommand ->
@@ -1009,6 +1011,7 @@ fun WebviewScreen(navController: NavController) {
                                 ::customLoadUrl,
                                 systemSettings,
                                 canHandleCommand,
+                                awaitApproval = awaitSettings,
                             )
                             .await()
                     is InboundGoHomeCommand ->

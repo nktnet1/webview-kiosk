@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.ui.screens
 
+import android.content.ClipboardManager
 import android.os.Build
 import android.os.Looper
 import android.view.View
@@ -527,6 +528,92 @@ class SettingsSearchScrollTest {
         enterText("")
         click(save)
         assertEquals("wk/will", settings.mqttWillTopic)
+    }
+
+    @Test
+    fun clientIdPreviewUsesTheSavedUsernameBeforeReconnect() {
+        showMqttTemplate(clientId = true)
+        assertMqttPreview("client-updated")
+    }
+
+    @Test
+    fun copiedClientIdUsesTheSavedUsernameBeforeReconnect() {
+        showMqttTemplate(clientId = true)
+        val activity = controller.get()
+        val title =
+            activity.getString(
+                settingDefinition(UserSettingsKeys.Mqtt.Connection.CLIENT_ID)
+                    .titleRes,
+            )
+        val row =
+            mergedNodes().first { node ->
+                node.config.getOrNull(SemanticsActions.OnLongClick) != null &&
+                    node.config.getOrNull(SemanticsProperties.Text)?.any {
+                        it.text == title
+                    } == true
+            }
+        assertTrue(row.config[SemanticsActions.OnLongClick].action?.invoke() == true)
+        repeat(6) { renderFrame(advanceTime = false) }
+        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+        assertEquals(
+            "client-updated",
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+    }
+
+    @Test
+    fun clientIdPreviewRefreshesWhenUsernameIsSavedOnTheSamePage() {
+        showMqttTemplate(clientId = true)
+        val activity = controller.get()
+        click(
+            activity.getString(
+                settingDefinition(UserSettingsKeys.Mqtt.Connection.USERNAME)
+                    .titleRes,
+            ),
+        )
+        enterText("next")
+        click(activity.getString(R.string.ui_save))
+        assertEquals("next", UserSettings(activity).mqttUsername)
+        assertMqttPreview("client-next")
+    }
+
+    @Test
+    fun willPayloadPreviewUsesTheSavedUsernameBeforeReconnect() {
+        showMqttTemplate(clientId = false)
+        assertMqttPreview("offline-updated")
+    }
+
+    private fun assertMqttPreview(expected: String) {
+        val labels =
+            mergedNodes().flatMap { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map {
+                    it.text
+                }
+            }
+        assertTrue("Expected $expected in $labels", expected in labels)
+    }
+
+    private fun showMqttTemplate(clientId: Boolean) {
+        val activity = controller.get()
+        val settings = UserSettings(activity)
+        settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+        settings.mqttUsername = "previous"
+        MqttManager.updateConfig(activity, rebuildClient = false)
+        settings.mqttUsername = "updated"
+        settings.mqttClientId = $$"client-${USERNAME}"
+        settings.mqttWillPayload = $$"offline-${USERNAME}"
+        val key =
+            if (clientId) {
+                UserSettingsKeys.Mqtt.Connection.CLIENT_ID
+            } else {
+                UserSettingsKeys.Mqtt.Will.PAYLOAD
+            }
+        val setting = settingDefinition(key)
+        val page = settingsPages.single { setting in it.settings }
+        view.setContent {
+            MaterialTheme { page.content(NavController(activity)) }
+        }
+        repeat(10) { renderFrame(advanceTime = false) }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package uk.nktnet.webviewkiosk.utils
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
@@ -7,6 +8,8 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.option.LockStateType
@@ -57,7 +60,14 @@ suspend fun getStatus(context: Context): WebviewKioskStatus {
         batteryPercentage =
             bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 .coerceIn(0, 100),
-        appBrightnessPercentage = getWindowBrightness(context),
+        appBrightnessPercentage =
+            if (context is Activity) {
+                withContext(Dispatchers.Main.immediate) {
+                    getWindowBrightness(context)
+                }
+            } else {
+                -1
+            },
         systemBrightness = systemBrightness,
         isDeviceInteractive = pm.isInteractive,
         mediaVolumePercentage = getMediaVolumePercentage(context),

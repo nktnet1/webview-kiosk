@@ -1,31 +1,128 @@
 package uk.nktnet.webviewkiosk.managers
 
+import android.os.Bundle
 import android.os.Looper
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
+import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.config.HistoryTestApplication
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
+import uk.nktnet.webviewkiosk.config.SystemSettings
+import uk.nktnet.webviewkiosk.config.UserSettingsKeys
+import uk.nktnet.webviewkiosk.config.remote.inbound.InboundClearHistoryCommand
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundGoBackCommand
+import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
+import uk.nktnet.webviewkiosk.data.history.HistoryStorage
+import uk.nktnet.webviewkiosk.handlers.RemoteInboundHandler
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class RemoteMessageDispatchTest {
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun clearHistoryRunsOnceWhenAnUnchangedRefreshOverlapsHistoryStartup() {
+        checkHistoryStartup(Bundle(), expectedWrites = 1L)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun clearHistoryCannotUseAnApprovalRevokedDuringHistoryStartup() {
+        val disabled =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            }
+        checkHistoryStartup(disabled, expectedWrites = 0L)
+    }
+
+    private fun checkHistoryStartup(configuration: Bundle, expectedWrites: Long) =
+        runBlocking {
+            val app = RuntimeEnvironment.getApplication() as HistoryTestApplication
+            HistoryStorage(app.historyDatabase.value)
+                .replace(
+                    listOf(
+                        HistoryEntry("first", "https://example.com/first", 100),
+                        HistoryEntry("second", "https://example.com/second", 200),
+                    ),
+                    1,
+                )
+            val store = ManagedRestrictions.get(app)
+            val approval =
+                RemoteMessageManager.CommandApproval(
+                    app,
+                    store.captureConfigurationApproval(),
+                )
+            // Hold only the initial history read. The command passes its
+            // preflight checks and suspends inside the native handler.
+            val worker = app.historyWorker
+            val pending = ArrayDeque<Runnable>()
+            app.historyWorker = Executor(pending::addLast)
+            val command =
+                try {
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        RemoteInboundHandler.handleInboundCommand(
+                            app,
+                            InboundClearHistoryCommand(interact = false),
+                            approval,
+                        )
+                    }
+                } finally {
+                    app.historyWorker = worker
+                }
+            val release = CountDownLatch(1)
+            try {
+                BlockingRestrictionsShadow.onRead = {
+                    check(release.await(10, TimeUnit.SECONDS))
+                    configuration
+                }
+                store.requestRefresh()
+                pending.single().run()
+                // Give the command the next turn with history ready and
+                // managed settings still pending.
+                yield()
+                val history = SystemSettings(app).history.state
+                assertTrue(command.isActive)
+                assertFalse(store.isCurrent)
+                assertEquals(2, history.value.count)
+                val revision = history.value.revision
+                release.countDown()
+                withTimeout(5.seconds) { command.join() }
+                assertEquals(revision + expectedWrites, history.value.revision)
+                assertEquals(2 - expectedWrites.toInt(), history.value.count)
+                assertEquals("second", history.value.current?.id)
+            } finally {
+                release.countDown()
+                command.cancel()
+                BlockingRestrictionsShadow.onRead = null
+            }
+        }
+
     @Test
     fun commandsRunInSubmissionOrderAndFlowObservesCompletedUiWork() = runBlocking {
         val events = mutableListOf<String>()
@@ -257,16 +354,79 @@ class RemoteMessageDispatchTest {
         }
 
     @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun mqttClaimSurvivesAnUnchangedRefreshAsItLeavesTheMainThread() {
+        checkMqttClaimAfterRefresh(Bundle(), accepted = true)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun mqttClaimRejectsAChangedPolicyAsItLeavesTheMainThread() {
+        val disabled =
+            Bundle().apply { putBoolean(UserSettingsKeys.Mqtt.ENABLED, false) }
+        checkMqttClaimAfterRefresh(disabled, accepted = false)
+    }
+
+    private fun checkMqttClaimAfterRefresh(
+        configuration: Bundle,
+        accepted: Boolean,
+    ) = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val store = ManagedRestrictions.get(app)
+        store.awaitCurrent()
+        val message =
+            RemoteMessageManager.RemoteMessage(
+                InboundSettingsMessage(messageId = "pending"),
+                Source.MQTT,
+                canDispatch = store.captureConfigurationApproval(),
+            )
+        val release = CountDownLatch(1)
+        val selected = AtomicBoolean()
+        val unregister =
+            RemoteMessageManager.registerMqttHost(app) {
+                // Invalidate the snapshot at the end of host selection, before
+                // the collector resumes and claims this delivery.
+                if (selected.compareAndSet(false, true)) {
+                    store.requestRefresh()
+                }
+                true
+            }
+        try {
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(10, TimeUnit.SECONDS))
+                configuration
+            }
+            val claim =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    message.claimMqttHost(app)
+                }
+            shadowOf(Looper.getMainLooper()).idle()
+            yield()
+            assertTrue(selected.get())
+            assertFalse(store.isCurrent)
+            assertFalse(claim.isCompleted)
+            release.countDown()
+            awaitDispatch(claim)
+            assertEquals(accepted, claim.await() === app)
+            assertFalse(message.tryClaim())
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            unregister()
+        }
+    }
+
+    @Test
     fun mqttHostEligibilityFailureDoesNotSuppressNativeDispatchOrCompletion() =
         runBlocking {
             val context = RuntimeEnvironment.getApplication()
             val events = mutableListOf<String>()
             val unregisterStale =
-                RemoteMessageManager.registerMqttCommandHost(context) {
+                RemoteMessageManager.registerMqttHost(context) {
                     throw IllegalStateException("old service unavailable")
                 }
             val unregisterActive =
-                RemoteMessageManager.registerMqttCommandHost(context) {
+                RemoteMessageManager.registerMqttHost(context) {
                     events.add("current-host")
                     true
                 }
@@ -306,12 +466,12 @@ class RemoteMessageDispatchTest {
         val events = mutableListOf<String>()
         var unregisterOld: (() -> Unit)? = null
         unregisterOld =
-            RemoteMessageManager.registerMqttCommandHost(context) {
+            RemoteMessageManager.registerMqttHost(context) {
                 unregisterOld?.invoke()
                 true
             }
         val unregisterActive =
-            RemoteMessageManager.registerMqttCommandHost(context) {
+            RemoteMessageManager.registerMqttHost(context) {
                 events.add("current-host")
                 true
             }

@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.utils.webview
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.async
@@ -64,6 +65,104 @@ class WebViewStartupGateTest {
         gate.start()
         gate.awaitReady()
         assertEquals(1, failures.size)
+        assertTrue(gate.ready.value)
+    }
+
+    @Test
+    fun missingProviderClassDoesNotCrashWarmup() {
+        val gate =
+            WebViewStartupGate(
+                beginStartup = {
+                    throw NoClassDefFoundError("Missing WebView implementation")
+                },
+            )
+        gate.start()
+        assertTrue(gate.ready.value)
+    }
+
+    @Test
+    fun timeoutWaitsForQueuedProviderWorkAndNestedTasks() {
+        val queue = ArrayDeque<Runnable>()
+        val gate = WebViewStartupGate(beginStartup = {})
+        val executor = gate.backgroundExecutor { queue.addLast(it) }
+        gate.start()
+        executor.execute {
+            assertFalse(gate.ready.value)
+            executor.execute { assertFalse(gate.ready.value) }
+        }
+
+        gate.complete()
+        assertFalse(gate.ready.value)
+        queue.removeFirst().run()
+        assertFalse(gate.ready.value)
+        queue.removeFirst().run()
+        assertTrue(gate.ready.value)
+    }
+
+    @Test
+    fun timeoutDoesNotBlockOrStartWebViewOverAnActiveWorker() {
+        val pool = Executors.newSingleThreadExecutor()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gate = WebViewStartupGate(beginStartup = {})
+        gate.start()
+        try {
+            gate.backgroundExecutor(pool).execute {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            gate.complete()
+            assertFalse(gate.ready.value)
+            release.countDown()
+            pool.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(gate.ready.value)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun backgroundLinkageFailureUsesNormalCreationFallback() {
+        val failures = mutableListOf<Exception>()
+        val gate = WebViewStartupGate(beginStartup = {}, onFailure = failures::add)
+        gate.start()
+        val missing = NoClassDefFoundError("Missing provider component")
+        gate.backgroundExecutor { it.run() }.execute { throw missing }
+        assertSame(missing, failures.single().cause)
+        assertTrue(gate.ready.value)
+    }
+
+    @Test
+    fun providerLinkageFailureDuringSubmissionCannotStrandStartup() {
+        lateinit var gate: WebViewStartupGate
+        gate =
+            WebViewStartupGate(
+                beginStartup = {
+                    gate
+                        .backgroundExecutor {
+                            throw NoClassDefFoundError("Missing dependency")
+                        }
+                        .execute {}
+                },
+            )
+        gate.start()
+        assertTrue(gate.ready.value)
+    }
+
+    @Test
+    fun rejectedStartupSubmissionDoesNotLeavePhantomWork() {
+        lateinit var gate: WebViewStartupGate
+        gate =
+            WebViewStartupGate(
+                beginStartup = {
+                    gate
+                        .backgroundExecutor { throw RejectedExecutionException() }
+                        .execute {}
+                },
+            )
+        gate.start()
         assertTrue(gate.ready.value)
     }
 

@@ -34,6 +34,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import uk.nktnet.webviewkiosk.BuildConfig
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantDiscovery
@@ -98,6 +99,7 @@ internal class HomeAssistantMqttSession(
     private val announcements = Channel<Unit>(Channel.CONFLATED)
     private var discoveryJob: Job? = null
     private val settingsCatalog by lazy { HomeAssistantSetting.load(context) }
+    private val restrictions = ManagedRestrictions.get(context)
     private val userSettings = UserSettings(context)
     private val userPrefs =
         context.getSharedPreferences(
@@ -112,7 +114,9 @@ internal class HomeAssistantMqttSession(
                 settingsUpdate =
                     scope.launch(Dispatchers.Main) {
                         delay(100.milliseconds)
-                        refreshSettings()
+                        if (verifyPublication()) {
+                            refreshSettings()
+                        }
                     }
             }
         }
@@ -135,6 +139,9 @@ internal class HomeAssistantMqttSession(
                 }
             } else {
                 for (ignored in announcements) {
+                    if (!verifyPublication()) {
+                        continue
+                    }
                     discoveryOperation {
                         this@discoveryScope.cleanUpObsoleteTopics(cleanups)
                     }
@@ -151,10 +158,24 @@ internal class HomeAssistantMqttSession(
             scope.launch(Dispatchers.Main) {
                 while (active()) {
                     delay(30_000.milliseconds)
-                    refreshState()
-                    refreshSettings()
+                    if (verifyPublication()) {
+                        refreshState()
+                        refreshSettings()
+                    }
                 }
             }
+    }
+
+    // Timers and preference changes do not go through the broker event queue.
+    // Verify each batch on the same worker before publishing retained state.
+    private suspend fun verifyPublication(): Boolean {
+        if (!active()) {
+            return false
+        }
+        // These jobs are cancelled on disconnect. Keep an announcement
+        // pending across a slow read without starting its broker timeout.
+        restrictions.awaitRevision(restrictions.requestDeliveryCheck())
+        return active()
     }
 
     private suspend fun CoroutineScope.cleanUpObsoleteTopics(
@@ -257,8 +278,10 @@ internal class HomeAssistantMqttSession(
             )
         }
         withContext(Dispatchers.Main) {
+            restrictions.awaitCurrent()
             if (active()) {
                 refreshState()
+                restrictions.awaitCurrent()
                 refreshSettings()
                 publish(ha.availabilityTopic, "online")
             }
@@ -267,6 +290,9 @@ internal class HomeAssistantMqttSession(
 
     @SuppressLint("NewApi")
     private suspend fun publishAwait(topic: String, payload: String): Boolean {
+        // Discovery is cancelled on disconnect. A slow policy read must not
+        // consume the broker acknowledgement timeout or lose the announcement.
+        restrictions.awaitCurrent()
         val acknowledged =
             withTimeoutOrNull(10.seconds) {
                 suspendCancellableCoroutine { continuation ->
@@ -289,11 +315,8 @@ internal class HomeAssistantMqttSession(
                 return
             }
             try {
-                val snapshot = readStatus(context)
-                if (active()) {
-                    status = snapshot
-                    publishState(snapshot)
-                }
+                val approved = restrictions.captureConfigurationApproval()
+                publishState(readStatus(context), approved)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -306,16 +329,20 @@ internal class HomeAssistantMqttSession(
         if (discovery == null || !active()) {
             return
         }
+        val approved = restrictions.captureConfigurationApproval()
         scope.launch(Dispatchers.Main) {
             if (event is OutboundApplicationRestrictionsChangedEvent) {
-                refreshSettings()
+                refreshSettings(approved)
                 return@launch
             }
-            stateUpdates.withLock { applyStateEvent(event) }
+            stateUpdates.withLock { applyStateEvent(event, approved) }
         }
     }
 
-    private suspend fun applyStateEvent(event: OutboundEventMessage) {
+    private suspend fun applyStateEvent(
+        event: OutboundEventMessage,
+        approved: () -> Boolean,
+    ) {
         if (!active()) {
             return
         }
@@ -355,17 +382,31 @@ internal class HomeAssistantMqttSession(
                     )
                 else -> return
             }
-        status = next
-        publishState(next)
+        publishState(next, approved)
     }
 
-    private fun publishState(snapshot: WebviewKioskStatus) {
-        discovery?.let { publish(it.stateTopic, BaseJson.encodeToString(snapshot)) }
-    }
-
-    private fun refreshSettings() {
+    // Resume can start a refresh after dispatch to main or during a history read.
+    // Keep the update in its original position until the policy check finishes.
+    // A rejected snapshot must not feed a later event through the status cache.
+    private suspend fun publishState(
+        snapshot: WebviewKioskStatus,
+        approved: () -> Boolean,
+    ) {
         val ha = discovery ?: return
-        if (!active()) {
+        val payload = BaseJson.encodeToString(snapshot)
+        if (
+            restrictions.awaitApproval { active() && approved() } &&
+                publish(ha.stateTopic, payload) != null
+        ) {
+            status = snapshot
+        }
+    }
+
+    private suspend fun refreshSettings(
+        approved: () -> Boolean = restrictions.captureConfigurationApproval(),
+    ) {
+        val ha = discovery ?: return
+        if (!restrictions.awaitApproval { active() && approved() }) {
             return
         }
         runCatching {
@@ -406,6 +447,7 @@ internal class HomeAssistantMqttSession(
         if (!active()) {
             return true
         }
+        val approved = restrictions.captureConfigurationApproval()
         val encoded =
             OutboundResponseJsonParser.encodeToJsonElement<OutboundResponseMessage>(
                     response,
@@ -435,16 +477,11 @@ internal class HomeAssistantMqttSession(
         )
         if (response is OutboundStatusResponse) {
             scope.launch(Dispatchers.Main) {
-                stateUpdates.withLock {
-                    if (active()) {
-                        status = response.data
-                        publishState(response.data)
-                    }
-                }
+                stateUpdates.withLock { publishState(response.data, approved) }
             }
         }
         if (response is OutboundSettingsResponse) {
-            scope.launch(Dispatchers.Main) { refreshSettings() }
+            scope.launch(Dispatchers.Main) { refreshSettings(approved) }
         }
         return true
     }
@@ -486,7 +523,7 @@ internal class HomeAssistantMqttSession(
         shutdown: Boolean = false,
         complete: (Boolean) -> Unit = {},
     ): CompletableFuture<Mqtt5PublishResult>? {
-        if (!shutdown && !active()) {
+        if (!shutdown && (!restrictions.isCurrent || !active())) {
             complete(false)
             return null
         }

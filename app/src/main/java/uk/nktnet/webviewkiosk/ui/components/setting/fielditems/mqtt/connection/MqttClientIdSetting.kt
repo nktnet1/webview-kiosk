@@ -27,12 +27,12 @@ import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.GlobalVariableName
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
-import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
+import uk.nktnet.webviewkiosk.utils.resolveMqttVariables
 
 @Composable
-fun MqttClientIdSetting() {
+fun MqttClientIdSetting(username: String) {
     val context = LocalContext.current
     val userSettings = remember { UserSettings(context).raw() }
     val settingKey = UserSettingsKeys.Mqtt.Connection.CLIENT_ID
@@ -40,6 +40,8 @@ fun MqttClientIdSetting() {
 
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+
+    fun resolve(template: String) = resolveMqttVariables(context, template, username)
 
     val recommendedClientId = $$"wk-${$${GlobalVariableName.APP_INSTANCE_ID.name}}"
 
@@ -56,7 +58,7 @@ fun MqttClientIdSetting() {
             if (it.trim().isEmpty()) {
                 context.getString(R.string.ui_blank)
             } else {
-                MqttManager.mqttVariableReplacement(it)
+                resolve(it)
             }
         },
         settingKey = settingKey,
@@ -67,7 +69,7 @@ fun MqttClientIdSetting() {
                 val clipData =
                     ClipData.newPlainText(
                         context.getString(R.string.ui_mqtt_client_id),
-                        MqttManager.mqttVariableReplacement(v),
+                        resolve(v),
                     )
                 clipboard.setClipEntry(clipData.toClipEntry())
             }

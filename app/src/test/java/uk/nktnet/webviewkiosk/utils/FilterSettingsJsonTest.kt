@@ -166,6 +166,38 @@ class FilterSettingsJsonTest {
     }
 
     @Test
+    fun evaluatedMqttSettingsUseTheExportedUsernameWithoutChangingTheLiveClient() {
+        val context = RuntimeEnvironment.getApplication()
+        val settings = UserSettings(context)
+        settings.mqttUsername = "connected"
+        MqttManager.updateConfig(context, rebuildClient = false)
+        settings.mqttUsername = $$"saved-${APP_VERSION}"
+        val template = $$"wk/${USERNAME}/${APP_VERSION}/${EVENT_TYPE}"
+        settings.mqttPublishEventTopic = template
+        val exported = settings.exportJson()
+        settings.mqttUsername = "newer"
+        val key = UserSettingsKeys.Mqtt.Topics.Publish.Event.TOPIC
+        val filter = buildJsonObject {
+            put("key", key)
+            put("evaluateVariables", true)
+        }
+        val evaluated = filterSettingsJson(context, exported, arrayOf(filter))
+        assertEquals(
+            JsonPrimitive(
+                $$"wk/saved-${APP_VERSION}/" +
+                    BuildConfig.VERSION_NAME +
+                    $$"/${EVENT_TYPE}",
+            ),
+            evaluated[key],
+        )
+        assertEquals(template, exported.getString(key))
+        assertEquals(
+            "connected",
+            MqttManager.mqttVariableReplacement($$"${USERNAME}"),
+        )
+    }
+
+    @Test
     fun mqttContextUsesLiteralUsernameAndGlobalVariablesInTheSamePass() {
         val context = RuntimeEnvironment.getApplication()
         val userSettings = UserSettings(context)

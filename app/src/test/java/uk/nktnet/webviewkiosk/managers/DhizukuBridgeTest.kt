@@ -61,6 +61,21 @@ class DhizukuBridgeTest {
     }
 
     @Test
+    fun mergedManifestRequestsOnlyTheGeneralDhizukuPermission() {
+        val info =
+            app.packageManager.getPackageInfo(
+                app.packageName,
+                PackageManager.GET_PERMISSIONS,
+            )
+        assertEquals(
+            listOf("com.rosan.dhizuku.permission.API"),
+            info.requestedPermissions.orEmpty().filter {
+                it.startsWith("com.rosan.dhizuku.permission.")
+            },
+        )
+    }
+
+    @Test
     fun rediscoverOwnerWhileServerStaysAlive() {
         val dpm =
             app.getSystemService(Context.DEVICE_POLICY_SERVICE)

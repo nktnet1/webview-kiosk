@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.R
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundClearCacheCommand
@@ -35,6 +36,7 @@ import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
+import uk.nktnet.webviewkiosk.utils.filterSettingsJson
 import uk.nktnet.webviewkiosk.utils.getMediaVolumePercentage
 import uk.nktnet.webviewkiosk.utils.getStatus
 import uk.nktnet.webviewkiosk.utils.getSystemInfo
@@ -43,14 +45,15 @@ import uk.nktnet.webviewkiosk.utils.setMediaVolumePercentage
 import uk.nktnet.webviewkiosk.utils.wakeScreen
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
+import uk.nktnet.webviewkiosk.utils.webview.withWebViewProvider
 
 object RemoteInboundHandler {
-    suspend fun handleInboundCommand(
+    internal suspend fun handleInboundCommand(
         context: Context,
         command: InboundCommandMessage,
-        canDispatch: () -> Boolean,
+        approval: RemoteMessageManager.CommandApproval,
     ) {
-        if (!canDispatch()) {
+        if (!approval.awaitCurrent()) {
             return
         }
         val userSettings = UserSettings(context)
@@ -63,12 +66,9 @@ object RemoteInboundHandler {
                 }
         ) {
             DeviceOwnerManager.initWithDhizukuRetry(context.applicationContext)
-            if (!canDispatch()) {
-                return
-            }
         }
 
-        if (!canDispatch()) {
+        if (!approval.awaitCurrent()) {
             return
         }
         if (command.interact) {
@@ -88,18 +88,18 @@ object RemoteInboundHandler {
             }
             is InboundClearHistoryCommand -> {
                 systemSettings.history.awaitReady()
-                if (canDispatch()) {
+                if (approval.awaitCurrent()) {
                     WebViewNavigation.clearHistory(systemSettings).await()
                 }
             }
             is InboundClearCacheCommand -> {
                 WebViewStartup.awaitReady(context.applicationContext)
                 withContext(Dispatchers.Main) {
-                    if (!canDispatch()) {
+                    if (!approval.awaitCurrent()) {
                         return@withContext
                     }
                     try {
-                        val webView = WebView(context)
+                        val webView = withWebViewProvider { WebView(context) }
                         try {
                             webView.clearCache(true)
                         } finally {
@@ -127,10 +127,8 @@ object RemoteInboundHandler {
                 }
             }
             is InboundLockDeviceCommand ->
-                DeviceOwnerManager.withPolicy {
-                    if (!canDispatch()) {
-                        return@withPolicy
-                    }
+                DeviceOwnerManager.withPolicy(context, approval.canDispatch) {
+                    canDispatch ->
                     val canLock =
                         DeviceOwnerManager.getCapabilities(context).lockDevice
                     if (!canDispatch()) {
@@ -209,7 +207,8 @@ object RemoteInboundHandler {
                         command.data.packageName,
                         command.data.activityName,
                     ),
-                    canDispatch = canDispatch,
+                    canDispatch = approval.canDispatch,
+                    awaitApproval = approval::awaitCurrent,
                 )
             }
             // Webview-related commands are handled in WebviewScreen.kt
@@ -243,13 +242,23 @@ object RemoteInboundHandler {
         }
     }
 
+    private suspend fun canReply(
+        context: Context,
+        session: MqttManager.RequestSession?,
+    ): Boolean {
+        val restrictions = ManagedRestrictions.get(context)
+        return restrictions.awaitApproval {
+            MqttManager.isRequestSessionCurrent(session)
+        }
+    }
+
     suspend fun handleInboundMqttRequest(
         context: Context,
         delivery: RemoteMessageManager.RemoteMessage<InboundRequestMessage>,
     ) {
         val request = delivery.message
         val session = delivery.mqttRequestSession
-        if (!MqttManager.isRequestSessionCurrent(session)) {
+        if (!canReply(context, session)) {
             return
         }
         try {
@@ -258,6 +267,9 @@ object RemoteInboundHandler {
             throw e
         } catch (e: Exception) {
             Log.e(javaClass.simpleName, "Failed to handle MQTT request", e)
+            if (!canReply(context, session)) {
+                return
+            }
             try {
                 MqttManager.publishErrorResponse(
                     InboundErrorRequest(
@@ -286,48 +298,67 @@ object RemoteInboundHandler {
         request: InboundRequestMessage,
         session: MqttManager.RequestSession?,
     ) {
-        val userSettings = UserSettings(context)
+        // Read the result first. A refresh can begin during history startup or a
+        // worker lookup. Never wait for managed settings inside the policy lock.
+        suspend fun <T> reply(result: T, publish: suspend (T) -> Unit) {
+            if (canReply(context, session)) {
+                publish(result)
+            }
+        }
+
         when (request) {
             is InboundStatusRequest -> {
-                MqttManager.publishStatusResponse(
-                    request,
-                    getStatus(context),
-                    session,
-                )
+                reply(getStatus(context)) {
+                    MqttManager.publishStatusResponse(request, it, session)
+                }
             }
             is InboundSettingsRequest -> {
-                val settings = userSettings.exportJson()
-                MqttManager.publishSettingsResponse(request, settings, session)
+                // Variable expansion can outlast the original approval. Check
+                // the request session after building the complete response.
+                val settings =
+                    filterSettingsJson(
+                        context.applicationContext,
+                        UserSettings(context).exportJson(),
+                        request.data.settings,
+                    )
+                reply(settings) {
+                    MqttManager.publishSettingsResponse(request, it, session)
+                }
             }
             is InboundSystemInfoRequest -> {
-                MqttManager.publishSystemInfoResponse(
-                    request,
-                    DeviceOwnerManager.withPolicy { getSystemInfo(context) },
-                    session,
-                )
+                reply(DeviceOwnerManager.withPolicy { getSystemInfo(context) }) {
+                    MqttManager.publishSystemInfoResponse(request, it, session)
+                }
             }
             is InboundLaunchablePackagesRequest -> {
-                MqttManager.publishLaunchablePackagesResponse(
-                    request,
+                val packages =
                     withContext(Dispatchers.IO) {
                         AppFlowManager.getLaunchablePackageNames(
                                 context,
                                 request.data.filterLockTaskPermitted,
                             )
                             .sorted()
-                    },
-                    session,
-                )
+                    }
+                reply(packages) {
+                    MqttManager.publishLaunchablePackagesResponse(
+                        request,
+                        it,
+                        session,
+                    )
+                }
             }
             is InboundLockTaskPackagesRequest -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    MqttManager.publishLockTaskPermittedPackagesResponse(
-                        request,
-                        DeviceOwnerManager.withPolicy {
-                            AppFlowManager.getLockTaskPackageNames(context).sorted()
-                        },
-                        session,
-                    )
+                    val packages = DeviceOwnerManager.withPolicy {
+                        AppFlowManager.getLockTaskPackageNames(context).sorted()
+                    }
+                    reply(packages) {
+                        MqttManager.publishLockTaskPermittedPackagesResponse(
+                            request,
+                            it,
+                            session,
+                        )
+                    }
                 }
             }
             is InboundErrorRequest -> {
@@ -348,8 +379,9 @@ fun normaliseActivityName(packageName: String, activityName: String?): String? {
         return null
     }
     return when {
-        activityName.startsWith(packageName) -> activityName
         activityName.startsWith(".") -> packageName + activityName
+        // The application's ID can differ from the activity's Java package.
+        '.' in activityName -> activityName
         else -> "$packageName.$activityName"
     }
 }

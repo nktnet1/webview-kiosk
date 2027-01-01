@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
+import android.widget.FrameLayout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -30,6 +33,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,12 +45,15 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDevicePolicyManager
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.Android6KioskActivity
 import uk.nktnet.webviewkiosk.HomeActivity
 import uk.nktnet.webviewkiosk.MainActivity
 import uk.nktnet.webviewkiosk.WebviewKioskAdminReceiver
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
+import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -58,6 +65,7 @@ import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.publishRestrictions
 import uk.nktnet.webviewkiosk.states.WaitingForUnlockStateSingleton
 import uk.nktnet.webviewkiosk.utils.openPackageAsync
+import uk.nktnet.webviewkiosk.utils.requestManualLock
 import uk.nktnet.webviewkiosk.utils.tryLockTask
 import uk.nktnet.webviewkiosk.utils.unlockWithAuthIfRequiredAsync
 import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
@@ -187,11 +195,91 @@ class DeviceOwnerWorkerTest {
             Handler(Looper.getMainLooper()).post { processed = true }
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(processed)
+            val activity = controller.get()
+            val lookup =
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+            shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
+            assertEquals(
+                MainActivity.OwnerPreparationIssue.DELAYED,
+                activity.ownerPreparationIssue,
+            )
+            activity.retryOwnerPreparation()
+            assertSame(
+                lookup,
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob"),
+            )
+            assertFalse(shadowOf(activity).isLockTask)
             release.countDown()
-            awaitMainThreadCondition { shadowOf(controller.get()).isLockTask }
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            assertNull(activity.ownerPreparationIssue)
             assertTrue(manager.isLockTaskPermitted(app.packageName))
         } finally {
             release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun launchLockSurvivesANewIntentWithoutAnotherFocusCallback() {
+        checkLaunchAcrossNewIntent(retainsFocus = true)
+    }
+
+    @Test
+    fun launchLockStillWaitsWhenTheWindowLostFocusDuringANewIntent() {
+        checkLaunchAcrossNewIntent(retainsFocus = false)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkLaunchAcrossNewIntent(retainsFocus: Boolean) {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.getSystemService(DevicePolicyManager::class.java))
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        UserSettings(app).lockOnLaunch = true
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BlockingOwnerShadow.onQuery = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            // Attach a real window without running the Compose loading animation
+            // on Robolectric's paused looper.
+            activity.setContentView(FrameLayout(activity))
+            controller.visible().windowFocusChanged(true)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(activity.hasWindowFocus())
+            controller.pause()
+            if (!retainsFocus) {
+                controller.windowFocusChanged(false)
+            }
+            controller.newIntent(Intent(app, MainActivity::class.java)).resume()
+            assertEquals(retainsFocus, activity.hasWindowFocus())
+            release.countDown()
+            if (!retainsFocus) {
+                awaitMainThreadCondition {
+                    ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+                        ManagedRestrictions.get(app).isCurrent
+                }
+                assertFalse(activity.launchLockReady)
+                assertNull(
+                    ReflectionHelpers.getField<Job?>(activity, "launchLockJob"),
+                )
+                controller.windowFocusChanged(true)
+            }
+            awaitMainThreadCondition { activity.launchLockReady }
+            assertTrue(shadowOf(activity).isLockTask)
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
             controller.pause().stop().destroy()
         }
     }
@@ -443,6 +531,77 @@ class DeviceOwnerWorkerTest {
     }
 
     @Test
+    fun manualUnlockExpiresEvenWhenTheSameActivityReturnsBeforeOwnerLookup() {
+        checkManualUnlock(stop = true, resume = true)
+    }
+
+    @Test
+    fun manualUnlockExpiresWhenTheLastHostStops() {
+        checkManualUnlock(stop = true, resume = false)
+    }
+
+    @Test
+    fun manualUnlockStillRunsInTheOriginalResumedSession() {
+        checkManualUnlock(stop = false, resume = false)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkManualUnlock(stop: Boolean, resume: Boolean) {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(admin, arrayOf(app.packageName))
+        UserSettings(app).apply {
+            lockOnLaunch = false
+            unlockAuthRequirement = UnlockAuthRequirementOption.OFF
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                activity.launchLockReady &&
+                    ManagedRestrictions.get(app).isCurrent &&
+                    ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                        .isCompleted
+            }
+            activity.startLockTask()
+            BlockingOwnerShadow.onQuery = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            val unlock = scope.launch { unlockWithAuthIfRequiredAsync(activity) }
+            awaitMainThreadCondition { entered.count == 0L }
+            if (stop) {
+                controller.pause().stop()
+            }
+            if (resume) {
+                controller.start().resume()
+                runBlocking { ManagedRestrictions.get(app).awaitCurrent() }
+            }
+            assertTrue(activity.isApplicationEventHost())
+            assertTrue(shadowOf(activity).isLockTask)
+            release.countDown()
+            awaitMainThreadCondition { unlock.isCompleted }
+            assertEquals(stop, shadowOf(activity).isLockTask)
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
+            if (!stop || resume) {
+                controller.pause().stop()
+            }
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun revokedLockRequestDoesNotChangeTheAllowlistOrStartLockTask() {
         assertAbandonedLockDoesNotMutatePolicy(cancelRequest = false)
     }
@@ -578,6 +737,78 @@ class DeviceOwnerWorkerTest {
 
     @Test
     @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    fun persistentInitialOwnerFailureOffersRetryAndPreservesTheLaunchLock() {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        shadowOf(manager)
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        UserSettings(app).lockOnLaunch = true
+        val queries = AtomicInteger()
+        BlockingOwnerShadow.onQuery = {
+            queries.incrementAndGet()
+            error("Owner lookup failed before startup")
+        }
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            activity.onWindowFocusChanged(true)
+            val main = shadowOf(Looper.getMainLooper())
+            awaitMainThreadCondition {
+                main.idleFor(1, TimeUnit.SECONDS)
+                activity.ownerPreparationIssue ==
+                    MainActivity.OwnerPreparationIssue.FAILED
+            }
+            activity.onWindowFocusChanged(false)
+            activity.onWindowFocusChanged(true)
+            main.idleFor(30, TimeUnit.SECONDS)
+            assertEquals(3, queries.get())
+            assertTrue(
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                    .isCompleted,
+            )
+            assertNull(ReflectionHelpers.getField<Job?>(activity, "launchLockJob"))
+            assertFalse(shadowOf(activity).isLockTask)
+
+            BlockingOwnerShadow.onQuery = null
+            activity.retryOwnerPreparation()
+            assertNull(activity.ownerPreparationIssue)
+            val retry =
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+            activity.retryOwnerPreparation()
+            assertSame(
+                retry,
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob"),
+            )
+            awaitMainThreadCondition { shadowOf(activity).isLockTask }
+            assertTrue(manager.isLockTaskPermitted(app.packageName))
+            activity.onWindowFocusChanged(false)
+            activity.stopLockTask()
+            activity.onWindowFocusChanged(true)
+            main.idle()
+            assertFalse(shadowOf(activity).isLockTask)
+        } finally {
+            BlockingOwnerShadow.onQuery = null
+            controller.pause().stop().destroy()
+        }
+    }
+
+    // The owner can be known while a deferred feature update is still
+    // querying Android. Only inject failures into the subsequent lock.
+    private fun initialOwnerSetupComplete(activity: MainActivity): Boolean =
+        ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+            ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                .isCompleted &&
+            ManagedRestrictions.get(activity).isCurrent
+
+    @Test
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
     fun launchLockRetriesIfTheWorkerFailsAfterInitialOwnerPreparation() {
         WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
         val app = RuntimeEnvironment.getApplication()
@@ -595,7 +826,7 @@ class DeviceOwnerWorkerTest {
         val activity = controller.get()
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+                initialOwnerSetupComplete(activity)
             }
             val queries = AtomicInteger()
             BlockingOwnerShadow.onQuery = {
@@ -625,8 +856,89 @@ class DeviceOwnerWorkerTest {
     }
 
     @Test
-    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
     fun permanentLaunchLockFailureDoesNotLeaveAnUnboundedRetry() {
+        checkExhaustedLaunchRetries(managed = false)
+    }
+
+    @Test
+    fun failedManagedLockKeepsWebContentGatedUntilSuccessfulRetry() {
+        checkExhaustedLaunchRetries(managed = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.M],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    fun reusedAndroid6KioskChecksCurrentPolicyAfterForwardedLockFails() {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.getSystemService(DevicePolicyManager::class.java))
+            .setDeviceOwner(
+                ComponentName(app, WebviewKioskAdminReceiver::class.java),
+            )
+        val controller =
+            Robolectric.buildActivity(Android6KioskActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                activity.launchLockReady && initialOwnerSetupComplete(activity)
+            }
+            assertFalse(shadowOf(activity).isLockTask)
+            controller.pause()
+            controller.newIntent(
+                Intent(app, Android6KioskActivity::class.java).apply {
+                    putExtra(Constants.INTENT_ANDROID6_LOCK_TASK, true)
+                },
+            )
+            BlockingRestrictionsShadow.onRead = {
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle().apply {
+                    putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, true)
+                }
+            }
+            val queries = AtomicInteger()
+            BlockingOwnerShadow.onQuery = {
+                queries.incrementAndGet()
+                error("Owner service unavailable")
+            }
+            controller.resume()
+            // Explicit requests still run while the resume refresh is pending.
+            awaitMainThreadCondition {
+                shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+                queries.get() == 3
+            }
+            assertFalse(activity.launchLockReady)
+            release.countDown()
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Job?>(activity, "launchLockJob")
+                    ?.isCompleted == true
+            }
+            assertFalse(shadowOf(activity).isLockTask)
+            assertFalse(activity.launchLockReady)
+            assertEquals(
+                MainActivity.OwnerPreparationIssue.FAILED,
+                activity.ownerPreparationIssue,
+            )
+            BlockingOwnerShadow.onQuery = null
+            activity.retryOwnerPreparation()
+            awaitMainThreadCondition { activity.launchLockReady }
+            assertTrue(shadowOf(activity).isLockTask)
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
+            BlockingRestrictionsShadow.onRead = null
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun checkExhaustedLaunchRetries(managed: Boolean) {
         WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
         val app = RuntimeEnvironment.getApplication()
         val manager = app.getSystemService(DevicePolicyManager::class.java)
@@ -634,7 +946,17 @@ class DeviceOwnerWorkerTest {
             .setDeviceOwner(
                 ComponentName(app, WebviewKioskAdminReceiver::class.java),
             )
-        UserSettings(app).lockOnLaunch = true
+        val restrictions =
+            shadowOf(app.getSystemService(RestrictionsManager::class.java))
+        if (managed) {
+            restrictions.publishRestrictions(
+                Bundle().apply {
+                    putBoolean(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH, true)
+                },
+            )
+        } else {
+            UserSettings(app).lockOnLaunch = true
+        }
         val controller =
             Robolectric.buildActivity(MainActivity::class.java)
                 .create()
@@ -643,7 +965,7 @@ class DeviceOwnerWorkerTest {
         val activity = controller.get()
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+                initialOwnerSetupComplete(activity)
             }
             val queries = AtomicInteger()
             BlockingOwnerShadow.onQuery = {
@@ -663,9 +985,22 @@ class DeviceOwnerWorkerTest {
             activity.onWindowFocusChanged(true)
             shadowOf(Looper.getMainLooper()).idle()
             assertFalse(shadowOf(activity).isLockTask)
+            assertEquals(!managed, activity.launchLockReady)
+            if (managed) {
+                assertEquals(
+                    MainActivity.OwnerPreparationIssue.FAILED,
+                    activity.ownerPreparationIssue,
+                )
+                activity.retryOwnerPreparation()
+                awaitMainThreadCondition { shadowOf(activity).isLockTask }
+                assertTrue(activity.launchLockReady)
+            }
         } finally {
             BlockingOwnerShadow.onQuery = null
             controller.pause().stop().destroy()
+            if (managed) {
+                restrictions.publishRestrictions(Bundle())
+            }
         }
     }
 
@@ -691,7 +1026,8 @@ class DeviceOwnerWorkerTest {
         val second = Robolectric.buildActivity(HomeActivity::class.java).create()
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+                ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+                    ManagedRestrictions.get(app).isCurrent
             }
             BlockingOwnerShadow.onQuery = {
                 entered.countDown()
@@ -805,7 +1141,8 @@ class DeviceOwnerWorkerTest {
         val release = CountDownLatch(1)
         try {
             awaitMainThreadCondition {
-                ReflectionHelpers.getField(activity, "ownerReadyForLock")
+                ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+                    ManagedRestrictions.get(app).isCurrent
             }
             BlockingOwnerShadow.onQuery = {
                 entered.countDown()
@@ -938,6 +1275,283 @@ class DeviceOwnerWorkerTest {
             },
         )
         assertTrue(manager.isLockTaskPermitted(app.packageName))
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun addingPackageSurvivesRefreshDuringListRead() {
+        checkPackageEditDuringRefresh(add = true, afterWrite = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun addingPackageSurvivesRefreshAfterWrite() {
+        checkPackageEditDuringRefresh(add = true, afterWrite = true)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun removingPackageSurvivesRefreshDuringListRead() {
+        checkPackageEditDuringRefresh(add = false, afterWrite = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun removingPackageSurvivesRefreshAfterWrite() {
+        checkPackageEditDuringRefresh(add = false, afterWrite = true)
+    }
+
+    private fun checkPackageEditDuringRefresh(add: Boolean, afterWrite: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val target = "example.player"
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(
+            admin,
+            if (add) {
+                arrayOf(app.packageName)
+            } else {
+                arrayOf(app.packageName, target)
+            },
+        )
+        val settings =
+            UserSettings(app).apply {
+                settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+            }
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val approval =
+            checkNotNull(
+                AuthenticationManager.captureSettingsWriteApproval(settings),
+            )
+        val writes = AtomicInteger()
+        BlockingOwnerShadow.onPackageWrite = { writes.incrementAndGet() }
+        val edit =
+            duringOwnerRefresh(
+                app,
+                // The capability probe precedes the actual read-modify-write.
+                interruptRead =
+                    if (afterWrite) {
+                        null
+                    } else {
+                        2
+                    },
+                whilePending = {
+                    val expected =
+                        if (afterWrite) {
+                            add
+                        } else {
+                            !add
+                        }
+                    assertEquals(expected, manager.isLockTaskPermitted(target))
+                },
+            ) {
+                scope.async {
+                    DeviceOwnerManager.changeLockTaskPackage(
+                        app,
+                        target,
+                        add,
+                        approval,
+                    )
+                }
+            }
+        assertTrue(approval())
+        assertTrue(awaitMainThreadResult { edit.await() })
+        assertEquals(1, writes.get())
+        assertEquals(add, manager.isLockTaskPermitted(target))
+        assertTrue(manager.isLockTaskPermitted(app.packageName))
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun deviceOwnerRemovalSurvivesRefreshDuringCapabilityRead() {
+        checkOwnerChange(OwnerChange.DEVICE_REMOVAL)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun profileOwnerRemovalSurvivesRefreshDuringCapabilityRead() {
+        checkOwnerChange(OwnerChange.PROFILE_REMOVAL)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun ownershipTransferSurvivesRefreshDuringCapabilityRead() {
+        checkOwnerChange(OwnerChange.TRANSFER)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun ownershipTransferIsNotRepeatedWhenRefreshStartsAfterWrite() {
+        checkOwnerChange(OwnerChange.TRANSFER, afterWrite = true)
+    }
+
+    @Test
+    @Config(
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun cancellingOwnerRemovalDuringRefreshPreventsDelayedWrite() {
+        checkAbandonedRemoval(cancel = true)
+    }
+
+    @Test
+    @Config(
+        shadows = [RecordingOwnerShadow::class, BlockingRestrictionsShadow::class],
+    )
+    fun replacingSettingsSessionDuringRefreshPreventsDelayedOwnerRemoval() {
+        checkAbandonedRemoval(cancel = false)
+    }
+
+    private fun checkAbandonedRemoval(cancel: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val policy = Shadow.extract<RecordingOwnerShadow>(manager)
+        policy.setDeviceOwner(
+            ComponentName(app, WebviewKioskAdminReceiver::class.java),
+        )
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val settings =
+            UserSettings(app).apply {
+                customAuthPassword = "test-password"
+                settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
+            }
+        val controller =
+            Robolectric.buildActivity(AuthTestActivity::class.java).setup()
+        try {
+            AuthenticationManager.init(controller.get())
+            authenticate()
+            val approval =
+                checkNotNull(
+                    AuthenticationManager.captureSettingsWriteApproval(settings),
+                )
+            val removal =
+                duringOwnerRefresh(
+                    app,
+                    whilePending = {
+                        assertEquals(0, policy.writeCount)
+                        if (cancel) {
+                            scope.cancel()
+                        } else {
+                            AuthenticationManager.resetAuthentication()
+                            authenticate()
+                        }
+                    },
+                ) {
+                    scope.async {
+                        DeviceOwnerManager.withApprovedPolicy(app, approval) {
+                            canDispatch ->
+                            DeviceOwnerManager.removeNativeOwner(app, canDispatch)
+                        }
+                    }
+                }
+            if (cancel) {
+                awaitMainThreadResult { removal.join() }
+                assertTrue(removal.isCancelled)
+            } else {
+                assertFalse(approval())
+                assertFalse(awaitMainThreadResult { removal.await() })
+            }
+            assertEquals(0, policy.writeCount)
+        } finally {
+            AuthenticationManager.clear(controller.get())
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private enum class OwnerChange {
+        DEVICE_REMOVAL,
+        PROFILE_REMOVAL,
+        TRANSFER,
+    }
+
+    private fun checkOwnerChange(change: OwnerChange, afterWrite: Boolean = false) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val policy = Shadow.extract<RecordingOwnerShadow>(manager)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        val target = ComponentName("example.owner", "example.owner.Admin")
+        if (change == OwnerChange.PROFILE_REMOVAL) {
+            policy.setProfileOwner(admin)
+        } else {
+            policy.setDeviceOwner(admin)
+        }
+        val settings =
+            UserSettings(app).apply {
+                settingsAuthRequirement = SettingsAuthRequirementOption.OFF
+            }
+        awaitMainThreadResult { DeviceOwnerManager.init(app) }
+        val approval =
+            checkNotNull(
+                AuthenticationManager.captureSettingsWriteApproval(settings),
+            )
+        val result =
+            duringOwnerRefresh(
+                app,
+                interruptRead =
+                    if (afterWrite) {
+                        null
+                    } else {
+                        1
+                    },
+                whilePending = {
+                    assertEquals(
+                        if (afterWrite) {
+                            1
+                        } else {
+                            0
+                        },
+                        policy.writeCount,
+                    )
+                },
+            ) {
+                scope.async {
+                    DeviceOwnerManager.withApprovedPolicy(app, approval) {
+                        canDispatch ->
+                        if (change == OwnerChange.TRANSFER) {
+                            DeviceOwnerManager.transferNativeOwner(
+                                app,
+                                target,
+                                canDispatch,
+                            )
+                        } else {
+                            DeviceOwnerManager.removeNativeOwner(app, canDispatch)
+                        }
+                    }
+                }
+            }
+        assertTrue(awaitMainThreadResult { result.await() })
+        assertEquals(1, policy.writeCount)
+        when (change) {
+            OwnerChange.DEVICE_REMOVAL ->
+                assertEquals(app.packageName, policy.removedDeviceOwner)
+            OwnerChange.PROFILE_REMOVAL ->
+                assertEquals(admin, policy.removedProfileOwner)
+            OwnerChange.TRANSFER -> assertEquals(admin to target, policy.transfer)
+        }
     }
 
     private fun withBlockedSettingsPolicy(
@@ -1099,16 +1713,27 @@ class DeviceOwnerWorkerTest {
                 )
             val entered = CountDownLatch(1)
             activity.onUnpin = {
-                worker = scope.launch {
-                    DeviceOwnerManager.withPolicy {
-                        entered.countDown()
-                        check(release.await(10, TimeUnit.SECONDS))
+                // A fast policy lookup can reach unpin inside Main.immediate's
+                // dispatch loop. A nested launch on main would queue the worker
+                // behind the very callback waiting for it to take the lock.
+                worker =
+                    scope.launch(Dispatchers.IO) {
+                        DeviceOwnerManager.withPolicy {
+                            entered.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                        }
                     }
+                assertTrue(
+                    "Competing worker did not acquire the policy lock",
+                    entered.await(5, TimeUnit.SECONDS),
+                )
+                Handler(Looper.getMainLooper()).post {
+                    activity.actions.add("next turn")
                 }
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
             }
             assertTrue(awaitMainThreadResult { tryLockTask(activity) })
-            assertEquals(listOf("unpin", "lock"), activity.actions)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf("unpin", "lock", "next turn"), activity.actions)
             assertTrue(worker?.isActive == true)
         } finally {
             release.countDown()
@@ -1127,11 +1752,13 @@ class DeviceOwnerWorkerTest {
         var onUnpin: () -> Unit = {}
 
         override fun stopLockTask() {
+            assertSame(Looper.getMainLooper(), Looper.myLooper())
             actions.add("unpin")
             onUnpin()
         }
 
         override fun startLockTask() {
+            assertSame(Looper.getMainLooper(), Looper.myLooper())
             actions.add("lock")
         }
     }
@@ -1167,6 +1794,150 @@ class DeviceOwnerWorkerTest {
             release.countDown()
             launch?.let { awaitMainThreadCondition { it.isCompleted } }
             awaitMainThreadCondition { worker.isCompleted }
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P])
+    fun manualLockExpiresWhenTheLastHostStops() {
+        checkManualLock(stop = true)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M, Build.VERSION_CODES.P])
+    fun manualLockStillRunsOnTheOriginalResumedHost() {
+        checkManualLock(stop = false)
+    }
+
+    @Test
+    fun manualLockExpiresWhenThePolicyChangesDuringOwnerPreparation() {
+        checkManualLock(stop = false, replacePolicy = true)
+    }
+
+    @Suppress("DEPRECATION") // Robolectric's lock-task flag has no newer accessor.
+    private fun checkManualLock(stop: Boolean, replacePolicy: Boolean = false) {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(admin, arrayOf(app.packageName))
+        UserSettings(app).lockOnLaunch = false
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField<Job>(activity, "deviceOwnerInitJob")
+                    .isCompleted &&
+                    ManagedRestrictions.get(app).isCurrent &&
+                    activity.launchLockReady
+            }
+            assertFalse(shadowOf(activity).isLockTask)
+            assertNull(shadowOf(app).nextStartedActivity)
+            BlockingOwnerShadow.onQuery = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            val lock =
+                scope.requestManualLock(activity, activity::isApplicationEventHost)
+            awaitMainThreadCondition { entered.count == 0L }
+            if (stop) {
+                controller.pause().stop()
+            }
+            if (replacePolicy) {
+                shadowOf(app.getSystemService(RestrictionsManager::class.java))
+                    .publishRestrictions(
+                        Bundle().apply {
+                            putBoolean(
+                                UserSettingsKeys.Device.Owner.LockTaskFeature.HOME,
+                                false,
+                            )
+                        },
+                    )
+            }
+            // The stopped host still owns process-wide commands.
+            assertTrue(activity.isApplicationEventHost())
+            assertTrue(activity.isPolicyEventHost())
+            release.countDown()
+            awaitMainThreadCondition { lock.isCompleted }
+            val redirect = shadowOf(app).nextStartedActivity
+            val approved = !stop && !replacePolicy
+            if (approved && Build.VERSION.SDK_INT == Build.VERSION_CODES.M) {
+                assertEquals(
+                    Android6KioskActivity::class.java.name,
+                    redirect?.component?.className,
+                )
+            } else {
+                assertNull(redirect)
+            }
+            assertEquals(
+                approved && Build.VERSION.SDK_INT != Build.VERSION_CODES.M,
+                shadowOf(activity).isLockTask,
+            )
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
+            if (!stop) {
+                controller.pause().stop()
+            }
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun stoppedHostCannotLaunchAPackageAfterOwnerLookupReturns() {
+        WebViewStartup.setGateForTests(WebViewStartupGate(beginStartup = {}))
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(app, WebviewKioskAdminReceiver::class.java)
+        shadowOf(manager).setDeviceOwner(admin)
+        manager.setLockTaskPackages(admin, arrayOf(app.packageName))
+        UserSettings(app).lockTaskFeatureHome = true
+        val controller =
+            Robolectric.buildActivity(MainActivity::class.java)
+                .create()
+                .start()
+                .resume()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            awaitMainThreadCondition {
+                ReflectionHelpers.getField(activity, "ownerReadyForLock") &&
+                    ManagedRestrictions.get(app).isCurrent &&
+                    activity.launchLockReady
+            }
+            shadowOf(app.getSystemService(ActivityManager::class.java))
+                .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+            BlockingOwnerShadow.onQuery = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            val launch = scope.launch {
+                openPackageAsync(
+                    activity,
+                    app.packageName,
+                    intent = Intent(app, HomeActivity::class.java),
+                )
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            controller.pause().stop()
+            // The last stopped host still owns process-wide events.
+            assertTrue(activity.isPolicyEventHost())
+            release.countDown()
+            awaitMainThreadCondition { launch.isCompleted }
+            assertNull(shadowOf(app).nextStartedActivity)
+            assertNull(shadowOf(app).nextStartedService)
+        } finally {
+            release.countDown()
+            BlockingOwnerShadow.onQuery = null
+            controller.destroy()
         }
     }
 
@@ -1252,7 +2023,7 @@ class DeviceOwnerWorkerTest {
                 // Policy preparation can finish before the main dispatcher runs.
                 runBlocking {
                     withTimeout(5.seconds) {
-                        DeviceOwnerManager.withPolicy { Unit }
+                        DeviceOwnerManager.withPolicy {}
                     }
                 }
                 assertTrue(launch.isActive)
@@ -1305,10 +2076,12 @@ class DeviceOwnerWorkerTest {
 }
 
 @Implements(DevicePolicyManager::class)
-class BlockingOwnerShadow : ShadowDevicePolicyManager() {
+open class BlockingOwnerShadow : ShadowDevicePolicyManager() {
     companion object {
         @Volatile var onQuery: (() -> Unit)? = null
         @Volatile var onPackageRead: (() -> Unit)? = null
+        @Volatile var afterPolicyWrite: (() -> Unit)? = null
+        @Volatile var onDeviceLock: (() -> Unit)? = null
         @Volatile var onPackageWrite: (() -> Unit)? = null
     }
 
@@ -1326,6 +2099,17 @@ class BlockingOwnerShadow : ShadowDevicePolicyManager() {
     ) {
         onPackageWrite?.invoke()
         super.setLockTaskPackages(admin, packages)
+        afterPolicyWrite?.invoke()
+    }
+
+    @Implementation
+    public override fun lockNow() {
+        assertFalse(
+            "Device lock on main",
+            Looper.myLooper() == Looper.getMainLooper(),
+        )
+        onDeviceLock?.invoke()
+        super.lockNow()
     }
 
     @Implementation
@@ -1336,5 +2120,104 @@ class BlockingOwnerShadow : ShadowDevicePolicyManager() {
         )
         onPackageRead?.invoke()
         return super.getLockTaskPackages(admin)
+    }
+}
+
+// Record the exact call without changing device ownership in the test process.
+@Implements(DevicePolicyManager::class)
+class RecordingOwnerShadow : BlockingOwnerShadow() {
+    var writeCount = 0
+        private set
+
+    var removedDeviceOwner: String? = null
+        private set
+
+    var removedProfileOwner: ComponentName? = null
+        private set
+
+    var transfer: Pair<ComponentName, ComponentName>? = null
+        private set
+
+    private fun recordWrite() {
+        assertFalse(
+            "Owner write on main",
+            Looper.myLooper() == Looper.getMainLooper(),
+        )
+        writeCount++
+        afterPolicyWrite?.invoke()
+    }
+
+    // Robolectric calls this Android method reflectively on the shadow.
+    @Suppress("unused")
+    @Implementation
+    fun clearDeviceOwnerApp(packageName: String) {
+        removedDeviceOwner = packageName
+        recordWrite()
+    }
+
+    @Implementation
+    public override fun clearProfileOwner(admin: ComponentName) {
+        removedProfileOwner = admin
+        recordWrite()
+    }
+
+    @Implementation
+    public override fun transferOwnership(
+        admin: ComponentName,
+        target: ComponentName,
+        bundle: PersistableBundle?,
+    ) {
+        transfer = admin to target
+        recordWrite()
+    }
+}
+
+// Start an invalidating read inside the selected owner IPC. Keep it pending
+// until the policy worker has returned and another task can acquire the lock.
+internal fun <T> duringOwnerRefresh(
+    context: Context,
+    interruptRead: Int? = 1,
+    whilePending: () -> Unit = {},
+    start: () -> T,
+): T {
+    val store = ManagedRestrictions.get(context)
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val reads = AtomicInteger()
+    val started = AtomicBoolean()
+    fun refresh() {
+        if (started.compareAndSet(false, true)) {
+            BlockingRestrictionsShadow.onRead = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle()
+            }
+            context.applicationContext.sendBroadcast(
+                Intent(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
+            )
+            check(entered.await(5, TimeUnit.SECONDS))
+        }
+    }
+    BlockingOwnerShadow.onPackageRead = {
+        if (reads.incrementAndGet() == interruptRead) {
+            refresh()
+        }
+    }
+    if (interruptRead == null) {
+        BlockingOwnerShadow.afterPolicyWrite = ::refresh
+    }
+    try {
+        val operation = start()
+        awaitMainThreadCondition { entered.count == 0L }
+        awaitMainThreadResult { DeviceOwnerManager.withPolicy {} }
+        assertFalse(store.isCurrent)
+        whilePending()
+        return operation
+    } finally {
+        release.countDown()
+        BlockingOwnerShadow.onPackageRead = null
+        BlockingOwnerShadow.afterPolicyWrite = null
+        BlockingRestrictionsShadow.onRead = null
+        runBlocking { withTimeout(5.seconds) { store.awaitCurrent() } }
     }
 }

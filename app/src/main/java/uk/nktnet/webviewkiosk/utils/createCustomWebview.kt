@@ -64,7 +64,6 @@ import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.data.WebViewCreation
 import uk.nktnet.webviewkiosk.config.option.OverrideUrlLoadingBlockActionOption
-import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.config.option.ThemeOption
 import uk.nktnet.webviewkiosk.managers.PdfJsManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
@@ -77,6 +76,7 @@ import uk.nktnet.webviewkiosk.utils.webview.LegacyWebViewClient
 import uk.nktnet.webviewkiosk.utils.webview.NativeGpsBridge
 import uk.nktnet.webviewkiosk.utils.webview.NfcBridgeManager
 import uk.nktnet.webviewkiosk.utils.webview.SchemeType
+import uk.nktnet.webviewkiosk.utils.webview.SslErrorRequest
 import uk.nktnet.webviewkiosk.utils.webview.WebViewDialogController
 import uk.nktnet.webviewkiosk.utils.webview.WebViewLifetime
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
@@ -114,6 +114,7 @@ import uk.nktnet.webviewkiosk.utils.webview.scripts.generateDisableVibrationApiS
 import uk.nktnet.webviewkiosk.utils.webview.scripts.generateErudaConsoleScript
 import uk.nktnet.webviewkiosk.utils.webview.scripts.generatePrefersColorSchemeOverrideScript
 import uk.nktnet.webviewkiosk.utils.webview.withOptionalWebViewFeature
+import uk.nktnet.webviewkiosk.utils.webview.withWebViewProvider
 import uk.nktnet.webviewkiosk.utils.webview.wrapJsInIIFE
 
 private const val LOCAL_NETWORK_PERMISSION_ERROR =
@@ -711,6 +712,7 @@ fun createCustomWebview(
 
                     override fun stopLoading() {
                         if (navigation.isActive()) {
+                            navigation.cancelCertificateRequests()
                             finishLoadingProgress()
                         }
                         super.stopLoading()
@@ -916,7 +918,10 @@ fun createCustomWebview(
                                             .orEmpty()
                                     },
                                     systemSettings = systemSettings,
-                                    scope = certificateScope,
+                                    scope =
+                                        navigation.documentCertificateScope(
+                                            certificateScope,
+                                        ),
                                     isActive = {
                                         navigation.isActive() && dialogs.isActive()
                                     },
@@ -1268,16 +1273,14 @@ fun createCustomWebview(
                                             onSslError = { token, _, sslRequest ->
                                                 if (
                                                     !post {
-                                                        if (
-                                                            isCurrentPdfSource(token)
+                                                        handleSslErrorPromptRequest(
+                                                            context,
+                                                            userSettings,
+                                                            sslRequest,
+                                                            dialogs,
+                                                            certificateScope,
                                                         ) {
-                                                            handleSslErrorPromptRequest(
-                                                                context,
-                                                                sslRequest,
-                                                                dialogs,
-                                                            )
-                                                        } else {
-                                                            sslRequest.cancel()
+                                                            isCurrentPdfSource(token)
                                                         }
                                                     }
                                                 ) {
@@ -1566,22 +1569,15 @@ fun createCustomWebview(
                                     if (isRedirect != true) {
                                         systemSettings.history.onLoadStarted()
                                     }
-                                    navigation.mainFrameNavigation(
-                                        requestUrl,
-                                        isRedirect,
-                                    )
+                                    val startsDocument =
+                                        navigation.mainFrameNavigation(
+                                            requestUrl,
+                                            isRedirect,
+                                            currentUrl = view?.url,
+                                            hasFrameMetadata = method != null,
+                                        )
                                     clearPdfNavigation()
-                                    // Without frame metadata, onPageStarted is
-                                    // responsible for progress and retry state.
-                                    // Fragment-only changes do not load a document.
-                                    val currentUrl = view?.url
-                                    if (
-                                        method != null &&
-                                            (currentUrl == null ||
-                                                requestUrl == currentUrl ||
-                                                requestUrl.substringBefore('#') !=
-                                                    currentUrl.substringBefore('#'))
-                                    ) {
+                                    if (startsDocument) {
                                         config.onNavigationStarted(requestUrl)
                                         startLoadingProgress()
                                     }
@@ -1810,18 +1806,19 @@ fun createCustomWebview(
                                     handler?.cancel()
                                     return
                                 }
-                                when (userSettings.sslErrorMode) {
-                                    SslErrorModeOption.BLOCK -> handler?.cancel()
-                                    SslErrorModeOption.PROMPT ->
-                                        handleSslErrorPromptRequest(
-                                            context,
-                                            handler,
-                                            error,
-                                            dialogs,
-                                        )
-
-                                    SslErrorModeOption.PROCEED -> handler?.proceed()
-                                }
+                                handleSslErrorPromptRequest(
+                                    context,
+                                    userSettings,
+                                    SslErrorRequest(
+                                        error,
+                                        onProceed = { handler?.proceed() },
+                                        onCancel = { handler?.cancel() },
+                                    ),
+                                    dialogs,
+                                    navigation.documentCertificateScope(
+                                        certificateScope,
+                                    ),
+                                )
                             }
 
                             // Framework invokes this callback only from API 26
@@ -2215,7 +2212,9 @@ fun createCustomWebview(
                         SupervisorJob(scope.coroutineContext[Job]),
                 )
             try {
-                buildWebView(dialogs, navigation, certificateScope)
+                withWebViewProvider {
+                    buildWebView(dialogs, navigation, certificateScope)
+                }
             } catch (e: Exception) {
                 certificateScope.cancel()
                 dialogs.dispose()

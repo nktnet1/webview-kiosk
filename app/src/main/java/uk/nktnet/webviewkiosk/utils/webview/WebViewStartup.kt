@@ -30,22 +30,60 @@ internal class WebViewStartupGate(
     private val readyState = MutableStateFlow(false)
     val ready = readyState.asStateFlow()
 
+    private var pendingTasks = 0
+    private var completionRequested = false
+
     fun start() {
-        if (!started.compareAndSet(false, true)) {
-            return
+        if (started.compareAndSet(false, true)) {
+            warmUp { beginStartup(::complete) }
         }
+    }
+
+    private inline fun warmUp(block: () -> Unit) {
         try {
-            beginStartup(::complete)
+            withWebViewProvider(block)
         } catch (error: Exception) {
-            // Preserve the existing WebViewUnavailable fallback if warmup is
-            // unsupported.
             onFailure(error)
             complete()
         }
     }
 
+    // Count work before submission. A timeout may replace a missing callback,
+    // but entering the provider while a worker holds its initialization lock
+    // can block the main thread. Never run provider code under this monitor.
+    fun backgroundExecutor(delegate: Executor): Executor = Executor { task ->
+        synchronized(this) { pendingTasks++ }
+        try {
+            withWebViewProvider {
+                delegate.execute {
+                    try {
+                        warmUp { task.run() }
+                    } finally {
+                        taskFinished()
+                    }
+                }
+            }
+        } catch (error: RuntimeException) {
+            // Submission itself can fail before a worker has started.
+            taskFinished()
+            throw error
+        }
+    }
+
+    @Synchronized
+    private fun taskFinished() {
+        pendingTasks--
+        if (pendingTasks == 0 && completionRequested) {
+            readyState.value = true
+        }
+    }
+
+    @Synchronized
     fun complete() {
-        readyState.value = true
+        completionRequested = true
+        if (pendingTasks == 0) {
+            readyState.value = true
+        }
     }
 
     suspend fun awaitReady() = ready.first { it }.let {}
@@ -74,8 +112,8 @@ internal fun webViewStartupConfig(
 @OptIn(markerClass = [WebViewCompat.ExperimentalAsyncStartUp::class])
 internal object WebViewStartup {
     private const val TAG = "WebViewStartup"
-    // WebKit 1.14's experimental callback has no failure callback. Never strand the
-    // kiosk on a progress indicator if a WebView provider fails to reply.
+    // WebKit 1.14 has no failure callback. Recover a missing reply once work is
+    // idle.
     private const val STARTUP_TIMEOUT_MILLIS = 12_000L
     private val timeoutScheduled = AtomicBoolean(false)
     private val readinessScheduled = AtomicBoolean(false)
@@ -87,36 +125,21 @@ internal object WebViewStartup {
 
     private val gate =
         WebViewStartupGate(
-            beginStartup = { onComplete ->
-                val backgroundExecutor = Executor { runnable ->
-                    Thread(
-                            {
-                                try {
-                                    runnable.run()
-                                } catch (error: Exception) {
-                                    Log.w(
-                                        TAG,
-                                        "Background WebView warmup failed; using normal creation",
-                                        error,
-                                    )
-                                    onComplete()
-                                }
-                            },
-                            "webview-startup",
-                        )
-                        .apply { isDaemon = true }
-                        .start()
-                }
-                // An actual WebView may have been created by another entry point
-                // already.
-                // The API handles that case and invokes the callback promptly.
-                val config = webViewStartupConfig(backgroundExecutor)
-                WebViewCompat.startUpWebView(applicationContext, config) {
-                    onComplete()
-                }
-            },
+            beginStartup = ::beginStartup,
             onFailure = { error -> Log.w(TAG, "Unable to warm up WebView", error) },
         )
+
+    private fun beginStartup(onComplete: () -> Unit) {
+        val executor = gate.backgroundExecutor { runnable ->
+            Thread(runnable, "webview-startup").apply { isDaemon = true }.start()
+        }
+        WebViewCompat.startUpWebView(
+            applicationContext,
+            webViewStartupConfig(executor),
+        ) {
+            onComplete()
+        }
+    }
 
     private lateinit var applicationContext: Context
     val ready
@@ -145,7 +168,7 @@ internal object WebViewStartup {
                     if (!gate.ready.value) {
                         Log.w(
                             TAG,
-                            "WebView warmup timed out; falling back to normal creation",
+                            "WebView warmup timed out, waiting for outstanding provider work",
                         )
                         gate.complete()
                     }
@@ -153,6 +176,12 @@ internal object WebViewStartup {
                 STARTUP_TIMEOUT_MILLIS,
             )
         }
+    }
+
+    // Provider-only callers do not need the content blocker to finish loading.
+    suspend fun awaitProviderReady(context: Context) {
+        start(context)
+        (testGate ?: gate).awaitReady()
     }
 
     suspend fun awaitReady(context: Context) {

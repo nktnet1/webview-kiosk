@@ -160,6 +160,29 @@ class MqttLifecycleTest {
     }
 
     @Test
+    fun manualDisconnectPreventsServiceHandoffAcrossRepeatedActivityStops() {
+        state.set(MqttClientState.CONNECTING)
+        manager.disconnect(DisconnectCause.SYSTEM_ACTIVITY_STOPPED)
+        assertTrue(manager.needsServiceConnection())
+
+        manager.disconnect(DisconnectCause.USER_INITIATED_DISCONNECT)
+        manager.disconnect(DisconnectCause.SYSTEM_ACTIVITY_DESTROYED)
+
+        assertFalse(manager.needsServiceConnection())
+    }
+
+    @Test
+    fun cancellingDuringActivityShutdownPreventsServiceHandoff() {
+        state.set(MqttClientState.CONNECTING)
+        manager.disconnect(DisconnectCause.SYSTEM_ACTIVITY_DESTROYED)
+        assertTrue(manager.needsServiceConnection())
+
+        manager.cancelConnect()
+
+        assertFalse(manager.needsServiceConnection())
+    }
+
+    @Test
     fun laterStopCancelsAConnectQueuedBehindAnEarlierDisconnect() {
         state.set(MqttClientState.CONNECTING)
         val context = RuntimeEnvironment.getApplication()

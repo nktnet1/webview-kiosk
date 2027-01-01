@@ -21,9 +21,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -51,6 +53,14 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     // calls or while invoking a consumer.
     private val revisionLock = Any()
     private var requested = 0L
+    private var required = 0L
+
+    val isCurrent: Boolean
+        get() =
+            synchronized(revisionLock) {
+                val snapshot = current.value
+                snapshot != null && snapshot.revision >= required
+            }
 
     val isReady: Boolean
         get() = current.value != null
@@ -126,15 +136,17 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                     ) {
                         // Do not mistake a pending EMM configuration for an
                         // unrestricted app.
-                        delay(1.seconds)
-                        requests.trySend(Unit)
+                        retryUnavailableRead()
                         continue
                     }
                     val previous = current.value
                     val changed = previous != null && previous.values != values
                     val notify =
                         synchronized(revisionLock) {
-                            if (requested != revision) {
+                            // A broadcast invalidates the in-flight read. A new
+                            // delivery needs a later check but must not starve
+                            // messages already waiting for this one.
+                            if (revision < required) {
                                 emptyList()
                             } else {
                                 // Capture subscribers before publishing the
@@ -178,16 +190,36 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                     // cold start the app stays gated instead of silently dropping
                     // managed restrictions.
                     Log.w(javaClass.simpleName, "Unable to read managed settings", e)
-                    delay(1.seconds)
-                    requests.trySend(Unit)
+                    retryUnavailableRead()
                 }
             }
         }
     }
 
+    private suspend fun retryUnavailableRead() {
+        // Even a precautionary check can discover a pending or unavailable policy.
+        synchronized(revisionLock) { required = requested }
+        delay(1.seconds)
+        requests.trySend(Unit)
+    }
+
     /** Queue a refresh without blocking the caller or enqueuing duplicate reads. */
-    fun requestRefresh(): Long {
-        val revision = synchronized(revisionLock) { ++requested }
+    fun requestRefresh(): Long = enqueueRead(invalidate = true)
+
+    // A broker delivery can beat the restrictions broadcast. Verify it using the
+    // shared worker without invalidating unrelated approvals on every packet.
+    // Broadcasts and lifecycle refreshes still invalidate approvals immediately.
+    fun requestDeliveryCheck(): Long = enqueueRead(invalidate = false)
+
+    private fun enqueueRead(invalidate: Boolean): Long {
+        val revision =
+            synchronized(revisionLock) {
+                requested++
+                if (invalidate) {
+                    required = requested
+                }
+                requested
+            }
         requests.trySend(Unit)
         return revision
     }
@@ -203,18 +235,25 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     suspend fun awaitCurrent() {
-        val revision = synchronized(revisionLock) { requested }
-        current.first { (it?.revision ?: 0L) >= revision }
+        awaitRevision(synchronized(revisionLock) { required })
+    }
+
+    suspend fun awaitRevision(revision: Long) {
+        // A later lifecycle or policy refresh can supersede this read before
+        // the waiter resumes. Keep the original timeout across those refreshes.
+        current.first { it != null && it.revision >= revision && isCurrent }
     }
 
     /**
      * Do not leave an active command queue or a confirmation dialog waiting
      * indefinitely when a refresh fails. The initial startup gate is separate.
      */
-    suspend fun awaitCurrentForPolicy(): Boolean {
+    suspend fun awaitCurrentForPolicy(
+        revision: Long = synchronized(revisionLock) { required },
+    ): Boolean {
         val loaded =
             withTimeoutOrNull(5.seconds) {
-                awaitCurrent()
+                awaitRevision(revision)
                 true
             } ?: false
         if (!loaded) {
@@ -227,18 +266,68 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     /**
-     * Approve work against the loaded configuration, not a later one. A refresh with
-     * identical values preserves the approval. While a newer read is pending, policy
-     * mutations must wait or decline rather than use the stale snapshot.
+     * Preserve the original approval across an identical refresh. A worker must
+     * return immediately on a failed check, before committing its action. Only an
+     * interrupted check can repeat preparation. Never wait inside the policy mutex
+     * or repeat a completed action or a rejected Android write.
      */
-    fun captureConfigurationApproval(): () -> Boolean {
-        val approved = checkNotNull(current.value).configurationRevision
+    suspend fun <T> withPolicyApproval(
+        approved: () -> Boolean,
+        prepare: suspend (canDispatch: () -> Boolean) -> T,
+    ): T? {
+        val caller = currentCoroutineContext()
+        repeat(MAX_POLICY_ATTEMPTS) {
+            if (!isCurrent && !awaitCurrentForPolicy()) {
+                return null
+            }
+            var interrupted = false
+            val canDispatch = {
+                // A read may finish before the worker returns. Record the
+                // interruption at the check itself, outside any Binder call.
+                val revision = current.value?.revision ?: 0L
+                val allowed =
+                    !interrupted && caller.isActive && isCurrent && approved()
+                if (synchronized(revisionLock) { revision < required }) {
+                    interrupted = true
+                }
+                allowed && !interrupted
+            }
+            val result =
+                if (canDispatch()) {
+                    prepare(canDispatch)
+                } else {
+                    null
+                }
+            if (!interrupted) {
+                return result
+            }
+        }
+        return null
+    }
+
+    suspend fun awaitApproval(approved: () -> Boolean): Boolean =
+        withPolicyApproval(approved) { true } == true
+
+    /**
+     * Approve work against the loaded configuration, not a later one. A refresh with
+     * identical values preserves the approval. While an invalidating refresh is
+     * pending, policy mutations must wait or decline rather than use the stale
+     * snapshot. Multi-step setup can require an uninterrupted approval so a skipped
+     * step is retried even after the same values have returned.
+     */
+    fun captureConfigurationApproval(
+        requireUninterrupted: Boolean = false,
+    ): () -> Boolean {
+        val initial = checkNotNull(current.value)
+        val approved = initial.configurationRevision
+        val revision = initial.revision
         return {
             synchronized(revisionLock) {
                 val snapshot = current.value
                 snapshot != null &&
-                    snapshot.revision == requested &&
-                    snapshot.configurationRevision == approved
+                    snapshot.revision >= required &&
+                    snapshot.configurationRevision == approved &&
+                    (!requireUninterrupted || revision >= required)
             }
         }
     }
@@ -273,6 +362,8 @@ internal class ManagedRestrictions private constructor(private val app: Context)
     }
 
     companion object {
+        private const val MAX_POLICY_ATTEMPTS = 3
+
         @SuppressLint("StaticFieldLeak")
         private var instance: ManagedRestrictions? = null
 

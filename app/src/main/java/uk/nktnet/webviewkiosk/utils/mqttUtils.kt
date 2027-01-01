@@ -108,6 +108,18 @@ fun filterSettingsJson(
 
     return buildJsonObject {
         val variables by lazy { GlobalVariableResolver(context) }
+        // An active connection keeps its old username until reconnect. Evaluate
+        // settings against the same snapshot as the rest of the response.
+        val mqttVariables by lazy {
+            val key = UserSettingsKeys.Mqtt.Connection.USERNAME
+            val username =
+                if (settings.has(key)) {
+                    settings.getString(key)
+                } else {
+                    UserSettings(context).mqttUsername
+                }
+            mapOf(MqttVariableName.USERNAME.name to username)
+        }
         for (keyElem in filterKeys) {
             val keyStr =
                 when (keyElem) {
@@ -134,7 +146,7 @@ fun filterSettingsJson(
                         GlobalVariableSettings.supports(keyStr)
                 ) {
                     if (GlobalVariableSettings.supportsMqttContext(keyStr)) {
-                        MqttManager.mqttVariableReplacement(rawValue)
+                        variables.replace(rawValue, mqttVariables)
                     } else {
                         variables.replace(rawValue, trimResult = false)
                     }
@@ -166,15 +178,23 @@ fun initMqttForegroundService(context: Context, start: Boolean) {
     val intent = Intent(context, MqttForegroundService::class.java)
     try {
         if (start) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            intent.putExtra(
+                MqttForegroundService.EXTRA_START_GENERATION,
+                MqttManager.serviceStartGeneration,
+            )
+            val component =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            MqttManager.recordServiceStart(queued = component != null)
         } else {
+            MqttManager.recordServiceStart(queued = false)
             context.stopService(intent)
         }
     } catch (e: Exception) {
+        MqttManager.recordServiceStart(queued = false)
         val errorMessage =
             "Failed to ${if (start) {
 "start"

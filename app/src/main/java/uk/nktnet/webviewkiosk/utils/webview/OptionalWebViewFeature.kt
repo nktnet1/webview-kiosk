@@ -24,3 +24,12 @@ internal inline fun withOptionalWebViewFeature(
         )
     }
 }
+
+// Treat a missing provider class like other provider creation failures so
+// callers can show WebViewUnavailable or keep an unresolved template.
+internal inline fun <T> withWebViewProvider(block: () -> T): T =
+    try {
+        block()
+    } catch (error: LinkageError) {
+        throw IllegalStateException("Unable to load the WebView provider", error)
+    }

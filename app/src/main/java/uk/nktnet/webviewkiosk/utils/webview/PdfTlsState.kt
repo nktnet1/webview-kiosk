@@ -27,6 +27,7 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.Job
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
@@ -125,6 +126,9 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                 .first()
         val extendedTrust = X509TrustManagerExtensions(platformTrust)
 
+        val approved =
+            ManagedRestrictions.get(context).captureConfigurationApproval()
+
         fun allowCertificate(chain: Array<X509Certificate>, error: Int): Boolean {
             if (!active() || chain.isEmpty()) {
                 return false
@@ -137,12 +141,15 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     Base64.encodeToString(digest.digest(), Base64.NO_WRAP),
                     error,
                 )
+            // A pending refresh must never allow the handshake, even with a
+            // cached exception. A warning can still wait for the same policy
+            // on the UI coroutine without blocking this connection worker.
             return when (userSettings.sslErrorMode) {
                 SslErrorModeOption.BLOCK -> false
-                SslErrorModeOption.PROCEED -> true
+                SslErrorModeOption.PROCEED -> approved()
                 SslErrorModeOption.PROMPT -> {
                     if (approvals.containsKey(approval)) {
-                        true
+                        approved()
                     } else {
                         lateinit var request: SslErrorRequest
                         request =
@@ -154,12 +161,18 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                                 ),
                                 onProceed = {
                                     sslRequests.remove(approval, request)
-                                    if (active()) {
+                                    if (
+                                        active() &&
+                                            userSettings.currentSslErrorMode ==
+                                                SslErrorModeOption.PROMPT &&
+                                            approved()
+                                    ) {
                                         approvals[approval] = true
                                         onApproved()
                                     }
                                 },
                                 onCancel = { sslRequests.remove(approval, request) },
+                                policyApproval = approved,
                             )
                         if (sslRequests.putIfAbsent(approval, request) == null) {
                             if (active()) {
@@ -227,7 +240,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     issuers: Array<Principal>?,
                     socket: Socket?,
                 ): String? {
-                    if (!active() || rule == null) {
+                    if (!active() || rule == null || !approved()) {
                         return null
                     }
                     // Re-read KeyChain access and the current rule for every
@@ -243,6 +256,7 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                     val revision = aliases.revision
                     fun selectionActive() =
                         active() &&
+                            approved() &&
                             aliases.isCurrent(revision) &&
                             parseMutualTlsRules(userSettings.mutualTls)?.any {
                                 it == rule
@@ -363,12 +377,12 @@ internal class PdfTlsState(previous: PdfTlsState? = null) {
                 }
 
                 override fun getPrivateKey(alias: String?) = privateKey.takeIf {
-                    alias == "pdf-client"
+                    alias == "pdf-client" && approved()
                 }
 
                 override fun getCertificateChain(alias: String?) =
                     certificateChain.takeIf {
-                        alias == "pdf-client"
+                        alias == "pdf-client" && approved()
                     }
 
                 override fun getClientAliases(

@@ -74,7 +74,7 @@ import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 import uk.nktnet.webviewkiosk.utils.handleUserKeyEvent
 import uk.nktnet.webviewkiosk.utils.handleUserTouchEvent
 import uk.nktnet.webviewkiosk.utils.requestFocusWhenPlaced
-import uk.nktnet.webviewkiosk.utils.tryLockTask
+import uk.nktnet.webviewkiosk.utils.requestManualLock
 import uk.nktnet.webviewkiosk.utils.unlockWithAuthIfRequired
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 
@@ -482,12 +482,7 @@ fun AddressBar(
                         AddressBarMenuItem(
                             action = WebviewControlActionOption.LOCK,
                             onClick = {
-                                scope.launch {
-                                    tryLockTask(
-                                        activity,
-                                        canUseActivity = isCurrentWebView,
-                                    )
-                                }
+                                scope.requestManualLock(activity, isCurrentWebView)
                                 menuExpanded = false
                             },
                             iconRes = R.drawable.baseline_lock_24,

@@ -3,14 +3,17 @@ package uk.nktnet.webviewkiosk.states
 import android.app.ActivityManager
 import android.app.Application
 import android.os.Build
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.config.data.DeviceOwnerMode
 import uk.nktnet.webviewkiosk.config.data.ManagementOwner
@@ -25,13 +28,7 @@ object LockStateSingleton {
 
     private var monitoringJob: Job? = null
     private var isStarted = false
-    private lateinit var activityManager: ActivityManager
     private var callbackGeneration = 0L
-
-    // The Android 5.x Dhizuku client only supports polling.
-    private val dhizukuMonitor by lazy {
-        DhizukuLockTaskModeMonitor(onChanged = ::onLockTaskModeChanged)
-    }
 
     /** Called by the native DPC receiver or Dhizuku's forwarded DPC callback. */
     @Synchronized
@@ -85,12 +82,13 @@ object LockStateSingleton {
             return
         }
         isStarted = true
-        activityManager =
+        val activityManager =
             application.getSystemService(Application.ACTIVITY_SERVICE)
                 as ActivityManager
 
         val scope = CoroutineScope(Dispatchers.Default)
-        monitoringJob = scope.launch {
+        monitoringJob = scope.coroutineContext.job
+        scope.launch {
             // Keep this independent of Dhizuku registration and callbacks.
             while (isActive) {
                 refreshFromActivityManager(activityManager)
@@ -99,16 +97,32 @@ object LockStateSingleton {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             scope.launch(Dispatchers.IO) {
-                while (isActive) {
-                    val status = DeviceOwnerManager.status.value
-                    dhizukuMonitor.refresh(
-                        status.mode == DeviceOwnerMode.Dhizuku &&
-                            (status.owner == ManagementOwner.DeviceOwner ||
-                                status.owner == ManagementOwner.ProfileOwner),
-                    )
-                    delay(1000.milliseconds)
+                val monitor =
+                    DhizukuLockTaskModeMonitor(onChanged = ::onLockTaskModeChanged)
+                try {
+                    while (isActive) {
+                        val status = DeviceOwnerManager.status.value
+                        monitor.refresh(
+                            status.mode == DeviceOwnerMode.Dhizuku &&
+                                (status.owner == ManagementOwner.DeviceOwner ||
+                                    status.owner == ManagementOwner.ProfileOwner),
+                        )
+                        delay(1000.milliseconds)
+                    }
+                } finally {
+                    monitor.refresh(allowed = false)
                 }
             }
         }
+    }
+
+    // Robolectric replaces the application while keeping this process singleton.
+    // Stop both workers before clearing state, without publishing an unlock event.
+    @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+    internal suspend fun stopMonitoringForTest() {
+        monitoringJob?.cancelAndJoin()
+        monitoringJob = null
+        isStarted = false
+        _isLocked.value = false
     }
 }

@@ -81,10 +81,13 @@ class WebviewKioskAdminReceiver : DeviceAdminReceiver() {
         if (uid != context.applicationInfo.uid || alias.isNullOrBlank()) {
             return null
         }
-        if (!ManagedRestrictions.get(context).isReady) {
-            // Never use an alias without a loaded managed configuration.
+        // The framework requires a synchronous decision. Never wait for a
+        // restrictions read on the receiver thread or use a stale alias.
+        val restrictions = ManagedRestrictions.get(context)
+        if (!restrictions.isCurrent) {
             return null
         }
+        val approved = restrictions.captureConfigurationApproval()
         val host = uri?.host ?: return null
         val port = uri.port.takeIf { it != -1 } ?: 443
         val siteKey = mutualTlsSiteKey(host, port)
@@ -93,6 +96,6 @@ class WebviewKioskAdminReceiver : DeviceAdminReceiver() {
                 ?.firstOrNull { it.siteKey == siteKey }
                 ?.alias
 
-        return alias.takeIf { it == configuredAlias }
+        return alias.takeIf { it == configuredAlias && approved() }
     }
 }

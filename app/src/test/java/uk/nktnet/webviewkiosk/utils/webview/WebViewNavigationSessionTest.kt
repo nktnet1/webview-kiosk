@@ -1,5 +1,9 @@
 package uk.nktnet.webviewkiosk.utils.webview
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,6 +14,120 @@ class WebViewNavigationSessionTest {
     private val first = "https://example.com/first"
     private val second = "https://example.com/second"
     private val third = "https://example.com/third"
+
+    @Test
+    fun documentCertificatesSurviveCompletionAndSameDocumentHistoryButNotReload() {
+        val session = session()
+        val viewScope = CoroutineScope(Job())
+        try {
+            session.beginLoad(first, null, null)
+            val requests = session.documentCertificateScope(viewScope)
+            session.pageStarted(first)
+            session.historyCommitted(first, first, nativeHistoryIndex = 1)
+            session.finishLoad()
+            session.historyCommitted(second, first, nativeHistoryIndex = 2)
+            assertTrue(requests.isActive)
+
+            session.beginLoad(first, null, null)
+            assertFalse(requests.isActive)
+            assertTrue(viewScope.isActive)
+        } finally {
+            viewScope.cancel()
+        }
+    }
+
+    @Test
+    fun nativeFragmentLinksPreserveCertificatesUntilAnActualReload() {
+        val session = session()
+        val viewScope = CoroutineScope(Job())
+        try {
+            session.beginLoad(first, null, null)
+            session.finishLoad()
+            val requests = session.documentCertificateScope(viewScope)
+            val fragment = "$first#section"
+            assertFalse(
+                session.mainFrameNavigation(
+                    fragment,
+                    isRedirect = false,
+                    currentUrl = first,
+                ),
+            )
+            session.historyCommitted(fragment, first)
+            assertTrue(requests.isActive)
+
+            assertTrue(
+                session.mainFrameNavigation(
+                    fragment,
+                    isRedirect = false,
+                    currentUrl = fragment,
+                ),
+            )
+            assertFalse(requests.isActive)
+        } finally {
+            viewScope.cancel()
+        }
+    }
+
+    @Test
+    fun legacyOverridesRetireCertificatesOnlyWhenTheMainFrameStarts() {
+        val session = session()
+        val viewScope = CoroutineScope(Job())
+        fun request() =
+            Job(session.documentCertificateScope(viewScope).coroutineContext[Job])
+        try {
+            session.beginLoad(first, null, null)
+            session.finishLoad()
+            val previous = request()
+
+            // The URL-only callback can come from an iframe.
+            session.mainFrameNavigation(second, isRedirect = null)
+            assertTrue(previous.isActive)
+            session.mainFrameNavigation(third, isRedirect = null)
+            assertTrue(previous.isActive)
+
+            // A fresh challenge can precede the main frame's start, which may
+            // match the earlier of two interleaved URL-only callbacks.
+            val replacement = request()
+            assertTrue(session.acceptsPageStart(second))
+            assertFalse(session.pageStarted(second))
+            assertTrue(previous.isCancelled)
+            assertTrue(replacement.isActive)
+            session.pageStarted(second)
+            assertTrue(replacement.isActive)
+            session.dispose()
+            assertTrue(replacement.isCancelled)
+        } finally {
+            viewScope.cancel()
+        }
+    }
+
+    @Test
+    fun redirectsStopsAndNewPageStartsRetireOnlyThePreviousCertificateRequests() {
+        val session = session()
+        val viewScope = CoroutineScope(Job())
+        try {
+            session.beginLoad(first, null, null)
+            val original = session.documentCertificateScope(viewScope)
+            session.mainFrameNavigation(second, isRedirect = true)
+            assertFalse(original.isActive)
+            val redirected = session.documentCertificateScope(viewScope)
+            session.pageStarted(second)
+            assertTrue(redirected.isActive)
+            session.finishLoad()
+            session.pageStarted(third)
+            assertFalse(redirected.isActive)
+
+            val stopped = session.documentCertificateScope(viewScope)
+            session.cancelCertificateRequests()
+            assertFalse(stopped.isActive)
+            val current = session.documentCertificateScope(viewScope)
+            session.dispose()
+            assertFalse(current.isActive)
+            assertTrue(viewScope.isActive)
+        } finally {
+            viewScope.cancel()
+        }
+    }
 
     @Test
     fun aRequestedLoadCanCommitBeforeWebViewChangesItsCurrentUrl() {

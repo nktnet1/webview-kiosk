@@ -6,59 +6,98 @@ import android.net.http.SslError
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams
-import android.webkit.SslErrorHandler
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
+import uk.nktnet.webviewkiosk.config.UserSettings
+import uk.nktnet.webviewkiosk.config.option.SslErrorModeOption
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.utils.handleKeyEvent
 import uk.nktnet.webviewkiosk.utils.webview.SslErrorRequest
 import uk.nktnet.webviewkiosk.utils.webview.WebViewDialogController
 
-@SuppressLint("SetTextI18n")
 fun handleSslErrorPromptRequest(
     context: Context,
-    handler: SslErrorHandler?,
-    error: SslError?,
-    dialogs: WebViewDialogController,
-) =
-    handleSslErrorPromptRequest(
-        context,
-        SslErrorRequest(error, { handler?.proceed() }, { handler?.cancel() }),
-        dialogs,
-    )
-
-@SuppressLint("SetTextI18n")
-fun handleSslErrorPromptRequest(
-    context: Context,
+    userSettings: UserSettings,
     request: SslErrorRequest,
     dialogs: WebViewDialogController,
+    scope: CoroutineScope,
+    isRequestCurrent: () -> Boolean = { true },
 ) {
-    val error = request.error
-    var resolved = false
-    fun respond(proceed: Boolean = false) {
-        if (resolved) {
-            return
-        }
-        resolved = true
-        try {
-            if (proceed && dialogs.isActive()) {
-                request.proceed()
-            } else {
-                request.cancel()
-            }
-        } catch (e: Exception) {
-            Log.w(Constants.APP_SCHEME, "Unable to complete WebView SSL request", e)
-        }
-    }
-    if (!dialogs.isActive()) {
-        respond()
+    // A PDF can be replaced while the same WebView waits for managed settings.
+    fun isRequestActive() =
+        request.isPending && dialogs.isActive() && isRequestCurrent()
+
+    val restrictions = ManagedRestrictions.get(context)
+    if (!restrictions.isReady || !isRequestActive()) {
+        request.cancel()
         return
     }
+    // PDF connections post to the UI thread, so the originating policy
+    // can already have changed before this handler starts.
+    val approved =
+        request.policyApproval ?: restrictions.captureConfigurationApproval()
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        // Resume may start an identical refresh while the warning is visible.
+        // Suspend only this decision, keeping it bound to the original policy.
+        suspend fun mode(): SslErrorModeOption {
+            if (
+                !currentCoroutineContext().isActive ||
+                    (!restrictions.isCurrent &&
+                        !restrictions.awaitCurrentForPolicy()) ||
+                    !isRequestActive()
+            ) {
+                return SslErrorModeOption.BLOCK
+            }
+            return userSettings.sslErrorMode.takeIf { approved() }
+                ?: SslErrorModeOption.BLOCK
+        }
 
+        var proceed = false
+        try {
+            proceed =
+                when (mode()) {
+                    SslErrorModeOption.BLOCK -> false
+                    SslErrorModeOption.PROCEED -> true
+                    SslErrorModeOption.PROMPT ->
+                        confirmSslError(context, request.error, dialogs) &&
+                            mode() == SslErrorModeOption.PROMPT
+                }
+        } finally {
+            try {
+                if (proceed && isActive && isRequestActive() && approved()) {
+                    request.proceed()
+                } else {
+                    request.cancel()
+                }
+            } catch (e: Exception) {
+                Log.w(
+                    Constants.APP_SCHEME,
+                    "Unable to complete WebView SSL request",
+                    e,
+                )
+            }
+        }
+    }
+}
+
+@SuppressLint("SetTextI18n")
+private suspend fun confirmSslError(
+    context: Context,
+    error: SslError?,
+    dialogs: WebViewDialogController,
+): Boolean {
+    val decision = CompletableDeferred<Boolean>()
     val layout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -111,23 +150,22 @@ fun handleSslErrorPromptRequest(
         AlertDialog.Builder(context)
             .setView(layout)
             .setNegativeButton(context.getString(R.string.ui_cancel)) { _, _ ->
-                respond()
+                decision.complete(false)
             }
             .setOnCancelListener {
-                respond()
+                decision.complete(false)
             }
             .create()
     val dialog =
         dialogs.show(prompt) {
-            respond()
+            decision.complete(false)
             UserInteractionStateSingleton.onUserInteraction()
-        } ?: return
+        } ?: return false
 
     val proceedButton =
         Button(context).apply { text = context.getString(R.string.ui_ssl_proceed) }
     proceedButton.setOnClickListener {
-        respond(true)
-        dialogs.dismiss(dialog)
+        decision.complete(true)
     }
 
     val advancedButton =
@@ -155,5 +193,10 @@ fun handleSslErrorPromptRequest(
 
     dialog.setOnKeyListener { _, _, event ->
         handleKeyEvent(context, event)
+    }
+    return try {
+        decision.await()
+    } finally {
+        dialogs.dismiss(dialog)
     }
 }

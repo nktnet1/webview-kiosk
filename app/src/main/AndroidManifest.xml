@@ -39,13 +39,16 @@
         android:maxSdkVersion="28"
     />
     <uses-permission android:name="com.rosan.dhizuku.permission.API" />
-    <!-- The kiosk only uses Dhizuku's general owner permission. -->
+    <!-- Dhizuku 2.9 declares both extras. The unit test merge sees them already
+         removed, so ignore the unmatched removal warning on these two nodes. -->
     <uses-permission
         android:name="com.rosan.dhizuku.permission.BUGREPORT"
-        tools:node="remove" />
+        tools:node="remove"
+        tools:ignore_warning="true" />
     <uses-permission
         android:name="com.rosan.dhizuku.permission.SECURITY_LOG"
-        tools:node="remove" />
+        tools:node="remove"
+        tools:ignore_warning="true" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <application

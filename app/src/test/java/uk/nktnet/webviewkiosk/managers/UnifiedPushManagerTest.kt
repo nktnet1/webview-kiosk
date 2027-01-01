@@ -1,20 +1,31 @@
 package uk.nktnet.webviewkiosk.managers
 
+import android.app.ActivityManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.RestrictionsManager
+import android.content.SharedPreferences
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -24,6 +35,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -34,12 +46,16 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.data.PublicKeySet
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
+import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.HistoryEntry
+import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -52,8 +68,13 @@ import uk.nktnet.webviewkiosk.config.remote.inbound.InboundGoBackCommand
 import uk.nktnet.webviewkiosk.config.remote.inbound.InboundSettingsMessage
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushPublicKeySet
+import uk.nktnet.webviewkiosk.handlers.normaliseActivityName
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager.RemoteMessage.Source
+import uk.nktnet.webviewkiosk.services.MqttWebSettingsShadow
+import uk.nktnet.webviewkiosk.states.RacingLockTaskActivityManager
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartup
+import uk.nktnet.webviewkiosk.utils.webview.WebViewStartupGate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.P])
@@ -168,6 +189,125 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    fun launchPackageStillAcceptsBareAndRelativeActivityNames() {
+        val id = "example.application"
+        assertNull(normaliseActivityName(id, " "))
+        assertEquals("$id.Main", normaliseActivityName(id, "Main"))
+        assertEquals("$id.ui.Main", normaliseActivityName(id, ".ui.Main"))
+        assertEquals("$id.Main", normaliseActivityName(id, "$id.Main"))
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU])
+    fun launchPackagePreservesAnExplicitActivityOutsideTheApplicationId() {
+        val app = RuntimeEnvironment.getApplication()
+        val launcher =
+            requireNotNull(
+                app.packageManager
+                    .getLaunchIntentForPackage(app.packageName)
+                    ?.component,
+            )
+        // The debug application ID has a suffix that is absent from the class name.
+        assertFalse(launcher.className.startsWith(app.packageName + "."))
+        dispatchCommands { send(launchPayload(launcher.className)) }
+        assertEquals(launcher, shadowOf(app).nextStartedActivity?.component)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows =
+            [
+                RacingLockTaskActivityManager::class,
+                BlockingRestrictionsShadow::class,
+            ],
+    )
+    fun launchPackageSurvivesUnchangedRefreshDuringLockModeLookup() {
+        checkLaunchDuringRefresh(disable = false)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows =
+            [
+                RacingLockTaskActivityManager::class,
+                BlockingRestrictionsShadow::class,
+            ],
+    )
+    fun launchPackageRejectsDisablementDuringLockModeLookup() {
+        checkLaunchDuringRefresh(disable = true)
+    }
+
+    private fun checkLaunchDuringRefresh(disable: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val manager =
+            app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val shadow = Shadow.extract<RacingLockTaskActivityManager>(manager)
+        val store = ManagedRestrictions.get(app)
+        val release = CountDownLatch(1)
+        val reading = CountDownLatch(1)
+        val waiters =
+            ReflectionHelpers.getField<MutableStateFlow<*>>(store, "current")
+                .subscriptionCount
+        shadow.afterRead = {
+            assertFalse(Looper.myLooper() == Looper.getMainLooper())
+            BlockingRestrictionsShadow.onRead = {
+                reading.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                Bundle().apply {
+                    if (disable) {
+                        putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+                    }
+                }
+            }
+            store.requestRefresh()
+        }
+        try {
+            dispatchCommands {
+                send(launchPayload())
+                withTimeout(5.seconds) {
+                    while (reading.count != 0L || waiters.value == 0) {
+                        shadowOf(Looper.getMainLooper()).idle()
+                        delay(1.milliseconds)
+                    }
+                }
+                assertNull(shadowOf(app).nextStartedActivity)
+                release.countDown()
+            }
+            if (!disable) {
+                val launcher =
+                    requireNotNull(
+                        app.packageManager
+                            .getLaunchIntentForPackage(app.packageName)
+                            ?.component,
+                    )
+                assertEquals(launcher, shadowOf(app).nextStartedActivity?.component)
+            }
+            assertNull(shadowOf(app).nextStartedActivity)
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+            shadow.afterRead = null
+        }
+    }
+
+    private fun launchPayload(activityName: String? = null) = buildJsonObject {
+        put("type", "command")
+        put("command", "launch_package")
+        put("messageId", "launch")
+        put("interact", false)
+        putJsonObject("data") {
+            put("packageName", context.packageName)
+            if (activityName != null) {
+                put("activityName", activityName)
+            }
+        }
+    }
+        .toString()
+
+    @Test
     fun plaintextCommandIsRejectedWithoutOptIn() {
         val observed = dispatchCommands { send(commandPayload(), decrypted = false) }
 
@@ -192,6 +332,192 @@ class UnifiedPushManagerTest {
         }
         assertTrue(observed.isEmpty())
         assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandCannotClearHistoryWhileManagedDisableIsPending() {
+        val disabled =
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            }
+        val observed = dispatchDuringRefresh(disabled)
+
+        assertFalse(userSettings.unifiedPushEnabled)
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun commandSurvivesRefreshDuringTargetCheck() {
+        val observed = dispatchCommands {
+            refreshWhileCheckingTargets(
+                commandPayload(instances = listOf(settings.appInstanceId)),
+            )
+        }
+        assertEquals(1, observed.size)
+        assertEquals("command-message", observed.single().message.messageId)
+        assertEquals(Source.UNIFIEDPUSH, observed.single().source)
+        assertEquals(listOf("second"), settings.historyStack.map { it.id })
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [BlockingRestrictionsShadow::class],
+    )
+    fun settingsSurviveRefreshDuringTargetCheck() = runBlocking {
+        refreshWhileCheckingTargets(
+            settingsPayload(instances = listOf(settings.appInstanceId)),
+        )
+        assertEquals(updatedHome, userSettings.homeUrl)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun settingsRejectedIfPolicyChangesDuringTargetCheck() = runBlocking {
+        refreshWhileCheckingTargets(
+            settingsPayload(),
+            Bundle().apply {
+                putBoolean(UserSettingsKeys.UnifiedPush.ENABLED, false)
+            },
+        )
+        assertFalse(userSettings.unifiedPushEnabled)
+        assertEquals(initialHome, userSettings.homeUrl)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun settingsRejectedIfRegistrationChangesDuringTargetCheck() = runBlocking {
+        refreshWhileCheckingTargets(settingsPayload()) {
+            userSettings.unifiedPushInstance = "different-registration"
+        }
+        assertEquals(initialHome, userSettings.homeUrl)
+    }
+
+    // Start the same refresh as onResume after the initial policy read, while
+    // matching this device. Both coroutines share the test event loop so the
+    // delivery must suspend or return before we release the refresh.
+    private suspend fun refreshWhileCheckingTargets(
+        payload: String,
+        configuration: Bundle = Bundle(),
+        whilePending: () -> Unit = {},
+    ) = coroutineScope {
+        val store = ManagedRestrictions.get(context)
+        val refreshing = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val checkingContext =
+            object : ContextWrapper(context) {
+                override fun getSharedPreferences(
+                    name: String,
+                    mode: Int,
+                ): SharedPreferences {
+                    if (
+                        name == SystemSettings.PREFS_NAME && !refreshing.isCompleted
+                    ) {
+                        BlockingRestrictionsShadow.onRead = {
+                            check(release.await(10, TimeUnit.SECONDS))
+                            configuration
+                        }
+                        store.requestRefresh()
+                        refreshing.complete(Unit)
+                    }
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+        try {
+            val delivery = launch {
+                UnifiedPushManager.handleMessage(
+                    checkingContext,
+                    PushMessage(payload.toByteArray(), decrypted = true),
+                    currentInstance,
+                )
+            }
+            withTimeout(5.seconds) { refreshing.await() }
+            assertFalse(store.isCurrent)
+            assertEquals(initialHome, userSettings.homeUrl)
+            whilePending()
+            release.countDown()
+            store.awaitCurrent()
+            delivery.join()
+        } finally {
+            release.countDown()
+            BlockingRestrictionsShadow.onRead = null
+        }
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandRunsOnceAfterAnUnchangedResumeRefresh() {
+        val observed = dispatchDuringRefresh(Bundle())
+
+        assertEquals("command-message", observed.single().message.messageId)
+        assertEquals(Source.UNIFIEDPUSH, observed.single().source)
+        assertEquals(listOf("second"), settings.historyStack.map { it.id })
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandCannotReuseApprovalForADifferentConfiguration() {
+        val changed =
+            Bundle().apply {
+                putString(UserSettingsKeys.WebContent.HOME_URL, updatedHome)
+            }
+        val observed = dispatchDuringRefresh(changed)
+
+        assertEquals(updatedHome, userSettings.homeUrl)
+        assertTrue(userSettings.unifiedPushEnabled)
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun queuedCommandExpiresIfResumeRefreshStalls() {
+        val observed =
+            dispatchDuringRefresh(Bundle()) {
+                shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+            }
+
+        assertTrue(observed.isEmpty())
+        assertEquals(2, settings.historyStack.size)
+    }
+
+    private fun dispatchDuringRefresh(
+        configuration: Bundle,
+        whilePending: () -> Unit = {},
+    ): List<RemoteMessage<InboundCommandMessage>> {
+        val store = ManagedRestrictions.get(context)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            return dispatchCommands {
+                send(commandPayload())
+                // Accept first, then start the same invalidating read as onResume.
+                BlockingRestrictionsShadow.onRead = {
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    configuration
+                }
+                store.requestRefresh()
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(store.isCurrent)
+                assertEquals(2, settings.historyStack.size)
+                whilePending()
+                // Release before the FIFO marker waits for the command to finish.
+                release.countDown()
+                store.awaitCurrent()
+            }
+        } finally {
+            release.countDown()
+            runBlocking { store.awaitCurrent() }
+            BlockingRestrictionsShadow.onRead = null
+        }
     }
 
     @Test
@@ -411,6 +737,51 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun managedDisableRejectsSettingsBeforeTheBroadcastArrives() = runBlocking {
+        disableBeforeBroadcast(UserSettingsKeys.UnifiedPush.ENABLED)
+        assertTrue(userSettings.unifiedPushEnabled)
+
+        send(settingsPayload())
+
+        assertEquals(initialHome, userSettings.homeUrl)
+        assertFalse(userSettings.unifiedPushEnabled)
+    }
+
+    @Test
+    @Config(shadows = [BlockingRestrictionsShadow::class])
+    fun endpointRedactsCredentialsBeforeTheBroadcastArrives() = runBlocking {
+        settings.unifiedpushEndpoint = null
+        disableBeforeBroadcast(
+            UserSettingsKeys.UnifiedPush.STORE_ENDPOINT_CREDENTIALS,
+        )
+        assertTrue(userSettings.unifiedPushStoreEndpointCredentials)
+
+        val replacement = endpoint()
+        UnifiedPushManager.handleNewEndpoint(context, replacement, currentInstance)
+
+        assertEquals(
+            UnifiedPushEndpoint.createRedactEndpoint(temporary = true),
+            settings.unifiedpushEndpoint,
+        )
+        assertFalse(userSettings.unifiedPushStoreEndpointCredentials)
+        assertTrue(
+            UnifiedPushManager.debugLogHistory.none {
+                it.message.orEmpty().contains(replacement.url)
+            },
+        )
+    }
+
+    private suspend fun disableBeforeBroadcast(key: String) {
+        val store = ManagedRestrictions.get(context)
+        store.refresh()
+        // Android has updated its bundle but has not notified the running app.
+        shadowOf(context.getSystemService(RestrictionsManager::class.java))
+            .setApplicationRestrictions(Bundle().apply { putBoolean(key, false) })
+        assertTrue(store.isCurrent)
+    }
+
+    @Test
     fun plaintextSettingsFollowTheSameOptInPolicy() = runBlocking {
         send(settingsPayload(), decrypted = false)
         assertEquals(initialHome, userSettings.homeUrl)
@@ -609,6 +980,69 @@ class UnifiedPushManagerTest {
         assertEquals(initialHome, userSettings.homeUrl)
         send(settingsPayload(), instance = resolved)
         assertEquals(updatedHome, userSettings.homeUrl)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.TIRAMISU],
+        shadows = [MqttWebSettingsShadow::class],
+    )
+    fun pushCommandApprovalNeverReadsWebViewOnMain() {
+        checkTemplatedCommand(replaceRegistration = false)
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun replacedTemplatedInstanceRejectsQueuedCommandWithoutTouchingWebView() {
+        checkTemplatedCommand(replaceRegistration = true)
+    }
+
+    private fun checkTemplatedCommand(replaceRegistration: Boolean) {
+        userSettings.unifiedPushInstance = $$"push-${DEFAULT_USER_AGENT}"
+        val expected = "push-Test WebView/${context.packageName}"
+        MqttWebSettingsShadow.unsafeLookups.set(0)
+        WebViewStartup.setGateForTests(
+            WebViewStartupGate(beginStartup = { it() }).apply { start() },
+        )
+        try {
+            val received = dispatchCommands {
+                withContext(Dispatchers.IO) {
+                    send(commandPayload(), instance = expected)
+                }
+                if (replaceRegistration) {
+                    userSettings.unifiedPushInstance =
+                        $$"other-${DEFAULT_USER_AGENT}"
+                }
+            }
+            if (replaceRegistration) {
+                assertTrue(received.isEmpty())
+                assertEquals(2, settings.historyStack.size)
+            } else {
+                assertEquals(1, received.size)
+                assertEquals(listOf("second"), settings.historyStack.map { it.id })
+            }
+            assertEquals(0, MqttWebSettingsShadow.unsafeLookups.get())
+        } finally {
+            WebViewStartup.setGateForTests(null)
+        }
+    }
+
+    @Test
+    @Config(shadows = [MqttWebSettingsShadow::class])
+    fun missingWebViewClassesDoNotBreakInstanceExpansion() {
+        userSettings.unifiedPushInstance = $$"${APP_VERSION}-${DEFAULT_USER_AGENT}"
+        MqttWebSettingsShadow.whenReading = {
+            throw NoClassDefFoundError("Provider unavailable")
+        }
+        try {
+            assertEquals(
+                uk.nktnet.webviewkiosk.BuildConfig.VERSION_NAME +
+                    $$"-${DEFAULT_USER_AGENT}",
+                UnifiedPushManager.getInstance(context),
+            )
+        } finally {
+            MqttWebSettingsShadow.whenReading = null
+        }
     }
 
     private fun seedHistory() {

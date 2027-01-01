@@ -19,7 +19,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -86,6 +85,23 @@ object DeviceOwnerManager {
             }
         }
 
+    // Every attempt releases the worker before waiting for the next snapshot.
+    // Only check approval before a mutation. Confirm its result separately.
+    internal suspend fun <T> withPolicy(
+        context: Context,
+        approval: () -> Boolean,
+        action: (canDispatch: () -> Boolean) -> T,
+    ): T? =
+        ManagedRestrictions.get(context).withPolicyApproval(approval) { allowed ->
+            withPolicy {
+                if (allowed()) {
+                    action(allowed)
+                } else {
+                    null
+                }
+            }
+        }
+
     /**
      * A dialog can be dismissed or its authentication replaced while Binder work is
      * running. Every actual policy write must consult this guard after its
@@ -96,16 +112,10 @@ object DeviceOwnerManager {
         approval: () -> Boolean,
         action: (canDispatch: () -> Boolean) -> Boolean,
     ): Boolean {
-        if (!ManagedRestrictions.get(context).awaitCurrentForPolicy()) {
-            return false
+        val approved = {
+            approval() && (context as? MainActivity)?.isPolicyEventHost() != false
         }
-        val caller = currentCoroutineContext()
-        val canDispatch = {
-            caller.isActive &&
-                approval() &&
-                (context as? MainActivity)?.isPolicyEventHost() != false
-        }
-        return withPolicy { canDispatch() && action(canDispatch) }
+        return withPolicy(context, approved, action) == true
     }
 
     suspend fun init(context: Context): DeviceOwnerMode = withPolicy {
@@ -471,7 +481,7 @@ object DeviceOwnerManager {
                     DPM.setLockTaskPackages(DAR, updated.toTypedArray())
                 }
                 // Policies can conflict or become unaffiliated while the UI is open.
-                canDispatch() && (packageName in readLockTaskPackages()) == allowed
+                (packageName in readLockTaskPackages()) == allowed
             } catch (e: Exception) {
                 Log.w(javaClass.simpleName, "Unable to update lock task package", e)
                 false
@@ -483,25 +493,35 @@ object DeviceOwnerManager {
         packageName: String,
         allowed: Boolean,
         approval: () -> Boolean,
-    ): Boolean =
-        withApprovedPolicy(context, approval) { canDispatch ->
-            val capable = getCapabilities(context).lockTaskPackages
-            if (!canDispatch()) {
-                return@withApprovedPolicy false
-            }
-            check(capable) {
-                context.getString(R.string.ui_error_owner_permission_is_not_granted)
-            }
-            val updated =
-                editLockTaskPackage(context, packageName, allowed, canDispatch)
-            if (!canDispatch()) {
-                return@withApprovedPolicy false
-            }
-            check(updated) {
-                context.getString(R.string.ui_lock_task_policy_update_failed)
-            }
-            true
+    ): Boolean {
+        val restrictions = ManagedRestrictions.get(context)
+        val approved = {
+            approval() && (context as? MainActivity)?.isPolicyEventHost() != false
         }
+        val updated =
+            withPolicy(context, approved) { canDispatch ->
+                val capable = getCapabilities(context).lockTaskPackages
+                if (!canDispatch()) {
+                    return@withPolicy false
+                }
+                check(capable) {
+                    context.getString(
+                        R.string.ui_error_owner_permission_is_not_granted,
+                    )
+                }
+                editLockTaskPackage(context, packageName, allowed, canDispatch)
+            } ?: return false
+
+        // Android has already returned the effective list. Wait outside the
+        // worker before confirming the edit in the dialog. Never replay the write.
+        if (!restrictions.awaitApproval(approved)) {
+            return false
+        }
+        check(updated) {
+            context.getString(R.string.ui_lock_task_policy_update_failed)
+        }
+        return true
+    }
 
     @RequiresApi(Build.VERSION_CODES.P)
     @WorkerThread
