@@ -1,16 +1,17 @@
 package uk.nktnet.webviewkiosk.utils
 
 import android.os.Build
-import androidx.webkit.WebViewClientCompat
+import androidx.webkit.WebViewFeature
 import java.security.KeyPairGenerator
 import java.security.spec.NamedParameterSpec
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import uk.nktnet.webviewkiosk.utils.webview.forWebViewRegistration
+import uk.nktnet.webviewkiosk.utils.webview.KioskWebViewClient
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -33,11 +34,13 @@ class LegacyWebViewSdkCompatibilityTest {
     }
 
     @Test
-    fun lollipopAndMarshmallowKeepCompatNavigation() {
-        val client = WebViewClientCompat()
-        val registered = client.forWebViewRegistration {
-            throw AssertionError("API 21-23 should skip provider lookup")
+    fun lollipopAndMarshmallowKeepCompatNavigationAndNetworkErrors() {
+        for (version in listOf("67.0.3396.87", "95.0.4638.74")) {
+            val client = KioskWebViewClient { version }
+            val callbacks = compatCallbacks(client).supportedFeatures
+            assertTrue(WebViewFeature.SHOULD_OVERRIDE_WITH_REDIRECTS in callbacks)
+            assertTrue(WebViewFeature.RECEIVE_WEB_RESOURCE_ERROR in callbacks)
+            assertFalse(WebViewFeature.RECEIVE_HTTP_ERROR in callbacks)
         }
-        assertSame(client, registered)
     }
 }

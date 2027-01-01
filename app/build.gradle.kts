@@ -1,8 +1,16 @@
 import com.android.build.api.variant.HostTestBuilder
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributeView
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.tree.ClassNode
 
 plugins {
     alias(libs.plugins.android.application)
@@ -251,7 +259,77 @@ val dhizukuLollipop = legacyDhizuku("Lollipop", libs.versions.dhizukuLollipop)
 val dhizukuMarshmallow =
     legacyDhizuku("Marshmallow", libs.versions.dhizukuMarshmallow)
 
+// Chromium checks the AndroidX class before asking which callbacks it supports.
+// Allow the kiosk subclass to opt out of one callback without editing AndroidX's
+// shared feature array. Keep the same AAR and consumer rules for every variant.
+@CacheableTransform
+abstract class OpenWebViewClientFeatures :
+    TransformAction<TransformParameters.None> {
+    @get:InputArtifact
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val input: Provider<FileSystemLocation>
+
+    // Nested zip writes otherwise put the build time into the output AAR.
+    private fun Path.rewritePreservingTime(rewrite: (Path) -> Unit) {
+        val time = Files.getLastModifiedTime(this)
+        rewrite(this)
+        Files.getFileAttributeView(this, BasicFileAttributeView::class.java)
+            .setTimes(time, time, time)
+    }
+
+    override fun transform(outputs: TransformOutputs) {
+        val source = input.get().asFile
+        val copy = source.copyTo(outputs.file(source.name))
+        FileSystems.newFileSystem(copy.toPath()).use { aar ->
+            aar.getPath("classes.jar").rewritePreservingTime { classes ->
+                FileSystems.newFileSystem(classes).use { jar ->
+                    jar.getPath("androidx/webkit/WebViewClientCompat.class")
+                        .rewritePreservingTime(::openFeatureGetter)
+                }
+            }
+        }
+    }
+
+    private fun openFeatureGetter(client: Path) {
+        val reader = ClassReader(Files.readAllBytes(client))
+        val node = ClassNode()
+        reader.accept(node, 0)
+        val getter =
+            node.methods.singleOrNull {
+                it.name == "getSupportedFeatures" &&
+                    it.desc == "()[Ljava/lang/String;"
+            }
+        check(
+            getter != null &&
+                getter.access == (Opcodes.ACC_PUBLIC or Opcodes.ACC_FINAL),
+        ) {
+            "Review the WebViewClientCompat HTTP error workaround after upgrading WebKit"
+        }
+        getter.access = Opcodes.ACC_PUBLIC
+        val writer = ClassWriter(reader, 0)
+        node.accept(writer)
+        Files.write(client, writer.toByteArray())
+    }
+}
+
 dependencies {
+    val artifactType = ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+    components.withModule("androidx.webkit:webkit") {
+        allVariants {
+            attributes {
+                if (
+                    getAttribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE)?.name ==
+                        "aar"
+                ) {
+                    attribute(artifactType, "webkit-aar")
+                }
+            }
+        }
+    }
+    registerTransform(OpenWebViewClientFeatures::class) {
+        from.attribute(artifactType, "webkit-aar")
+        to.attribute(artifactType, "aar")
+    }
     implementation(project(":adblock"))
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.biometric)

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.navigation.NavHostController
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewClientCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -59,6 +60,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.chromium.support_lib_boundary.WebResourceErrorBoundaryInterface
+import org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -122,6 +125,7 @@ import uk.nktnet.webviewkiosk.services.LoopbackMqttBroker
 import uk.nktnet.webviewkiosk.states.UserInteractionStateSingleton
 import uk.nktnet.webviewkiosk.testing.ShadowOsWithRename
 import uk.nktnet.webviewkiosk.utils.WEBVIEW_RECREATION_REQUEST_KEY
+import uk.nktnet.webviewkiosk.utils.compatCallbacks
 import uk.nktnet.webviewkiosk.utils.navigateToWebViewScreen
 import uk.nktnet.webviewkiosk.utils.openPackageAsync
 import uk.nktnet.webviewkiosk.utils.requestManualLock
@@ -1045,9 +1049,22 @@ class MainActivityWebViewRefreshTest {
             frames()
             val webView = webView()
             val client = webView.webViewClient
-            assertEquals(version, expectCompat, client is WebViewClientCompat)
+            val callbacks = compatCallbacks(client as WebViewClientCompat)
+            assertEquals(
+                version,
+                expectCompat,
+                WebViewFeature.RECEIVE_HTTP_ERROR in callbacks.supportedFeatures,
+            )
             loadWithMarker(webView, url)
-            client.onReceivedHttpError(webView, documentRequest(url), response)
+            if (expectCompat) {
+                callbacks.onReceivedHttpError(
+                    webView,
+                    documentRequest(url),
+                    response,
+                )
+            } else {
+                client.onReceivedHttpError(webView, documentRequest(url), response)
+            }
             frames()
             shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
             frames()
@@ -1482,8 +1499,9 @@ class MainActivityWebViewRefreshTest {
 
     private fun loadWithMarker(webView: WebView, url: String) {
         webView.loadUrl(url, mapOf("X-Initial-Load" to "true"))
-        webView.webViewClient.onPageStarted(webView, url, null)
-        webView.webViewClient.doUpdateVisitedHistory(webView, url, false)
+        val client = shadowOf(webView).webViewClient
+        client.onPageStarted(webView, url, null)
+        client.doUpdateVisitedHistory(webView, url, false)
         frames()
     }
 
@@ -1589,6 +1607,102 @@ class MainActivityWebViewRefreshTest {
         )
         assertEquals(url, shadowOf(webView).lastLoadDataWithBaseURL.baseUrl)
         assertEquals(url, shadowOf(webView).lastLoadedUrl)
+    }
+
+    @Implements(className = "android.webkit.WebViewFactory", isInAndroidSdk = false)
+    class LegacyWebViewFactory {
+        companion object {
+            @JvmStatic
+            @Implementation
+            fun getLoadedPackageInfo() =
+                PackageInfo().apply { versionName = "72.0.3626.105" }
+        }
+    }
+
+    @Test
+    @Config(
+        sdk =
+            [
+                Build.VERSION_CODES.LOLLIPOP,
+                Build.VERSION_CODES.LOLLIPOP_MR1,
+                Build.VERSION_CODES.M,
+            ],
+        shadows = [LegacyWebViewFactory::class],
+    )
+    fun affectedLegacyWebViewDistinguishesIframesFromBlockedDocuments() {
+        documentRules($$"||blocked.example^$document")
+        val webView = webView()
+        val callbacks =
+            compatCallbacks(shadowOf(webView).webViewClient as WebViewClientCompat)
+        assertFalse(WebViewFeature.RECEIVE_HTTP_ERROR in callbacks.supportedFeatures)
+        assertTrue(
+            WebViewFeature.SHOULD_OVERRIDE_WITH_REDIRECTS in
+                callbacks.supportedFeatures,
+        )
+        val url = "https://blocked.example/page"
+        assertFalse(
+            callbacks.shouldOverrideUrlLoading(
+                webView,
+                documentRequest(url, mainFrame = false),
+            ),
+        )
+        assertTrue(callbacks.shouldOverrideUrlLoading(webView, documentRequest(url)))
+        assertBlockedDocument(webView, url)
+    }
+
+    @Test
+    @Config(
+        sdk =
+            [
+                Build.VERSION_CODES.LOLLIPOP,
+                Build.VERSION_CODES.LOLLIPOP_MR1,
+                Build.VERSION_CODES.M,
+            ],
+        shadows = [LegacyWebViewFactory::class],
+    )
+    fun affectedLegacyWebViewRetriesMainFrameConnectionErrorsOnly() {
+        UserSettings(activity).refreshOnLoadingErrorIntervalSeconds = 5
+        val webView = webView()
+        val callbacks =
+            compatCallbacks(shadowOf(webView).webViewClient as WebViewClientCompat)
+        val url = "https://example.invalid/signage"
+        val error =
+            requireNotNull(
+                BoundaryInterfaceReflectionUtil.createInvocationHandlerFor(
+                    object : WebResourceErrorBoundaryInterface {
+                        override fun getErrorCode() = -2
+
+                        override fun getDescription() = "Host not found"
+                    },
+                ),
+            )
+        loadWithMarker(webView, url)
+        for (mainFrame in listOf(false, true)) {
+            callbacks.onReceivedError(
+                webView,
+                documentRequest(url, mainFrame),
+                error,
+            )
+            frames()
+            shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+            frames()
+            assertLoadMarker(webView, expected = !mainFrame)
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.M], shadows = [LegacyWebViewFactory::class])
+    fun affectedLegacyWebViewOnMarshmallowStillRetriesFrameworkServerErrors() {
+        UserSettings(activity).refreshOnLoadingErrorIntervalSeconds = 5
+        val webView = webView()
+        val client = shadowOf(webView).webViewClient
+        val url = "https://example.invalid/signage"
+        loadWithMarker(webView, url)
+        client.onReceivedHttpError(webView, documentRequest(url), httpError(503))
+        frames()
+        shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+        frames()
+        assertLoadMarker(webView, expected = false)
     }
 
     @Test
