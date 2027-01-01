@@ -31,6 +31,51 @@ import uk.nktnet.webviewkiosk.utils.webview.forWebViewRegistration
 class FrameworkWebViewClientTest {
     @Test
     @Config(sdk = [Build.VERSION_CODES.N, Build.VERSION_CODES.P])
+    fun onlyAffectedWebViewVersionsUseFrameworkCallbacks() {
+        val delegate = WebViewClientCompat()
+        for (version in
+            listOf(
+                "67.0.3396.87",
+                "72.0.3626.105",
+                "73.0.3683.90",
+                "104.0.5112.97",
+            )) {
+            val client = delegate.forWebViewRegistration { version }
+            assertFalse(version, client is WebViewClientCompat)
+        }
+        for (version in
+            listOf(
+                "66.0.3359.158",
+                "105.0.5195.68",
+                "130.0.6723.73",
+                null,
+                "",
+                "unknown",
+                "0",
+            )) {
+            assertSame(
+                version,
+                delegate,
+                delegate.forWebViewRegistration { version },
+            )
+        }
+    }
+
+    @Test
+    fun unavailableProviderMetadataKeepsCompatCallbacks() {
+        val delegate = WebViewClientCompat()
+        assertSame(
+            delegate,
+            delegate.forWebViewRegistration { throw SecurityException() },
+        )
+        assertSame(
+            delegate,
+            delegate.forWebViewRegistration { throw NoClassDefFoundError() },
+        )
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.N, Build.VERSION_CODES.P])
     fun frameworkClientPreservesNavigationInterceptionAndErrorCallbacks() {
         val events = mutableListOf<String>()
         val response = WebResourceResponse("text/html", "UTF-8", null)
@@ -110,7 +155,7 @@ class FrameworkWebViewClientTest {
                     events += "legacy-resource:$errorCode"
                 }
             }
-        val client = delegate.forWebViewRegistration()
+        val client = delegate.forWebViewRegistration { "72.0.3626.105" }
         val webView = WebView(RuntimeEnvironment.getApplication())
         val url = "https://example.invalid/page"
         val request = documentRequest(url)
@@ -199,7 +244,7 @@ class FrameworkWebViewClientTest {
                     return true
                 }
             }
-        val client = delegate.forWebViewRegistration()
+        val client = delegate.forWebViewRegistration { "104.0.5112.97" }
         val webView = WebView(RuntimeEnvironment.getApplication())
 
         client.onReceivedClientCertRequest(webView, null)

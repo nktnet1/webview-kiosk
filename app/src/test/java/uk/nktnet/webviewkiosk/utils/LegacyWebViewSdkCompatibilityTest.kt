@@ -35,6 +35,9 @@ class LegacyWebViewSdkCompatibilityTest {
     @Test
     fun lollipopAndMarshmallowKeepCompatNavigation() {
         val client = WebViewClientCompat()
-        assertSame(client, client.forWebViewRegistration())
+        val registered = client.forWebViewRegistration {
+            throw AssertionError("API 21-23 should skip provider lookup")
+        }
+        assertSame(client, registered)
     }
 }

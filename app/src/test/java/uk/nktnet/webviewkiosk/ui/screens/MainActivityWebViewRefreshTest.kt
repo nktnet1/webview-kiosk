@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
 import android.graphics.Insets
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -1027,25 +1028,31 @@ class MainActivityWebViewRefreshTest {
 
     @Test
     @Config(sdk = [Build.VERSION_CODES.R])
-    fun frameworkClientAcceptsNonstandardHttpErrorsWithoutRetrying() {
+    fun nonstandardHttpErrorsDoNotRetryAcrossTheWebViewFixBoundary() {
         UserSettings(activity).refreshOnLoadingErrorIntervalSeconds = 5
-        val webView = webView()
-        val client = webView.webViewClient
-        // Affected providers throw before dispatching to a compat client.
-        assertFalse(client is WebViewClientCompat)
-
         val url = "https://example.invalid/signage"
-        loadWithMarker(webView, url)
-        // The framework can deliver codes rejected by the public constructor.
+        // Simulate a status delivered through Chromium's unchecked constructor.
         val response =
             object : WebResourceResponse("text/plain", null, null) {
                 override fun getStatusCode(): Int = 600
             }
-        client.onReceivedHttpError(webView, documentRequest(url), response)
-        frames()
-        shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
-        frames()
-        assertLoadMarker(webView, expected = true)
+        for ([version, expectCompat] in
+            listOf("104.0.5112.97" to false, "105.0.5195.68" to true)) {
+            ShadowWebView.setCurrentWebViewPackage(
+                PackageInfo().apply { versionName = version },
+            )
+            navigateToWebViewScreen(controller())
+            frames()
+            val webView = webView()
+            val client = webView.webViewClient
+            assertEquals(version, expectCompat, client is WebViewClientCompat)
+            loadWithMarker(webView, url)
+            client.onReceivedHttpError(webView, documentRequest(url), response)
+            frames()
+            shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+            frames()
+            assertLoadMarker(webView, expected = true)
+        }
     }
 
     @Test

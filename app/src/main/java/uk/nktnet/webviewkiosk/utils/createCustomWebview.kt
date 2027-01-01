@@ -1810,7 +1810,9 @@ fun createCustomWebview(
                                 return true
                             }
                         }
-                    webViewClient = compatClient.forWebViewRegistration()
+                    webViewClient = compatClient.forWebViewRegistration {
+                        WebViewCompat.getCurrentWebViewPackage(context)?.versionName
+                    }
 
                     webChromeClient =
                         object : WebChromeClient() {
