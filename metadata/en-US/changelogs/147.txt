@@ -1,0 +1,10 @@
+## Changes
+
+- Added global variables for the WebView user agent, MQTT and UnifiedPush
+- Added Dhizuku support on Android 5.0 and 5.1
+- Improved kiosk startup and locking when managed settings change
+- Preserved links and shared files during startup
+- Improved MQTT reconnection and command delivery
+- Fixed sign-in when client certificates load slowly after a reboot
+- Made settings search more responsive and reduced debug log memory use
+- Fixed a crash with Assist on Android 14
