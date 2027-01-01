@@ -2377,11 +2377,13 @@ class MqttServiceConnectionTest {
 
             connection.shouldAcknowledge = { true }
             session.onHomeAssistantBirth()
-            shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.SECONDS)
+            // Expire only the withheld PUBACK. Advancing another 10 seconds can
+            // time out the retry before the real broker thread can acknowledge it.
+            shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
 
             awaitDiscovery(connection, ha)
             awaitPublication(connection, ha.availabilityTopic, "online")
-            assertTrue("HA publish timed out" in logs)
+            assertEquals(1, logs.count { it == "HA publish timed out" })
             assertNotNull(
                 discoveryStorage { catalog(currentBrokerKey(), ha.configTopic) },
             )
