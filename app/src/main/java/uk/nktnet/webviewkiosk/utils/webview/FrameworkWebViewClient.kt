@@ -17,21 +17,37 @@ import androidx.annotation.RequiresApi
 import androidx.webkit.WebViewClientCompat
 
 /**
- * The HTTP-error callback in pre-73 Chromium WebView can crash while constructing a
- * WebResourceResponse with an empty reason phrase (Chromium issue 925887).
+ * WebView 67-104 constructs a public WebResourceResponse before calling the AndroidX
+ * HTTP error callback. It rejects status codes above 599. WebView 67-72 also fails
+ * on empty reason phrases (crbug.com/925887). The framework path skips this
+ * validation, as does the AndroidX path from stable WebView 105.
+ * https://chromium.googlesource.com/chromium/src/+/509be3a549fe30c31e31d81b54a2493fe0be1de2
  *
- * Chromium only takes that buggy support-library path when the installed client is a
- * WebViewClientCompat. Register a framework WebViewClient instead, but forward every
- * callback overridden by our compat client so its navigation and error handling
- * remain unchanged. Keep these forwarders in sync with createCustomWebview's compat
- * client.
- *
- * References:
- * - https://stackoverflow.com/questions/57414530/illegalstateexception-reasonphrase-cant-be-empty-with-android-webview
- * - https://bugs.chromium.org/p/chromium/issues/detail?id=925887
- * - https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/webkit/WebResourceResponse.java#155
+ * On API 21-23 only compat can distinguish iframes in shouldOverrideUrlLoading. Keep
+ * compat there and when the provider version is unknown.
  */
-internal class LegacyWebViewClient(private val delegate: WebViewClientCompat) :
+internal fun WebViewClientCompat.forWebViewRegistration(
+    providerVersion: () -> String?,
+): WebViewClient {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+        return this
+    }
+    val version =
+        try {
+            withWebViewProvider(providerVersion)
+        } catch (_: Exception) {
+            null
+        }
+    val major = version?.substringBefore('.')?.trim()?.toIntOrNull()
+    return if (major in 67..104) {
+        FrameworkWebViewClient(this)
+    } else {
+        this
+    }
+}
+
+// Keep these forwarders in sync with the callbacks in createCustomWebview.
+private class FrameworkWebViewClient(private val delegate: WebViewClientCompat) :
     WebViewClient() {
     override fun onReceivedClientCertRequest(
         view: WebView?,

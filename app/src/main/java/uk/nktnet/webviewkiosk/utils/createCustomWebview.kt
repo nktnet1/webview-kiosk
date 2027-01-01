@@ -72,7 +72,6 @@ import uk.nktnet.webviewkiosk.utils.webview.BackgroundMediaFullscreenContainer
 import uk.nktnet.webviewkiosk.utils.webview.BackgroundMediaPlaybackController
 import uk.nktnet.webviewkiosk.utils.webview.BackgroundMediaWindowVisibility
 import uk.nktnet.webviewkiosk.utils.webview.HttpAuthRequest
-import uk.nktnet.webviewkiosk.utils.webview.LegacyWebViewClient
 import uk.nktnet.webviewkiosk.utils.webview.NativeGpsBridge
 import uk.nktnet.webviewkiosk.utils.webview.NfcBridgeManager
 import uk.nktnet.webviewkiosk.utils.webview.SchemeType
@@ -83,6 +82,7 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigationSession
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageHtml
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
+import uk.nktnet.webviewkiosk.utils.webview.forWebViewRegistration
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handleMutualTlsRequest
 import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
@@ -232,35 +232,6 @@ private fun isLocalNetworkPermissionError(error: WebResourceErrorCompat?): Boole
             }
         },
     )
-
-/**
- * WebView 67-72 can crash in the compat HTTP-error bridge when a response has no
- * reason phrase. Use a framework client on API 24+, where request-aware navigation
- * is available. On API 21-23 keep the compat client to preserve iframe navigation.
- * Those devices retain the original crash risk if their provider is vulnerable.
- */
-internal fun needsFrameworkWebViewClient(
-    sdkInt: Int,
-    webViewVersion: String?,
-): Boolean {
-    if (sdkInt < Build.VERSION_CODES.N) {
-        return false
-    }
-    val majorVersion = webViewVersion?.substringBefore('.')?.trim()?.toIntOrNull()
-    return majorVersion in 67..72
-}
-
-private fun needsFrameworkWebViewClient(context: Context): Boolean {
-    val version =
-        try {
-            WebViewCompat.getCurrentWebViewPackage(context)?.versionName
-        } catch (_: Exception) {
-            null
-        } catch (_: LinkageError) {
-            null
-        }
-    return needsFrameworkWebViewClient(Build.VERSION.SDK_INT, version)
-}
 
 private fun isWebPdf(
     url: String,
@@ -1839,12 +1810,9 @@ fun createCustomWebview(
                                 return true
                             }
                         }
-                    webViewClient =
-                        if (needsFrameworkWebViewClient(context)) {
-                            LegacyWebViewClient(compatClient)
-                        } else {
-                            compatClient
-                        }
+                    webViewClient = compatClient.forWebViewRegistration {
+                        WebViewCompat.getCurrentWebViewPackage(context)?.versionName
+                    }
 
                     webChromeClient =
                         object : WebChromeClient() {

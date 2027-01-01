@@ -31,7 +31,7 @@ ANDROID_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|[\\ntr'\"@?])")
 EXAMPLE_TOKENS = {
     "ui_custom_block_page_html_example": (
         "<div ", "</div>", "<h1 ", "</h1>", "<p ", "</p>",
-        "<meta ", "10%%", "%1$s",
+        "<meta ", "margin-top:10%;", "url={url}",
     ),
     "setting_info_mqtt_publish_event_topic": ("wk/event/${%1$s}",),
     "setting_info_mqtt_publish_response_topic": ("wk/response/${%1$s}",),

@@ -244,6 +244,15 @@ class PdfSourceRequestTest {
     }
 
     @Test
+    fun pdfSourcePreserves599AndReturnsBadGatewayForAnInvalidStatus() {
+        server.createContext("/valid.pdf") { respond(it, 599, "Server error") }
+        server.createContext("/invalid.pdf") { respond(it, 600, "Invalid status") }
+
+        assertStatus(599, load(register("$remote/valid.pdf")))
+        assertStatus(502, load(register("$remote/invalid.pdf")))
+    }
+
+    @Test
     fun forwardsRangeHeadersAndUserAgentAndPreservesPartialContent() {
         val incoming = CopyOnWriteArrayList<Map<String, String?>>()
         server.createContext("/partial.pdf") { exchange ->
