@@ -50,10 +50,19 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.ui.components.setting.SettingDivider
 import uk.nktnet.webviewkiosk.ui.components.setting.SettingListItem
 import uk.nktnet.webviewkiosk.ui.components.setting.SettingsHeaderMenu
+
+private class CompletedSearch(
+    val query: String,
+    results: List<SettingsSearchResult>,
+) {
+    val groups = groupSettingsSearchResults(results)
+}
 
 @Composable
 fun SettingsListScreen(navController: NavController) {
@@ -80,20 +89,25 @@ internal fun SettingsListScreen(
     var query by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val searchQuery = query
-    LaunchedEffect(searchQuery) { listState.scrollToItem(0) }
-    // Key the state as well as the effect so a new query or configuration
-    // immediately removes old results, even before the old effect is cancelled.
-    var searchResults by
-        remember(searchSession, searchQuery) {
-            mutableStateOf<List<SettingsSearchResult>?>(null)
+    val searching = searchQuery.isNotBlank()
+    // Keep the last list in place across edits. Clearing the field or changing
+    // the resource configuration discards it immediately.
+    var completed by
+        remember(searchSession, searching) {
+            mutableStateOf<CompletedSearch?>(null)
         }
     LaunchedEffect(searchSession, searchQuery) {
-        if (searchQuery.isNotBlank()) {
-            searchResults = searchSession.search(searchQuery)
+        if (searching) {
+            val matches = searchSession.search(searchQuery)
+            if (query != searchQuery) {
+                return@LaunchedEffect
+            }
+            completed = CompletedSearch(searchQuery, matches)
         }
+        listState.requestScrollToItem(0)
     }
-    val groups =
-        remember(searchResults) { searchResults?.let(::groupSettingsSearchResults) }
+    val groups = completed?.groups
+    val rowsEnabled = !searching || completed?.query == searchQuery
     val homePages = remember { settingsPages.filter { it.showOnHome } }
 
     Column(
@@ -110,8 +124,16 @@ internal fun SettingsListScreen(
         SettingsSearchField(
             searchQuery,
             onQueryChange = { query = it },
-            modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+            modifier = Modifier.padding(top = 2.dp),
         )
+        Box(
+            modifier = Modifier.fillMaxWidth().height(12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (searching && groups == null) {
+                DelayedSearchProgress()
+            }
+        }
 
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -119,14 +141,14 @@ internal fun SettingsListScreen(
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement =
                 Arrangement.spacedBy(
-                    if (searchQuery.isBlank()) {
+                    if (groups == null) {
                         8.dp
                     } else {
                         0.dp
                     },
                 ),
         ) {
-            if (searchQuery.isBlank()) {
+            if (groups == null) {
                 items(homePages, key = { it.route }) { page ->
                     SettingListItem(
                         title = stringResource(page.titleRes),
@@ -134,16 +156,8 @@ internal fun SettingsListScreen(
                             page.descriptionRes
                                 ?.let { stringResource(it) }
                                 .orEmpty(),
+                        enabled = rowsEnabled,
                         onClick = { navController.navigate(page.route) },
-                    )
-                }
-            } else if (groups == null) {
-                item(key = "search-loading") {
-                    LinearProgressIndicator(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .padding(vertical = 16.dp)
-                                .testTag("settings_search_loading"),
                     )
                 }
             } else if (groups.isEmpty()) {
@@ -187,7 +201,7 @@ internal fun SettingsListScreen(
                         matches,
                         key = { "${it.route}:${it.targetId ?: "page"}" },
                     ) { result ->
-                        SettingsSearchResultRow(result) {
+                        SettingsSearchResultRow(result, enabled = rowsEnabled) {
                             keyboard?.hide()
                             navController.navigateToSearchResult(result)
                         }
@@ -195,6 +209,23 @@ internal fun SettingsListScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DelayedSearchProgress() {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(250.milliseconds)
+        visible = true
+    }
+    if (visible) {
+        LinearProgressIndicator(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .height(2.dp)
+                    .testTag("settings_search_loading"),
+        )
     }
 }
 
@@ -262,6 +293,7 @@ private fun SettingsSearchField(
 @Composable
 private fun SettingsSearchResultRow(
     result: SettingsSearchResult,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val [iconRes, descriptionRes] =
@@ -282,7 +314,7 @@ private fun SettingsSearchResultRow(
     Row(
         modifier =
             Modifier.fillMaxWidth()
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),

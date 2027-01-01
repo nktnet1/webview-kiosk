@@ -276,7 +276,7 @@ class SettingsSearchScrollTest {
     }
 
     @Test
-    fun settingsSearchShowsOnlyTheCurrentQueryAndCancelsPendingResults() {
+    fun settingsSearchKeepsRowsStableAndDelaysProgressWhileTyping() {
         val activity = controller.get()
         val tasks = ArrayDeque<Runnable>()
         val dispatcher =
@@ -307,16 +307,14 @@ class SettingsSearchScrollTest {
             repeat(5) { renderFrame(advanceTime = false) }
         }
 
-        fun nodes() =
-            roots
-                .filter { it.view.isAttachedToWindow }
-                .flatMap {
-                    it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
-                }
+        fun advanceTime(millis: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+            render()
+        }
 
         fun enterQuery(query: String) {
             val field =
-                nodes().single {
+                mergedNodes().single {
                     it.config.getOrNull(SemanticsProperties.TestTag) ==
                         "settings_search_field"
                 }
@@ -330,15 +328,20 @@ class SettingsSearchScrollTest {
             render()
         }
 
-        fun hasText(text: String): Boolean =
-            nodes().any { node ->
+        fun row(text: String) =
+            mergedNodes().firstOrNull { node ->
                 node.config.getOrNull(SemanticsProperties.Text)?.any {
                     it.text == text
                 } == true
             }
 
+        fun hasText(text: String) = row(text) != null
+
+        fun isDisabled(text: String) =
+            SemanticsProperties.Disabled in requireNotNull(row(text)).config
+
         fun isLoading(): Boolean =
-            nodes().any {
+            mergedNodes().any {
                 it.config.getOrNull(SemanticsProperties.TestTag) ==
                     "settings_search_loading"
             }
@@ -355,31 +358,59 @@ class SettingsSearchScrollTest {
         assertTrue(tasks.isEmpty())
         assertEquals(0, builds)
 
+        val homeBounds = requireNotNull(row(homeTitle)).boundsInRoot
         enterQuery(firstKey)
-        assertTrue(isLoading())
+        assertFalse("Fast searches must not flash the progress bar", isLoading())
+        assertEquals(homeBounds, row(homeTitle)?.boundsInRoot)
+        assertTrue(isDisabled(homeTitle))
         assertFalse(hasText(noResults))
-        enterQuery(secondKey)
+        advanceTime(150)
+        enterQuery(secondKey.dropLast(1))
+        assertFalse(isLoading())
+        advanceTime(150)
         assertTrue(isLoading())
+        assertEquals(homeBounds, row(homeTitle)?.boundsInRoot)
         finishSearches()
         assertTrue(hasText(secondTitle))
         assertFalse(hasText(firstTitle))
         assertFalse(isLoading())
         assertEquals(1, builds)
 
+        val resultBounds = requireNotNull(row(secondTitle)).boundsInRoot
+        enterQuery(secondKey)
+        assertFalse(isLoading())
+        assertEquals(resultBounds, row(secondTitle)?.boundsInRoot)
+        assertTrue(isDisabled(secondTitle))
+        finishSearches()
+        assertFalse(isDisabled(secondTitle))
+
+        enterQuery(firstKey)
         enterQuery("unlikely-setting-query-123456")
-        assertTrue(isLoading())
-        assertFalse(hasText(secondTitle))
+        assertFalse(isLoading())
+        assertTrue(hasText(secondTitle))
         assertFalse(hasText(noResults))
         finishSearches()
         assertTrue(hasText(noResults))
+        assertFalse(hasText(firstTitle))
+        assertFalse(hasText(secondTitle))
 
         enterQuery(firstKey)
-        assertTrue(isLoading())
+        assertFalse(isLoading())
         enterQuery("")
-        finishSearches()
         assertTrue(hasText(homeTitle))
+        finishSearches()
+        advanceTime(300)
+        assertTrue(hasText(homeTitle))
+        assertFalse(isDisabled(homeTitle))
         assertFalse(hasText(firstTitle))
         assertFalse(hasText(noResults))
+        assertFalse(isLoading())
+
+        enterQuery(firstKey)
+        assertFalse(isLoading())
+        finishSearches()
+        advanceTime(300)
+        assertTrue(hasText(firstTitle))
         assertFalse(isLoading())
         assertEquals(1, builds)
     }
