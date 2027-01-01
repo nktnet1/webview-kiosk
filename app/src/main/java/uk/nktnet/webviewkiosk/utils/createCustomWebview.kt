@@ -44,6 +44,7 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.webkit.WebResourceErrorCompat
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewClientCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
@@ -71,7 +72,6 @@ import uk.nktnet.webviewkiosk.utils.webview.BackgroundMediaFullscreenContainer
 import uk.nktnet.webviewkiosk.utils.webview.BackgroundMediaPlaybackController
 import uk.nktnet.webviewkiosk.utils.webview.BackgroundMediaWindowVisibility
 import uk.nktnet.webviewkiosk.utils.webview.HttpAuthRequest
-import uk.nktnet.webviewkiosk.utils.webview.KioskWebViewClient
 import uk.nktnet.webviewkiosk.utils.webview.NativeGpsBridge
 import uk.nktnet.webviewkiosk.utils.webview.NfcBridgeManager
 import uk.nktnet.webviewkiosk.utils.webview.SchemeType
@@ -82,6 +82,7 @@ import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigation
 import uk.nktnet.webviewkiosk.utils.webview.WebViewNavigationSession
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageHtml
 import uk.nktnet.webviewkiosk.utils.webview.blockedPageResponse
+import uk.nktnet.webviewkiosk.utils.webview.forWebViewRegistration
 import uk.nktnet.webviewkiosk.utils.webview.getBlockInfo
 import uk.nktnet.webviewkiosk.utils.webview.handleMutualTlsRequest
 import uk.nktnet.webviewkiosk.utils.webview.handlers.PDF_SIGN_IN_EVENT
@@ -866,8 +867,8 @@ fun createCustomWebview(
                         navigation.isActive() &&
                             getTag(R.id.pdf_source_token) == token
 
-                    webViewClient =
-                        object : KioskWebViewClient(context) {
+                    val compatClient =
+                        object : WebViewClientCompat() {
                             override fun onReceivedClientCertRequest(
                                 view: WebView?,
                                 request: ClientCertRequest?,
@@ -1809,6 +1810,9 @@ fun createCustomWebview(
                                 return true
                             }
                         }
+                    webViewClient = compatClient.forWebViewRegistration {
+                        WebViewCompat.getCurrentWebViewPackage(context)?.versionName
+                    }
 
                     webChromeClient =
                         object : WebChromeClient() {
