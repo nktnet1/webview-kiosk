@@ -1713,16 +1713,27 @@ class DeviceOwnerWorkerTest {
                 )
             val entered = CountDownLatch(1)
             activity.onUnpin = {
-                worker = scope.launch {
-                    DeviceOwnerManager.withPolicy {
-                        entered.countDown()
-                        check(release.await(10, TimeUnit.SECONDS))
+                // A fast policy lookup can reach unpin inside Main.immediate's
+                // dispatch loop. A nested launch on main would queue the worker
+                // behind the very callback waiting for it to take the lock.
+                worker =
+                    scope.launch(Dispatchers.IO) {
+                        DeviceOwnerManager.withPolicy {
+                            entered.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                        }
                     }
+                assertTrue(
+                    "Competing worker did not acquire the policy lock",
+                    entered.await(5, TimeUnit.SECONDS),
+                )
+                Handler(Looper.getMainLooper()).post {
+                    activity.actions.add("next turn")
                 }
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
             }
             assertTrue(awaitMainThreadResult { tryLockTask(activity) })
-            assertEquals(listOf("unpin", "lock"), activity.actions)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf("unpin", "lock", "next turn"), activity.actions)
             assertTrue(worker?.isActive == true)
         } finally {
             release.countDown()
@@ -1741,11 +1752,13 @@ class DeviceOwnerWorkerTest {
         var onUnpin: () -> Unit = {}
 
         override fun stopLockTask() {
+            assertSame(Looper.getMainLooper(), Looper.myLooper())
             actions.add("unpin")
             onUnpin()
         }
 
         override fun startLockTask() {
+            assertSame(Looper.getMainLooper(), Looper.myLooper())
             actions.add("lock")
         }
     }
