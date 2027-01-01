@@ -1,13 +1,18 @@
 package uk.nktnet.webviewkiosk.blocking
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.content.SharedPreferences
+import androidx.annotation.WorkerThread
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.CharacterCodingException
 import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.adblock.FilterListValidator
@@ -15,6 +20,8 @@ import uk.nktnet.webviewkiosk.adblock.FilterSkipReason
 import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.inspectFilterList
+import uk.nktnet.webviewkiosk.config.preferencesStore
+import uk.nktnet.webviewkiosk.config.valueOrNull
 
 internal enum class FilterListType {
     FILE,
@@ -70,12 +77,8 @@ internal class FilterListStore(
     context: Context,
     private val validator: FilterListValidator = KotlinFilterEngine(),
     private val now: () -> Long = System::currentTimeMillis,
+    private val preferences: DataStore<Preferences> = indexStore(context),
 ) {
-    private val preferences: SharedPreferences =
-        context.applicationContext.getSharedPreferences(
-            PREFS_NAME,
-            Context.MODE_PRIVATE,
-        )
     private val directory =
         File(context.applicationContext.filesDir, "content-blocking-lists")
     private val cacheDirectory = context.applicationContext.cacheDir
@@ -89,11 +92,12 @@ internal class FilterListStore(
         }
     }
 
-    // The metadata is one SharedPreferences value. Reading it must stay responsive
-    // while another caller validates a large list under the store monitor.
+    // Keep index reads independent of the monitor held during rule validation.
+    @WorkerThread
     fun list(): List<ImportedFilterList> {
-        val json = preferences.getString(INDEX_KEY, null) ?: return emptyList()
-        // A damaged index must never crash Settings or activate unknown rules.
+        // A damaged legacy key must never crash Settings or activate unknown rules.
+        val snapshot = runBlocking { preferences.data.first() }
+        val json = snapshot.valueOrNull(INDEX_KEY) ?: return emptyList()
         val records = runCatching {
             JSONArray(json)
         }
@@ -676,9 +680,7 @@ internal class FilterListStore(
         return File(directory, "$id.txt")
     }
 
-    @SuppressLint(
-        "UseKtx",
-    ) // KTX edit discards commit()'s result; failed saves must be reported.
+    @WorkerThread
     private fun save(lists: List<ImportedFilterList>) {
         val array = JSONArray()
         lists.forEach { list ->
@@ -693,23 +695,21 @@ internal class FilterListStore(
             list.lastRefreshedAt?.let { entry.put("lastRefreshedAt", it) }
             array.put(entry)
         }
-        val previous = preferences.getString(INDEX_KEY, null)
-        if (!preferences.edit().putString(INDEX_KEY, array.toString()).commit()) {
-            // SharedPreferences updates its in-memory value even if the disk write
-            // fails. Restore the index before the caller rolls back the rule file.
-            val failure = IOException("Cannot persist filter-list settings")
-            if (!preferences.edit().putString(INDEX_KEY, previous).commit()) {
-                failure.addSuppressed(
-                    IOException("Cannot restore filter-list settings"),
-                )
-            }
-            throw failure
-        }
+        // Wait for the durable edit before deleting a backup or removing files.
+        // If it fails DataStore retains the old index and the caller restores the
+        // files.
+        runBlocking { preferences.edit { it[INDEX_KEY] = array.toString() } }
     }
 
     companion object {
-        private const val PREFS_NAME = "content_blocking_lists"
-        private const val INDEX_KEY = "imports"
+        private val INDEX_KEY = stringPreferencesKey("imports")
+
+        internal fun indexStore(context: Context): DataStore<Preferences> =
+            context.applicationContext.preferencesStore(
+                "content_blocking_lists",
+                setOf(INDEX_KEY.name),
+            )
+
         private const val MAX_NAME_LENGTH = 100
         internal const val MAX_INLINE_EDIT_BYTES = 128L * 1024
         private const val MAX_LISTS = 16
@@ -726,13 +726,14 @@ internal class FilterListStore(
         @Synchronized
         fun get(context: Context): FilterListStore {
             val app = context.applicationContext
-            val preferences =
-                app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val preferences = indexStore(app)
             val store = instance
             if (store != null && store.preferences === preferences) {
                 return store
             }
-            return FilterListStore(app).also { instance = it }
+            return FilterListStore(app, preferences = preferences).also {
+                instance = it
+            }
         }
     }
 }

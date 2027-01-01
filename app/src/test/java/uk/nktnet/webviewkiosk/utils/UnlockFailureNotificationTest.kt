@@ -1,7 +1,6 @@
 package uk.nktnet.webviewkiosk.utils
 
 import android.app.Activity
-import android.content.Context
 import android.os.Build
 import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +23,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.config.UserSettings
-import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
@@ -55,10 +53,6 @@ class UnlockFailureNotificationTest {
     @Before
     fun setUp() {
         val app = RuntimeEnvironment.getApplication()
-        app.getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         controller =
             Robolectric.buildActivity(UnlockActivity::class.java)
                 .create()

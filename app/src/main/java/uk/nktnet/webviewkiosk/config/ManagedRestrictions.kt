@@ -108,17 +108,9 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                         registered = true
                     }
                     if (!isReady) {
-                        // Also let SharedPreferences complete its initial load
-                        // off the lifecycle thread.
-                        for (name in
-                            listOf(
-                                UserSettingsKeys.PREFS_NAME,
-                                SystemSettings.PREFS_NAME,
-                            )) {
-                            val _ =
-                                app.getSharedPreferences(name, Context.MODE_PRIVATE)
-                                    .all
-                        }
+                        // Local settings and policy must both be ready before
+                        // callers can make decisions using synchronous getters.
+                        SettingsStores.get(app).load()
                     }
                     val manager =
                         checkNotNull(

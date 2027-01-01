@@ -216,8 +216,7 @@ fun FloatingToolbar(
                                 )
                             offsetX = clampedX
                             offsetY = clampedY
-                            systemSettings.menuOffsetX = offsetX
-                            systemSettings.menuOffsetY = offsetY
+                            systemSettings.setMenuOffset(offsetX, offsetY)
                         }
                     },
         ) {

@@ -229,6 +229,7 @@ object UnifiedPushManager {
         context: Context,
         message: PushMessage,
         instance: String,
+        systemSettingsForTargets: (Context) -> SystemSettings = ::SystemSettings,
     ) {
         val restrictions = ManagedRestrictions.get(context)
         // The distributor may deliver a message before Android notifies us
@@ -334,7 +335,7 @@ object UnifiedPushManager {
                     targetInstances: Set<String>?,
                     targetUsernames: Set<String>?,
                 ): Boolean {
-                    val systemSettings = SystemSettings(context)
+                    val systemSettings = systemSettingsForTargets(context)
                     var matches: Boolean
                     do {
                         // Local changes do not advance the managed revision.

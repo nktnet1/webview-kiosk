@@ -63,11 +63,6 @@ class ContentBlockingGateTest {
                 .setup()
                 .visible()
         val activity = controller.get()
-        activity
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         java.io.File(activity.filesDir, "content-blocking-lists").deleteRecursively()
         store = FilterListStore(activity)
         store.importFrom(

@@ -73,7 +73,8 @@ class R8RuntimeTest(unittest.TestCase):
                 # Comments may mention deleted APIs, but executable references must not.
                 source_lines = [line.split("//", 1)[0] for line in runner.splitlines()]
                 self.assertNotIn(missing_factory, "\n".join(source_lines))
-        self.assertIn("UserSettings(sandbox)", runner)
+        self.assertIn("UserSettings(targetContext, store = sandbox)", runner)
+        self.assertIn("UserSettings(targetContext, store = reloaded)", runner)
         self.assertIn("settings.importJson", runner)
         self.assertIn("settings.exportJson", runner)
         self.assertIn("EmptyCoroutineContext", runner)

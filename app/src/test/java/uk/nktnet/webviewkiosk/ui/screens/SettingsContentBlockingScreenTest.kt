@@ -76,11 +76,6 @@ class SettingsContentBlockingScreenTest {
         val context = RuntimeEnvironment.getApplication()
         UserSettings(context).settingsAuthRequirement =
             SettingsAuthRequirementOption.OFF
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         File(context.filesDir, "content-blocking-lists").deleteRecursively()
         store = FilterListStore(context)
         listOf("First", "Second", "Other").forEach { name ->
@@ -115,6 +110,7 @@ class SettingsContentBlockingScreenTest {
             MaterialTheme { SettingsContentBlockingScreen(navController) }
         }
         frames()
+        awaitCondition { hasText(message(R.string.ui_actions)) }
     }
 
     @After

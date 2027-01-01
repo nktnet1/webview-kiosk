@@ -1,12 +1,14 @@
 package uk.nktnet.webviewkiosk.config
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.edit
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -14,9 +16,6 @@ import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
 import uk.nktnet.webviewkiosk.data.history.HistoryRepository
 import uk.nktnet.webviewkiosk.data.mutualtls.MutualTlsAliasRepository
 import uk.nktnet.webviewkiosk.data.permissions.SitePermissionRepository
-import uk.nktnet.webviewkiosk.utils.booleanPref
-import uk.nktnet.webviewkiosk.utils.floatPref
-import uk.nktnet.webviewkiosk.utils.stringPrefOptional
 
 @Serializable
 data class HistoryEntry(
@@ -26,76 +25,75 @@ data class HistoryEntry(
 )
 
 class SystemSettings(val context: Context) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(
-            PREFS_NAME,
-            Context.MODE_PRIVATE,
-        )
+    private val store = SettingsStores.get(context).system
 
-    var menuOffsetX by floatPref(prefs = prefs, key = MENU_OFFSET_X, default = -1f)
-    var menuOffsetY by floatPref(prefs = prefs, key = MENU_OFFSET_Y, default = -1f)
+    var menuOffsetX: Float
+        get() = store.snapshot.valueOrNull(MENU_OFFSET_X) ?: -1f
+        set(value) = store.edit { it[MENU_OFFSET_X] = value }
+
+    var menuOffsetY: Float
+        get() = store.snapshot.valueOrNull(MENU_OFFSET_Y) ?: -1f
+        set(value) = store.edit { it[MENU_OFFSET_Y] = value }
+
+    fun setMenuOffset(x: Float, y: Float) {
+        store.edit {
+            it[MENU_OFFSET_X] = x
+            it[MENU_OFFSET_Y] = y
+        }
+    }
 
     internal val history by lazy { HistoryRepository.get(context) }
 
     val currentUrl
         get() = history.state.value.currentUrl
 
-    var isKioskControlPanelSticky by
-        booleanPref(
-            prefs = prefs,
-            key = IS_KIOSK_CONTROL_PANEL_STICKY,
-            default = false,
-        )
+    var isKioskControlPanelSticky: Boolean
+        get() = store.snapshot.valueOrNull(IS_KIOSK_CONTROL_PANEL_STICKY) ?: false
+        set(value) = store.edit { it[IS_KIOSK_CONTROL_PANEL_STICKY] = value }
 
-    var showLegacyLocalFileLinks by
-        booleanPref(
-            prefs = prefs,
-            key = SHOW_LEGACY_LOCAL_FILE_LINKS,
-            default = false,
-        )
+    var showLegacyLocalFileLinks: Boolean
+        get() = store.snapshot.valueOrNull(SHOW_LEGACY_LOCAL_FILE_LINKS) ?: false
+        set(value) = store.edit { it[SHOW_LEGACY_LOCAL_FILE_LINKS] = value }
 
     val appInstanceId: String
-        get() =
-            synchronized(appInstanceIdLock) {
-                var id = prefs.getString(APP_INSTANCE_ID, null)
-                if (id.isNullOrEmpty()) {
-                    id = UUID.randomUUID().toString()
-                    prefs.edit { putString(APP_INSTANCE_ID, id) }
-                }
-                id
-            }
+        get() = checkNotNull(store.snapshot[APP_INSTANCE_ID])
 
     internal val sitePermissions by lazy { SitePermissionRepository.get(context) }
 
     internal val mutualTlsAliases by lazy { MutualTlsAliasRepository.get(context) }
 
-    var intentUrl by stringPrefOptional(prefs = prefs, key = INTENT_URL)
+    var intentUrl: String
+        get() = store.snapshot.valueOrNull(INTENT_URL).orEmpty()
+        set(value) = store.edit { it[INTENT_URL] = value }
 
     var unifiedpushEndpoint: UnifiedPushEndpoint?
         get() {
-            val json = prefs.getString(UNIFIEDPUSH_ENDPOINT, null)
-            return json?.let {
-                try {
-                    Json.decodeFromString(UnifiedPushEndpoint.serializer(), it)
-                } catch (e: Exception) {
-                    Log.e(
-                        javaClass.simpleName,
-                        "Failed to decode unifiedpush endpoint",
-                        e,
-                    )
-                    prefs.edit {
-                        putString(UNIFIEDPUSH_ENDPOINT, null)
+            val json =
+                store.snapshot.valueOrNull(UNIFIEDPUSH_ENDPOINT) ?: return null
+            return try {
+                Json.decodeFromString(UnifiedPushEndpoint.serializer(), json)
+            } catch (e: IllegalArgumentException) {
+                Log.e(
+                    javaClass.simpleName,
+                    "Failed to decode unifiedpush endpoint",
+                    e,
+                )
+                store.edit {
+                    if (it.valueOrNull(UNIFIEDPUSH_ENDPOINT) == json) {
+                        it.remove(UNIFIEDPUSH_ENDPOINT)
                     }
-                    null
                 }
+                null
             }
         }
         set(value) {
-            val json = value?.let {
-                Json.encodeToString(UnifiedPushEndpoint.serializer(), it)
-            }
-            prefs.edit {
-                putString(UNIFIEDPUSH_ENDPOINT, json)
+            store.edit {
+                if (value == null) {
+                    it.remove(UNIFIEDPUSH_ENDPOINT)
+                } else {
+                    it[UNIFIEDPUSH_ENDPOINT] =
+                        Json.encodeToString(UnifiedPushEndpoint.serializer(), value)
+                }
             }
         }
 
@@ -103,17 +101,37 @@ class SystemSettings(val context: Context) {
     var urlBeingHandled by mutableStateOf("")
 
     companion object {
-        private val appInstanceIdLock = Any()
         internal const val PREFS_NAME = "system_settings"
-        private const val MENU_OFFSET_X = "menu_offset_x"
-        private const val MENU_OFFSET_Y = "menu_offset_y"
-        private const val IS_KIOSK_CONTROL_PANEL_STICKY =
-            "is_kiosk_control_panel_sticky"
-        private const val SHOW_LEGACY_LOCAL_FILE_LINKS =
-            "show_legacy_local_file_links"
-        private const val APP_INSTANCE_ID = "app_instance_id"
-        private const val INTENT_URL = "intent_url"
-        private const val UNIFIEDPUSH_ENDPOINT = "unifiedpush_endpoint"
+        private val MENU_OFFSET_X = floatPreferencesKey("menu_offset_x")
+        private val MENU_OFFSET_Y = floatPreferencesKey("menu_offset_y")
+        private val IS_KIOSK_CONTROL_PANEL_STICKY =
+            booleanPreferencesKey("is_kiosk_control_panel_sticky")
+        private val SHOW_LEGACY_LOCAL_FILE_LINKS =
+            booleanPreferencesKey("show_legacy_local_file_links")
+        private val APP_INSTANCE_ID = stringPreferencesKey("app_instance_id")
+        private val INTENT_URL = stringPreferencesKey("intent_url")
+        private val UNIFIEDPUSH_ENDPOINT =
+            stringPreferencesKey("unifiedpush_endpoint")
+
+        // Persist a new identity before MQTT or UnifiedPush can advertise it.
+        internal fun ensureInstanceId(values: MutablePreferences) {
+            if (values.valueOrNull(APP_INSTANCE_ID).isNullOrEmpty()) {
+                values[APP_INSTANCE_ID] = UUID.randomUUID().toString()
+            }
+        }
+
+        // Room imports history, site permissions and client certificate aliases
+        // separately from the same legacy file.
+        internal val legacyKeys =
+            setOf(
+                MENU_OFFSET_X.name,
+                MENU_OFFSET_Y.name,
+                IS_KIOSK_CONTROL_PANEL_STICKY.name,
+                SHOW_LEGACY_LOCAL_FILE_LINKS.name,
+                APP_INSTANCE_ID.name,
+                INTENT_URL.name,
+                UNIFIEDPUSH_ENDPOINT.name,
+            )
     }
 
     fun clearHistory() = history.clearAll()

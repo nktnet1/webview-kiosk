@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
 import androidx.core.net.toUri
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.lifecycle.lifecycleScope
 import com.hivemq.client.mqtt.MqttClientState
 import java.io.File
@@ -123,12 +124,8 @@ class ManagedRestrictionsTest {
                 assertFalse(UserSettings(app).exportJson().getBoolean(key))
             }
             settings.allowUniversalAccessFromFileURLs = false
-            val local =
-                app.getSharedPreferences(
-                    UserSettingsKeys.PREFS_NAME,
-                    Context.MODE_PRIVATE,
-                )
-            assertTrue(local.getBoolean(key, false))
+            val local = SettingsStores.get(app).user.snapshot
+            assertEquals(true, local[booleanPreferencesKey(key)])
             assertEquals(1, calls.get())
 
             var processed = false
@@ -1764,7 +1761,7 @@ class ManagedRestrictionsTest {
             .commit()
         val savedLocal = local.all
         val savedSystem = system.all
-        ManagedRestrictions.closeForTest(app)
+        runBlocking { app.prepareLegacyUpgrade() }
         BlockingRestrictionsShadow.onRead = {
             Bundle().apply {
                 putString(
@@ -1795,8 +1792,16 @@ class ManagedRestrictionsTest {
         BlockingRestrictionsShadow.onRead = { Bundle() }
         runBlocking { cold.refresh() }
         assertEquals("https://example.com/existing", user.homeUrl)
-        assertEquals(savedLocal, local.all)
-        assertEquals(savedSystem, system.all)
+        assertTrue(local.all.isEmpty())
+        assertTrue(system.all.isEmpty())
+        assertEquals(
+            savedLocal,
+            app.savedUserSettings().asMap().mapKeys { it.key.name },
+        )
+        assertEquals(
+            savedSystem,
+            SettingsStores.get(app).system.snapshot.asMap().mapKeys { it.key.name },
+        )
     }
 
     @Test

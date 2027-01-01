@@ -1,7 +1,6 @@
 package uk.nktnet.webviewkiosk.ui.components.auth
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -14,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -21,7 +21,6 @@ import androidx.navigation.NavController
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import uk.nktnet.webviewkiosk.R
-import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
@@ -54,9 +53,7 @@ fun RequireAuthWrapper(
                     SettingsAuthRequirementOption.REQUIRE,
             )
         }
-    // Reading SharedPreferences is not observable by Compose. Without a listener,
-    // changing Off to Require while Settings remains open can leave the bypass
-    // branch mounted until an unrelated recomposition or navigation occurs.
+    // Enabling protection while Settings is open must immediately gate the content.
     DisposableEffect(context, userSettings) {
         fun refreshRequirement() {
             val required =
@@ -68,28 +65,16 @@ fun RequireAuthWrapper(
             requiresAuth.value = required
         }
 
-        val prefs =
-            context.getSharedPreferences(
-                UserSettingsKeys.PREFS_NAME,
-                Context.MODE_PRIVATE,
+        val subscription =
+            userSettings.observeChanges(
+                stringPreferencesKey(
+                    UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT,
+                ),
+                ::refreshRequirement,
             )
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (
-                key == null ||
-                    key == UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT
-            ) {
-                refreshRequirement()
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        val restrictionBinding =
-            ManagedRestrictions.get(context).observeChanges(::refreshRequirement)
-        // Also close the gap between the first preference read and registration.
+        // Also close the gap between the first read and registration.
         refreshRequirement()
-        onDispose {
-            prefs.unregisterOnSharedPreferenceChangeListener(listener)
-            restrictionBinding.close()
-        }
+        onDispose { subscription.close() }
     }
     if (!requiresAuth.value) {
         content()

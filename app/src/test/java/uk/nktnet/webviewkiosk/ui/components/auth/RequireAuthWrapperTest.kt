@@ -108,11 +108,6 @@ class RequireAuthWrapperTest {
                 .setup()
                 .visible()
         activity = controller.get()
-        activity
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         val keyguard =
             activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         shadowOf(keyguard).setIsDeviceSecure(true)

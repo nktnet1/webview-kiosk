@@ -19,11 +19,6 @@ class ScriptletServiceTest {
     fun androidCompilationPublishesEntityRoutingUsingPackagedSuffixData() {
         val context = RuntimeEnvironment.getApplication()
         okhttp3.OkHttp.initialize(context)
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
         val store = FilterListStore(context)
         store.importFrom(
@@ -46,11 +41,6 @@ class ScriptletServiceTest {
     @Test
     fun publishesScriptletsOnlyAfterDeferredCompilationAndClearsThemWhenDisabled() {
         val context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
         val store = FilterListStore(context)
         val tasks = ArrayDeque<Runnable>()

@@ -1,9 +1,9 @@
 package uk.nktnet.webviewkiosk.blocking
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -17,7 +17,6 @@ import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.NetworkFilterEngine
 import uk.nktnet.webviewkiosk.adblock.RuleLoadStage
 import uk.nktnet.webviewkiosk.adblock.ScriptletInjection
-import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 
@@ -81,30 +80,18 @@ internal class ContentBlockingService(
 
     fun bindSettings(context: Context): AutoCloseable {
         check(settingsBinding == null) { "Settings are already bound" }
-        val application = context.applicationContext
-        val settings = UserSettings(application)
-        val preferences =
-            application.getSharedPreferences(
-                UserSettingsKeys.PREFS_NAME,
-                Context.MODE_PRIVATE,
-            )
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (
-                key == null ||
-                    key == UserSettingsKeys.WebContent.ENABLE_CONTENT_BLOCKING
+        val settings = UserSettings(context.applicationContext)
+        val subscription =
+            settings.observeChanges(
+                booleanPreferencesKey(
+                    UserSettingsKeys.WebContent.ENABLE_CONTENT_BLOCKING,
+                ),
             ) {
-                setEnabled(settings.enableContentBlocking)
-            }
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        val restrictionBinding =
-            ManagedRestrictions.get(application).observeChanges {
                 setEnabled(settings.enableContentBlocking)
             }
         setEnabled(settings.enableContentBlocking)
         val binding = AutoCloseable {
-            preferences.unregisterOnSharedPreferenceChangeListener(listener)
-            restrictionBinding.close()
+            subscription.close()
             settingsBinding = null
         }
         settingsBinding = binding

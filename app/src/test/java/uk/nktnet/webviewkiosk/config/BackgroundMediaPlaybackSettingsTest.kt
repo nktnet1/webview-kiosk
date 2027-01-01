@@ -26,11 +26,6 @@ class BackgroundMediaPlaybackSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager

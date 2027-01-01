@@ -23,11 +23,6 @@ class MqttHomeAssistantSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -56,11 +51,8 @@ class MqttHomeAssistantSettingsTest {
         settings.mqttHomeAssistantStatusTopic = "custom/ha-status"
         settings.mqttHomeAssistantDeviceName = "Kitchen \"tablet\""
         val exported = settings.exportJson()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        SettingsStores.get(context).user.edit { it.clear() }
+        assertFalse(settings.mqttHomeAssistantEnabled)
 
         assertTrue(UserSettings(context).importJson(exported.toString()))
 

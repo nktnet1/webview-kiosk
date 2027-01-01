@@ -27,11 +27,6 @@ class FilterListValidationTest {
     @Before
     fun setup() {
         val context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         directory = File(context.filesDir, "content-blocking-lists")
         directory.deleteRecursively()
         validated.clear()

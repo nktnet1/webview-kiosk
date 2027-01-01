@@ -29,11 +29,6 @@ class ContentBlockingServiceTest {
     @Before
     fun setup() {
         val context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
         store = FilterListStore(context, validator = {})
         engine = FakeEngine()

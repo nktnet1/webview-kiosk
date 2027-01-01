@@ -2,13 +2,10 @@ package uk.nktnet.webviewkiosk.r8
 
 import android.annotation.SuppressLint
 import android.app.Instrumentation
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
 import android.os.Bundle
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.core.content.edit
+import androidx.datastore.preferences.core.edit
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.util.ArrayList
@@ -27,6 +24,8 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.json.JSONTokener
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
+import uk.nktnet.webviewkiosk.config.SettingsStore
+import uk.nktnet.webviewkiosk.config.SettingsStores
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
@@ -127,20 +126,16 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
         return output.toString()
     }
 
-    private fun jsonSerialization() {
+    private fun jsonSerialization() = runBlocking {
         // Exercise the actual settings JSON import/export. The MQTT probes
         // also exercise production request decoding and event encoding.
-        val preferenceName = "r8-verify-json-probe"
-        val sandbox =
-            object : ContextWrapper(targetContext) {
-                override fun getSharedPreferences(
-                    name: String?,
-                    mode: Int,
-                ): SharedPreferences =
-                    targetContext.getSharedPreferences(preferenceName, mode)
-            }
+        val file =
+            SettingsStores.get(targetContext).preferences("r8-verify-json-probe")
+        file.edit { it.clear() }
+        val sandbox = SettingsStore(file, this)
+        sandbox.load()
         try {
-            val settings = UserSettings(sandbox)
+            val settings = UserSettings(targetContext, store = sandbox)
             val key = UserSettingsKeys.WebContent.HOME_URL
             val expectedUrl = "https://example.invalid/r8/json-roundtrip"
             val exported = JSONObject(settings.exportJson().toString())
@@ -148,7 +143,10 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
             check(settings.importJson(exported.toString())) {
                 "Settings JSON import failed"
             }
-            val restored = UserSettings(sandbox)
+            sandbox.awaitWrites()
+            val reloaded = SettingsStore(file, this)
+            reloaded.load()
+            val restored = UserSettings(targetContext, store = reloaded)
             check(
                 restored.homeUrl == expectedUrl &&
                     restored.exportJson().getString(key) == expectedUrl,
@@ -156,10 +154,8 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                 "Settings JSON import/export round-trip failed"
             }
         } finally {
-            // Keep test cleanup compatible with the app's minimum SDK.
-            targetContext
-                .getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
-                .edit { clear() }
+            sandbox.awaitWrites()
+            file.edit { it.clear() }
         }
     }
 
@@ -430,6 +426,9 @@ open class SmokeReleaseInstrumentation : Instrumentation() {
                         settings.mqttSubscribeRequestTopic = original.requestTopic
                         settings.mqttPublishEventTopic = original.eventTopic
                         settings.mqttPublishEventQos = original.eventQos
+                        runBlocking {
+                            SettingsStores.get(targetContext).user.awaitWrites()
+                        }
                     }
                     .exceptionOrNull()
                     ?.let(cleanupFailures::add)

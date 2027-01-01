@@ -6,6 +6,7 @@ import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
+import androidx.datastore.preferences.core.stringPreferencesKey
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,11 +31,6 @@ class SettingsAccessAuthSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -76,12 +72,7 @@ class SettingsAccessAuthSettingsTest {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
         assertEquals(
             "OFF",
-            context
-                .getSharedPreferences(
-                    UserSettingsKeys.PREFS_NAME,
-                    Context.MODE_PRIVATE,
-                )
-                .getString(key, null),
+            context.savedUserSettings()[stringPreferencesKey(key)],
         )
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -92,12 +83,7 @@ class SettingsAccessAuthSettingsTest {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
         assertEquals(
             "REQUIRE",
-            context
-                .getSharedPreferences(
-                    UserSettingsKeys.PREFS_NAME,
-                    Context.MODE_PRIVATE,
-                )
-                .getString(key, null),
+            context.savedUserSettings()[stringPreferencesKey(key)],
         )
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,

@@ -160,16 +160,6 @@ class MainActivityWebViewRefreshTest {
             .grantPermissions(
                 "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
             )
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         // Test navigation and WebView behaviour, not Robolectric's native Chromium
         // startup.
         // The real asynchronous completion/failure contract is tested separately.

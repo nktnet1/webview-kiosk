@@ -22,11 +22,6 @@ class WebViewRequestsTest {
     fun setup() {
         val context = RuntimeEnvironment.getApplication()
         okhttp3.OkHttp.initialize(context)
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         File(context.filesDir, "content-blocking-lists").deleteRecursively()
         val store = FilterListStore(context)
         store.importFrom(

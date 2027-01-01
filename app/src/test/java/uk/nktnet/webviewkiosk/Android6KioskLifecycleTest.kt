@@ -33,7 +33,6 @@ import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
-import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
@@ -57,14 +56,6 @@ class Android6KioskLifecycleTest {
     @Before
     fun setUp() {
         app = RuntimeEnvironment.getApplication()
-        app.getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        app.getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         settings =
             UserSettings(app).apply {
                 mqttEnabled = false

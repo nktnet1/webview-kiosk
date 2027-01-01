@@ -2,15 +2,20 @@ package uk.nktnet.webviewkiosk.config
 
 import android.app.KeyguardManager
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
 import android.util.Log
 import android.webkit.WebView
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.mqtt.MqttQosOption
@@ -39,21 +44,26 @@ import uk.nktnet.webviewkiosk.config.option.UnlockAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.option.WebViewInsetOption
 import uk.nktnet.webviewkiosk.config.option.WebviewControlActionOption
 import uk.nktnet.webviewkiosk.utils.GlobalVariableResolver
-import uk.nktnet.webviewkiosk.utils.booleanPref
-import uk.nktnet.webviewkiosk.utils.enumListPref
-import uk.nktnet.webviewkiosk.utils.intPref
-import uk.nktnet.webviewkiosk.utils.stringEnumPref
-import uk.nktnet.webviewkiosk.utils.stringPref as rawStringPref
-import uk.nktnet.webviewkiosk.utils.stringPrefOptional as rawStringPrefOptional
 import uk.nktnet.webviewkiosk.utils.webview.parseMutualTlsRules
 
-class UserSettings(
+class UserSettings
+private constructor(
     val context: Context,
-    private val resolveVariables: Boolean = true,
+    private val resolveVariables: Boolean,
+    private val store: SettingsStore,
+    private val draft: MutablePreferences? = null,
 ) {
-    // Only opted-in settings use the resolving delegate. Editors and
-    // transfers read the original templates through raw().
-    private val rawSettings by lazy { UserSettings(context, false) }
+    constructor(
+        context: Context,
+        resolveVariables: Boolean = true,
+    ) : this(context, resolveVariables, SettingsStores.get(context).user)
+
+    internal constructor(
+        context: Context,
+        store: SettingsStore,
+    ) : this(context, true, store)
+
+    private val rawSettings by lazy { UserSettings(context, false, store) }
 
     fun raw(): UserSettings =
         if (resolveVariables) {
@@ -63,191 +73,234 @@ class UserSettings(
         }
 
     private val variables by lazy { GlobalVariableResolver(context) }
-
-    private fun withGlobalVariables(
-        key: String,
-        delegate: ReadWriteProperty<Any?, String>,
-    ): ReadWriteProperty<Any?, String> {
-        if (!resolveVariables || !GlobalVariableSettings.supports(key)) {
-            return delegate
-        }
-        return object : ReadWriteProperty<Any?, String> {
-            override fun getValue(thisRef: Any?, property: KProperty<*>): String =
-                variables.replace(
-                    delegate.getValue(thisRef, property),
-                    trimResult = false,
-                )
-
-            override fun setValue(
-                thisRef: Any?,
-                property: KProperty<*>,
-                value: String,
-            ) = delegate.setValue(thisRef, property, value)
-        }
-    }
-
-    private fun stringPref(
-        getRestrictions: () -> Bundle?,
-        prefs: SharedPreferences,
-        key: String,
-        default: String,
-    ) = withGlobalVariables(key, rawStringPref(getRestrictions, prefs, key, default))
-
-    private fun stringPrefOptional(
-        getRestrictions: () -> Bundle?,
-        prefs: SharedPreferences,
-        key: String,
-    ) = withGlobalVariables(key, rawStringPrefOptional(getRestrictions, prefs, key))
-
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(
-            UserSettingsKeys.PREFS_NAME,
-            Context.MODE_PRIVATE,
-        )
-
     private val restrictions = ManagedRestrictions.get(context)
-    private val getRestrictions = restrictions::snapshot
 
     fun isRestricted(key: String): Boolean = restrictions.snapshot().containsKey(key)
 
+    internal fun observeChanges(
+        key: Preferences.Key<*>? = null,
+        listener: () -> Unit,
+    ): AutoCloseable {
+        val local = store.observe(key, listener)
+        if (key == null) {
+            return local
+        }
+        val managed = restrictions.observeChanges(listener)
+        return AutoCloseable {
+            local.close()
+            managed.close()
+        }
+    }
+
+    // The storage key fixes the on-disk type. Managed values always take
+    // precedence, including when the managed value is malformed.
+    private inline fun <reified S : Any, T> setting(
+        key: Preferences.Key<S>,
+        crossinline managed: (Bundle) -> S?,
+        crossinline decode: (S?) -> T,
+        crossinline encode: (T) -> S,
+    ) =
+        object : ReadWriteProperty<Any?, T> {
+            override fun getValue(thisRef: Any?, property: KProperty<*>): T {
+                val policy = restrictions.snapshot()
+                return decode(
+                    if (policy.containsKey(key.name)) {
+                        managed(policy)
+                    } else {
+                        (draft ?: store.snapshot).valueOrNull(key)
+                    },
+                )
+            }
+
+            override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+                if (isRestricted(key.name)) {
+                    return
+                }
+                val encoded = encode(value)
+                if (draft != null) {
+                    draft[key] = encoded
+                } else {
+                    store.edit { it[key] = encoded }
+                }
+            }
+        }
+
+    private fun stringSetting(name: String, default: String? = null) =
+        setting(
+            stringPreferencesKey(name),
+            managed = { it.getString(name) },
+            decode = {
+                val value =
+                    if (default != null && it.isNullOrBlank()) {
+                        default
+                    } else {
+                        it.orEmpty()
+                    }
+                if (resolveVariables && GlobalVariableSettings.supports(name)) {
+                    variables.replace(value, trimResult = false)
+                } else {
+                    value
+                }
+            },
+            encode = { it },
+        )
+
+    private fun booleanSetting(name: String, default: Boolean) =
+        setting(
+            booleanPreferencesKey(name),
+            managed = { it.getBoolean(name) },
+            decode = { it ?: default },
+            encode = { it },
+        )
+
+    private fun intSetting(name: String, default: Int, min: Int, max: Int) =
+        setting(
+            intPreferencesKey(name),
+            managed = { it.getInt(name) },
+            decode = { (it ?: default).coerceIn(min, max) },
+            encode = { it.coerceIn(min, max) },
+        )
+
+    private fun <T : Enum<T>> enumSetting(
+        name: String,
+        default: String,
+        fromString: (String?) -> T,
+    ) =
+        setting(
+            stringPreferencesKey(name),
+            managed = { it.getString(name) },
+            decode = { fromString(it ?: default) },
+            encode = { it.name },
+        )
+
+    private fun <T : Enum<T>> enumListSetting(
+        key: String,
+        default: List<T>,
+        itemFromString: (String?) -> T?,
+    ) =
+        setting(
+            stringPreferencesKey(key),
+            managed = {
+                it.getStringArray(key)?.let { names -> JSONArray(names).toString() }
+            },
+            decode = { value ->
+                if (value == null) {
+                    default
+                } else {
+                    try {
+                        val array = JSONArray(value)
+                        (0 until array.length())
+                            .mapNotNull { itemFromString(array.getString(it)) }
+                            .distinct()
+                    } catch (e: JSONException) {
+                        Log.e(Constants.APP_SCHEME, "Invalid setting for $key", e)
+                        default.distinct()
+                    }
+                }
+            },
+            encode = {
+                JSONArray(it.distinct().map { item -> item.name }).toString()
+            },
+        )
+
     // Web Content
     var homeUrl by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.WebContent.HOME_URL,
             Constants.WEBSITE_URL,
         )
     var websiteBlacklist by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.WebContent.WEBSITE_BLACKLIST,
         )
     var websiteWhitelist by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.WebContent.WEBSITE_WHITELIST,
         )
     var websiteBookmarks by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.WebContent.WEBSITE_BOOKMARKS,
         )
     var supportPdfRendering by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebContent.SUPPORT_PDF_RENDERING,
             false,
         )
     var allowLocalFiles by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebContent.ALLOW_LOCAL_FILES,
             true,
         )
     var enableContentBlocking by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebContent.ENABLE_CONTENT_BLOCKING,
             true,
         )
 
     // Web Browsing
     var allowRefresh by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_REFRESH,
             true,
         )
     var allowPullToRefresh by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_PULL_TO_REFRESH,
             true,
         )
     var allowBackwardsNavigation by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_BACKWARDS_NAVIGATION,
             true,
         )
     var allowGoHome by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_GO_HOME,
             true,
         )
     var clearHistoryOnHome by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.CLEAR_HISTORY_ON_HOME,
             false,
         )
     var replaceHistoryUrlOnRedirect by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.REPLACE_HISTORY_URL_ON_REDIRECT,
             true,
         )
     var allowHistoryAccess by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_HISTORY_ACCESS,
             true,
         )
     var allowBookmarkAccess by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_BOOKMARK_ACCESS,
             true,
         )
     var allowOtherUrlSchemes by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_OTHER_URL_SCHEMES,
             false,
         )
     var allowDefaultLongPress by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_DEFAULT_LONG_PRESS,
             true,
         )
     var allowLinkLongPressContextMenu by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebBrowsing.ALLOW_LINK_LONG_PRESS_CONTEXT_MENU,
             true,
         )
     var overrideUrlLoadingBlockAction by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebBrowsing.OVERRIDE_URL_LOADING_BLOCK_ACTION,
             OverrideUrlLoadingBlockActionOption.SHOW_BLOCK_PAGE.name,
             fromString = OverrideUrlLoadingBlockActionOption::fromString,
         )
     var addressBarActions by
-        enumListPref(
-            getRestrictions,
-            prefs = prefs,
+        enumListSetting(
             key = UserSettingsKeys.WebBrowsing.ADDRESS_BAR_ACTIONS,
             default = WebviewControlActionOption.getDefaultAddressBarOptions(),
             itemFromString = {
@@ -256,26 +309,20 @@ class UserSettings(
             },
         )
     var kioskControlPanelRegion by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_REGION,
             KioskControlPanelRegionOption.TOP_LEFT.name,
             fromString = KioskControlPanelRegionOption::fromString,
         )
     var kioskControlPanelRequiredTaps by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_TAPS,
             Constants.DEFAULT_KIOSK_CONTROL_PANEL_TAPS,
             min = Constants.MIN_KIOSK_CONTROL_PANEL_TAPS,
             max = Constants.MAX_KIOSK_CONTROL_PANEL_TAPS,
         )
     var kioskControlPanelActions by
-        enumListPref(
-            getRestrictions,
-            prefs = prefs,
+        enumListSetting(
             key = UserSettingsKeys.WebBrowsing.KIOSK_CONTROL_PANEL_ACTIONS,
             default =
                 WebviewControlActionOption.getDefaultKioskControlPanelOptions(),
@@ -285,16 +332,12 @@ class UserSettings(
             },
         )
     var searchProviderUrl by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.WebBrowsing.SEARCH_PROVIDER_URL,
             Constants.DEFAULT_SEARCH_PROVIDER_URL,
         )
     var searchSuggestionEngine by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebBrowsing.SEARCH_SUGGESTION_ENGINE,
             SearchSuggestionEngineOption.NONE.name,
             fromString = SearchSuggestionEngineOption::fromString,
@@ -302,145 +345,105 @@ class UserSettings(
 
     // Web Engine
     var enableJavaScript by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ENABLE_JAVASCRIPT,
             true,
         )
     var enableDomStorage by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ENABLE_DOM_STORAGE,
             true,
         )
     var acceptCookies by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ACCEPT_COOKIES,
             true,
         )
     var acceptThirdPartyCookies by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ACCEPT_THIRD_PARTY_COOKIES,
             false,
         )
     var cacheMode by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebEngine.CACHE_MODE,
             CacheModeOption.DEFAULT.name,
             fromString = CacheModeOption::fromString,
         )
     var layoutAlgorithm by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebEngine.LAYOUT_ALGORITHM,
             LayoutAlgorithmOption.NORMAL.name,
             fromString = LayoutAlgorithmOption::fromString,
         )
     var userAgent by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.WebEngine.USER_AGENT,
         )
     var useWideViewport by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.USE_WIDE_VIEWPORT,
             true,
         )
     var loadWithOverviewMode by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.LOAD_WITH_OVERVIEW_MODE,
             true,
         )
     var supportZoom by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.SUPPORT_ZOOM,
             true,
         )
     var builtInZoomControls by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.BUILT_IN_ZOOM_CONTROLS,
             true,
         )
     var displayZoomControls by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.DISPLAY_ZOOM_CONTROLS,
             false,
         )
     var initialScale by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.WebEngine.INITIAL_SCALE,
             0,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var allowFileAccessFromFileURLs by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ALLOW_FILE_ACCESS_FROM_FILE_URLS,
             false,
         )
     var allowUniversalAccessFromFileURLs by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ALLOW_UNIVERSAL_ACCESS_FROM_FILE_URLS,
             false,
         )
     var allowFilePicker by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ALLOW_FILE_PICKER,
             false,
         )
     var allowFileDownload by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.ALLOW_FILE_DOWNLOAD,
             false,
         )
     var mediaPlaybackRequiresUserGesture by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.MEDIA_PLAYBACK_REQUIRES_USER_GESTURE,
             true,
         )
     var backgroundMediaPlayback by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.BACKGROUND_MEDIA_PLAYBACK,
             false,
         )
     private var mutualTlsPref by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.WebEngine.MUTUAL_TLS,
         )
     var mutualTls: String
@@ -456,90 +459,68 @@ class UserSettings(
         }
 
     var sslErrorMode by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebEngine.SSL_ERROR_MODE,
             SslErrorModeOption.BLOCK.name,
             fromString = SslErrorModeOption::fromString,
         )
     var mixedContentMode by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebEngine.MIXED_CONTENT_MODE,
             MixedContentModeOption.NEVER_ALLOW.name,
             fromString = MixedContentModeOption::fromString,
         )
     var overScrollMode by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebEngine.OVER_SCROLL_MODE,
             OverScrollModeOption.IF_CONTENT_SCROLLS.name,
             fromString = OverScrollModeOption::fromString,
         )
     var requestFocusOnPageStart by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebEngine.REQUEST_FOCUS_ON_PAGE_START,
             true,
         )
 
     // Web Lifecycle
     var lockOnLaunch by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH,
             false,
         )
     var resetOnLaunch by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebLifecycle.RESET_ON_LAUNCH,
             false,
         )
     var resetOnInactivitySeconds by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.WebLifecycle.RESET_ON_INACTIVITY_SECONDS,
             0,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var resetActions by
-        enumListPref(
-            getRestrictions,
-            prefs = prefs,
+        enumListSetting(
             key = UserSettingsKeys.WebLifecycle.RESET_ACTIONS,
             default = ResetActionOption.defaults(),
             itemFromString = ResetActionOption::fromString,
         )
     var dimScreenOnInactivitySeconds by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.WebLifecycle.DIM_SCREEN_ON_INACTIVITY_SECONDS,
             0,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var refreshOnNetworkAvailable by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.WebLifecycle.REFRESH_ON_NETWORK_AVAILABLE,
             RefreshOnNetworkAvailableOption.ON_PAGE_ERROR.name,
             fromString = RefreshOnNetworkAvailableOption::fromString,
         )
     var refreshOnLoadingErrorIntervalSeconds by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.WebLifecycle.REFRESH_ON_LOADING_ERROR_INTERVAL_SECONDS,
             0,
             min = 0,
@@ -547,635 +528,465 @@ class UserSettings(
         )
 
     var refreshOnScreenWake by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.WebLifecycle.REFRESH_ON_SCREEN_WAKE,
             false,
         )
 
     // Appearance
     var theme by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Appearance.THEME,
             ThemeOption.SYSTEM.name,
             fromString = ThemeOption::fromString,
         )
     var floatingToolbarMode by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Appearance.FLOATING_TOOLBAR_MODE,
             FloatingToolbarModeOption.HIDDEN_WHEN_LOCKED.name,
             fromString = FloatingToolbarModeOption::fromString,
         )
     var webViewInset by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Appearance.WEBVIEW_INSET,
             WebViewInsetOption.SYSTEM_BARS.name,
             fromString = WebViewInsetOption::fromString,
         )
     var immersiveMode by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Appearance.IMMERSIVE_MODE,
             ImmersiveModeOption.ONLY_WHEN_LOCKED.name,
             fromString = ImmersiveModeOption::fromString,
         )
     var blockedMessage by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Appearance.BLOCKED_MESSAGE,
             "This site is blocked by ${context.getString(R.string.app_name)}.",
         )
     var customBlockPageHtml by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Appearance.CUSTOM_BLOCK_PAGE_HTML,
         )
     var addressBarMode by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Appearance.ADDRESS_BAR_MODE,
             AddressBarModeOption.HIDDEN_WHEN_LOCKED.name,
             fromString = AddressBarModeOption::fromString,
         )
     var addressBarSize by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Appearance.ADDRESS_BAR_SIZE,
             AddressBarSizeOption.MEDIUM.name,
             fromString = AddressBarSizeOption::fromString,
         )
     var addressBarPosition by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Appearance.ADDRESS_BAR_POSITION,
             AddressBarPositionOption.TOP.name,
             fromString = AddressBarPositionOption::fromString,
         )
     var showLoadingProgressBar by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Appearance.SHOW_LOADING_PROGRESS_BAR,
             true,
         )
 
     // Device
     var keepScreenOn by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.KEEP_SCREEN_ON,
             false,
         )
     var rotation by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Device.DEVICE_ROTATION,
             DeviceRotationOption.AUTO.name,
             fromString = DeviceRotationOption::fromString,
         )
     var brightness by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Device.BRIGHTNESS,
             -1,
             min = -1,
             max = 100,
         )
     var allowCamera by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.ALLOW_CAMERA,
             false,
         )
     var allowMicrophone by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.ALLOW_MICROPHONE,
             false,
         )
     var allowNfc by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.ALLOW_NFC,
             false,
         )
     var allowLocation by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.ALLOW_LOCATION,
             false,
         )
     var useDirectGps by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.USE_DIRECT_GPS,
             false,
         )
     var allowNotifications by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.ALLOW_NOTIFICATIONS,
             false,
         )
     var backButtonHoldAction by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Device.BACK_BUTTON_HOLD_ACTION,
             BackButtonHoldActionOption.OPEN_KIOSK_CONTROL_PANEL.name,
             fromString = BackButtonHoldActionOption::fromString,
         )
     var customUnlockShortcut by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Device.CUSTOM_UNLOCK_SHORTCUT,
         )
     var customAuthPassword by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD,
         )
     var unlockAuthRequirement by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Device.UNLOCK_AUTH_REQUIREMENT,
             UnlockAuthRequirementOption.DEFAULT.name,
             fromString = UnlockAuthRequirementOption::fromString,
         )
     var settingsAuthRequirement by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT,
             SettingsAuthRequirementOption.REQUIRE.name,
             fromString = SettingsAuthRequirementOption::fromString,
         )
     var blockScreenCapture by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.BLOCK_SCREEN_CAPTURE,
             false,
         )
     var blockVolumeKeys by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.BLOCK_VOLUME_KEYS,
             false,
         )
 
     var lockTaskFeatureHome by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.LockTaskFeature.HOME,
             false,
         )
     var lockTaskFeatureOverview by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.LockTaskFeature.OVERVIEW,
             false,
         )
     var lockTaskFeatureGlobalActions by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.LockTaskFeature.GLOBAL_ACTIONS,
             false,
         )
     var lockTaskFeatureNotifications by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.LockTaskFeature.NOTIFICATIONS,
             false,
         )
     var lockTaskFeatureSystemInfo by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.LockTaskFeature.SYSTEM_INFO,
             false,
         )
     var lockTaskFeatureKeyguard by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.LockTaskFeature.KEYGUARD,
             false,
         )
     var lockTaskFeatureBlockActivityStartInTask by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.LockTaskFeature
                 .BLOCK_ACTIVITY_START_IN_TASK,
             true,
         )
     var dhizukuRequestPermissionOnLaunch by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Device.Owner.Dhizuku.REQUEST_PERMISSION_ON_LAUNCH,
             true,
         )
 
     // JS Scripts
     var applyAppTheme by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.JsScripts.APPLY_APP_THEME,
             true,
         )
     var applyDesktopViewportWidth by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.JsScripts.APPLY_DESKTOP_VIEWPORT_WIDTH,
             0,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var enableBatteryApi by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.JsScripts.ENABLE_BATTERY_API,
             false,
         )
     var enableBrightnessApi by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.JsScripts.ENABLE_BRIGHTNESS_API,
             false,
         )
     var enableVibrationApi by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.JsScripts.ENABLE_VIBRATION_API,
             false,
         )
     var enableDarkReader by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.JsScripts.ENABLE_DARK_READER,
             false,
         )
     var enableErudaConsole by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.JsScripts.ENABLE_ERUDA_CONSOLE,
             false,
         )
     var customScriptOnPageStart by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.JsScripts.CUSTOM_SCRIPT_ON_PAGE_START,
         )
     var customScriptOnPageFinish by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.JsScripts.CUSTOM_SCRIPT_ON_PAGE_FINISH,
         )
 
     // MQTT
     var mqttEnabled by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.ENABLED,
             false,
         )
     var mqttUseForegroundService by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.USE_FOREGROUND_SERVICE,
             false,
         )
     var mqttHomeAssistantEnabled by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.HomeAssistant.ENABLED,
             false,
         )
     var mqttHomeAssistantDiscoveryPrefix by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.HomeAssistant.DISCOVERY_PREFIX,
             "homeassistant",
         )
     var mqttHomeAssistantDeviceName by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.HomeAssistant.DEVICE_NAME,
         )
     var mqttHomeAssistantStatusTopic by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.HomeAssistant.STATUS_TOPIC,
             "homeassistant/status",
         )
     var mqttServerHost by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Connection.SERVER_HOST,
             "127.0.0.1",
         )
     var mqttServerPort by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Connection.SERVER_PORT,
             1883,
             min = 1,
             max = 65535,
         )
     var mqttClientId by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Connection.CLIENT_ID,
         )
     var mqttUseTls by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Connection.USE_TLS,
             false,
         )
     var mqttUsername by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Connection.USERNAME,
         )
     var mqttPassword by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Connection.PASSWORD,
         )
     var mqttCleanStart by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Connection.CLEAN_START,
             true,
         )
     var mqttKeepAlive by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Connection.KEEP_ALIVE,
             60,
             min = 0,
             max = 65535,
         )
     var mqttConnectTimeout by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Connection.CONNECT_TIMEOUT,
             30,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var mqttSocketConnectTimeout by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Connection.SOCKET_CONNECT_TIMEOUT,
             5,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var mqttAutomaticReconnect by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Connection.AUTOMATIC_RECONNECT,
             true,
         )
     var mqttSessionExpiryInterval by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Connection.SESSION_EXPIRY_INTERVAL,
             0,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var mqttUseWebSocket by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Connection.USE_WEBSOCKET,
             false,
         )
     var mqttWebSocketServerPath by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Connection.WEBSOCKET_SERVER_PATH,
             "/mqtt",
         )
 
     var mqttPublishEventTopic by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Topics.Publish.Event.TOPIC,
             $$"wk/event/${$${MqttVariableName.EVENT_TYPE.name}}",
         )
     var mqttPublishEventQos by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Publish.Event.QOS,
             MqttQosOption.AT_MOST_ONCE.name,
             fromString = MqttQosOption::fromString,
         )
     var mqttPublishEventRetain by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Topics.Publish.Event.RETAIN,
             false,
         )
     var mqttPublishResponseTopic by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Topics.Publish.Response.TOPIC,
             $$"wk/response/${$${MqttVariableName.RESPONSE_TYPE.name}}",
         )
     var mqttPublishResponseQos by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Publish.Response.QOS,
             MqttQosOption.AT_MOST_ONCE.name,
             fromString = MqttQosOption::fromString,
         )
     var mqttPublishResponseRetain by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Topics.Publish.Response.RETAIN,
             false,
         )
     var mqttSubscribeCommandTopic by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Command.TOPIC,
             "wk/command",
         )
     var mqttSubscribeCommandQos by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Command.QOS,
             MqttQosOption.AT_MOST_ONCE.name,
             fromString = MqttQosOption::fromString,
         )
     var mqttSubscribeCommandRetainHandling by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Command.RETAIN_HANDLING,
             MqttRetainHandlingOption.DO_NOT_SEND.name,
             fromString = MqttRetainHandlingOption::fromString,
         )
     var mqttSubscribeCommandRetainAsPublished by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Command.RETAIN_AS_PUBLISHED,
             false,
         )
     var mqttSubscribeSettingsTopic by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Settings.TOPIC,
             "wk/settings",
         )
     var mqttSubscribeSettingsQos by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Settings.QOS,
             MqttQosOption.AT_MOST_ONCE.name,
             fromString = MqttQosOption::fromString,
         )
     var mqttSubscribeSettingsRetainHandling by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Settings.RETAIN_HANDLING,
             MqttRetainHandlingOption.DO_NOT_SEND.name,
             fromString = MqttRetainHandlingOption::fromString,
         )
 
     var mqttSubscribeSettingsRetainAsPublished by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Settings.RETAIN_AS_PUBLISHED,
             false,
         )
     var mqttSubscribeRequestTopic by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Request.TOPIC,
             "wk/request",
         )
     var mqttSubscribeRequestQos by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Request.QOS,
             MqttQosOption.AT_MOST_ONCE.name,
             fromString = MqttQosOption::fromString,
         )
     var mqttSubscribeRequestRetainHandling by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Request.RETAIN_HANDLING,
             MqttRetainHandlingOption.DO_NOT_SEND.name,
             fromString = MqttRetainHandlingOption::fromString,
         )
     var mqttSubscribeRequestRetainAsPublished by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Topics.Subscribe.Request.RETAIN_AS_PUBLISHED,
             false,
         )
 
     var mqttWillTopic by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Will.TOPIC,
             "wk/will",
         )
     var mqttWillQos by
-        stringEnumPref(
-            getRestrictions,
-            prefs,
+        enumSetting(
             UserSettingsKeys.Mqtt.Will.QOS,
             MqttQosOption.AT_MOST_ONCE.name,
             fromString = MqttQosOption::fromString,
         )
     var mqttWillPayload by
-        stringPref(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.Mqtt.Will.PAYLOAD,
             $$"""
             {
@@ -1187,142 +998,106 @@ class UserSettings(
                 .trimIndent(),
         )
     var mqttWillRetain by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Will.RETAIN,
             false,
         )
     var mqttWillMessageExpiryInterval by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Will.MESSAGE_EXPIRY_INTERVAL,
             0,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var mqttWillDelayInterval by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Will.DELAY_INTERVAL,
             0,
             min = 0,
             max = Constants.MAX_INT_SETTING,
         )
     var mqttRestrictionsReceiveMaximum by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Restrictions.RECEIVE_MAXIMUM,
             65_535,
             min = 0,
             max = 65_535,
         )
     var mqttRestrictionsSendMaximum by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Restrictions.SEND_MAXIMUM,
             65_535,
             min = 0,
             max = 65_535,
         )
     var mqttRestrictionsMaximumPacketSize by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Restrictions.MAXIMUM_PACKET_SIZE,
             268_435_460,
             min = 0,
             max = 268_435_460,
         )
     var mqttRestrictionsSendMaximumPacketSize by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Restrictions.SEND_MAXIMUM_PACKET_SIZE,
             268_435_460,
             min = 0,
             max = 268_435_460,
         )
     var mqttRestrictionsTopicAliasMaximum by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Restrictions.TOPIC_ALIAS_MAXIMUM,
             0,
             min = 0,
             max = 65_535,
         )
     var mqttRestrictionsSendTopicAliasMaximum by
-        intPref(
-            getRestrictions,
-            prefs,
+        intSetting(
             UserSettingsKeys.Mqtt.Restrictions.SEND_TOPIC_ALIAS_MAXIMUM,
             16,
             min = 0,
             max = 65_535,
         )
     var mqttRestrictionsRequestProblemInformation by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Restrictions.REQUEST_PROBLEM_INFORMATION,
             true,
         )
     var mqttRestrictionsRequestResponseInformation by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.Mqtt.Restrictions.REQUEST_RESPONSE_INFORMATION,
             false,
         )
 
     // UnifiedPush
     var unifiedPushEnabled by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.UnifiedPush.ENABLED,
             false,
         )
     var unifiedPushDistributor by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.UnifiedPush.DISTRIBUTOR,
         )
     var unifiedPushInstance by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.UnifiedPush.INSTANCE,
         )
     var unifiedPushMessageForDistributor by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.UnifiedPush.MESSAGE_FOR_DISTRIBUTOR,
         )
     var unifiedPushVapidPublicKey by
-        stringPrefOptional(
-            getRestrictions,
-            prefs,
+        stringSetting(
             UserSettingsKeys.UnifiedPush.VAPID_PUBLIC_KEY,
         )
     var unifiedPushProcessUnencryptedMessages by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.UnifiedPush.PROCESS_UNENCRYPTED_MESSAGES,
             false,
         )
     var unifiedPushStoreEndpointCredentials by
-        booleanPref(
-            getRestrictions,
-            prefs,
+        booleanSetting(
             UserSettingsKeys.UnifiedPush.STORE_ENDPOINT_CREDENTIALS,
             true,
         )
@@ -1895,12 +1670,31 @@ class UserSettings(
     }
 
     fun importJson(jsonStr: String): Boolean {
-        if (resolveVariables) {
-            return raw().importJson(jsonStr)
-        }
         return try {
             val json = JSONObject(jsonStr)
+            val previous = mutualTls
+            store.edit { applyImport(json, it) }
+            if (mutualTls != previous) {
+                refreshMutualTlsState()
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(javaClass.simpleName, "Failed to import JSON", e)
+            false
+        }
+    }
 
+    // Parse into a single draft. Observers never see a partially imported
+    // configuration and templates remain unexpanded during the round trip.
+    private fun applyImport(json: JSONObject, values: MutablePreferences) {
+        with(
+            UserSettings(
+                context,
+                resolveVariables = false,
+                store = store,
+                draft = values,
+            ),
+        ) {
             homeUrl = json.optString(UserSettingsKeys.WebContent.HOME_URL, homeUrl)
             websiteBlacklist =
                 json.optString(
@@ -2127,7 +1921,7 @@ class UserSettings(
                     UserSettingsKeys.WebEngine.BACKGROUND_MEDIA_PLAYBACK,
                     backgroundMediaPlayback,
                 )
-            mutualTls =
+            mutualTlsPref =
                 json.optString(UserSettingsKeys.WebEngine.MUTUAL_TLS, mutualTls)
             sslErrorMode =
                 SslErrorModeOption.fromString(
@@ -2733,10 +2527,6 @@ class UserSettings(
                     UserSettingsKeys.UnifiedPush.STORE_ENDPOINT_CREDENTIALS,
                     unifiedPushStoreEndpointCredentials,
                 )
-            true
-        } catch (e: Exception) {
-            Log.e(javaClass.simpleName, "Failed to import JSON", e)
-            false
         }
     }
 

@@ -3,7 +3,6 @@ package uk.nktnet.webviewkiosk.managers
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.Build
 import com.hivemq.client.mqtt.datatypes.MqttQos
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
@@ -36,7 +35,6 @@ import kotlinx.serialization.json.put
 import uk.nktnet.webviewkiosk.BuildConfig
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
-import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantDiscovery
 import uk.nktnet.webviewkiosk.config.mqtt.HomeAssistantSetting
 import uk.nktnet.webviewkiosk.config.mqtt.MqttConfig
@@ -101,25 +99,8 @@ internal class HomeAssistantMqttSession(
     private val settingsCatalog by lazy { HomeAssistantSetting.load(context) }
     private val restrictions = ManagedRestrictions.get(context)
     private val userSettings = UserSettings(context)
-    private val userPrefs =
-        context.getSharedPreferences(
-            UserSettingsKeys.PREFS_NAME,
-            Context.MODE_PRIVATE,
-        )
+    private var settingsBinding: AutoCloseable? = null
     private var settingsUpdate: Job? = null
-    private val settingsListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            // Importing a settings message may change many preferences together.
-            if (settingsUpdate?.isActive != true && active()) {
-                settingsUpdate =
-                    scope.launch(Dispatchers.Main) {
-                        delay(100.milliseconds)
-                        if (verifyPublication()) {
-                            refreshSettings()
-                        }
-                    }
-            }
-        }
     private var status: WebviewKioskStatus? = null
     // Keep events, polls and status responses in order while a history read
     // suspends.
@@ -152,7 +133,18 @@ internal class HomeAssistantMqttSession(
         if (discovery == null) {
             return
         }
-        userPrefs.registerOnSharedPreferenceChangeListener(settingsListener)
+        settingsBinding = userSettings.observeChanges {
+            // Importing a settings message may change many preferences together.
+            if (settingsUpdate?.isActive != true && active()) {
+                settingsUpdate =
+                    scope.launch(Dispatchers.Main) {
+                        delay(100.milliseconds)
+                        if (verifyPublication()) {
+                            refreshSettings()
+                        }
+                    }
+            }
+        }
         announcements.trySend(Unit)
         polling =
             scope.launch(Dispatchers.Main) {
@@ -494,7 +486,8 @@ internal class HomeAssistantMqttSession(
         announcements.close()
         discoveryJob?.cancel()
         discoveryJob = null
-        userPrefs.unregisterOnSharedPreferenceChangeListener(settingsListener)
+        settingsBinding?.close()
+        settingsBinding = null
         settingsUpdate?.cancel()
         settingsUpdate = null
         polling?.cancel()

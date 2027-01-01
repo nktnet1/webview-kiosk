@@ -70,6 +70,7 @@ import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
+import uk.nktnet.webviewkiosk.config.SettingsStores
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -332,11 +333,19 @@ open class MainActivity : AppCompatActivity() {
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             CircularProgressIndicator()
+                            val loadFailed by
+                                SettingsStores.get(applicationContext)
+                                    .loadFailed
+                                    .collectAsState()
                             Text(
-                                stringResource(
-                                    R.string.ui_loading_value,
-                                    stringResource(R.string.ui_settings),
-                                ),
+                                if (loadFailed) {
+                                    stringResource(R.string.ui_settings_load_failed)
+                                } else {
+                                    stringResource(
+                                        R.string.ui_loading_value,
+                                        stringResource(R.string.ui_settings),
+                                    )
+                                },
                             )
                         }
                     }

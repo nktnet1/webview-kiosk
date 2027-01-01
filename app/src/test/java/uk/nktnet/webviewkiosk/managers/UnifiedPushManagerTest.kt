@@ -2,9 +2,7 @@ package uk.nktnet.webviewkiosk.managers
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.RestrictionsManager
-import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
@@ -97,16 +95,6 @@ class UnifiedPushManagerTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         settings = SystemSettings(context)
         userSettings = UserSettings(context)
         userSettings.unifiedPushEnabled = true
@@ -410,15 +398,14 @@ class UnifiedPushManagerTest {
         val store = ManagedRestrictions.get(context)
         val refreshing = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
-        val checkingContext =
-            object : ContextWrapper(context) {
-                override fun getSharedPreferences(
-                    name: String,
-                    mode: Int,
-                ): SharedPreferences {
-                    if (
-                        name == SystemSettings.PREFS_NAME && !refreshing.isCompleted
-                    ) {
+        try {
+            val delivery = launch {
+                UnifiedPushManager.handleMessage(
+                    context,
+                    PushMessage(payload.toByteArray(), decrypted = true),
+                    currentInstance,
+                ) {
+                    if (!refreshing.isCompleted) {
                         BlockingRestrictionsShadow.onRead = {
                             check(release.await(10, TimeUnit.SECONDS))
                             configuration
@@ -426,16 +413,8 @@ class UnifiedPushManagerTest {
                         store.requestRefresh()
                         refreshing.complete(Unit)
                     }
-                    return super.getSharedPreferences(name, mode)
+                    SystemSettings(it)
                 }
-            }
-        try {
-            val delivery = launch {
-                UnifiedPushManager.handleMessage(
-                    checkingContext,
-                    PushMessage(payload.toByteArray(), decrypted = true),
-                    currentInstance,
-                )
             }
             withTimeout(5.seconds) { refreshing.await() }
             assertFalse(store.isCurrent)

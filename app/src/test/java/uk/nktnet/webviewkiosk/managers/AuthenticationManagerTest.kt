@@ -29,7 +29,6 @@ import org.robolectric.shadows.ShadowKeyguardManager
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
-import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager.AuthenticationResult
 import uk.nktnet.webviewkiosk.states.WaitingForUnlockStateSingleton
 
@@ -55,11 +54,6 @@ class AuthenticationManagerTest {
         activityController =
             Robolectric.buildActivity(AuthTestActivity::class.java).setup()
         activity = activityController.get()
-        activity
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         keyguardManager =
             activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         shadowOf(keyguardManager).setIsDeviceSecure(true)

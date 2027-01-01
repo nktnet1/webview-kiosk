@@ -1,12 +1,17 @@
 package uk.nktnet.webviewkiosk.blocking
 
-import android.content.Context
 import android.content.ContextWrapper
-import android.content.SharedPreferences
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -54,11 +59,6 @@ class FilterListStoreTest {
     @Before
     fun setup() {
         val context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
         store = FilterListStore(context, validator = {})
     }
@@ -78,53 +78,27 @@ class FilterListStoreTest {
         )
     }
 
+    private fun savedIndex() = runBlocking {
+        FilterListStore.indexStore(RuntimeEnvironment.getApplication())
+            .data
+            .first()[stringPreferencesKey("imports")]
+    }
+
     @Test
-    fun failedPreferenceCommitRestoresTheSavedIndexAndRules() {
+    fun failedDataStoreWriteKeepsTheSavedIndexAndRestoresTheRules() {
         val context = RuntimeEnvironment.getApplication()
-        val prefs =
-            context.getSharedPreferences(
-                "content_blocking_lists",
-                Context.MODE_PRIVATE,
-            )
         val source = "https://example.org/original.txt"
         val original =
             store.importFrom("Original", "||old.example^".byteInputStream(), source)
-        val originalIndex = prefs.getString("imports", null)
-        var failNextCommit = true
-        val failingPrefs =
-            object : SharedPreferences by prefs {
-                override fun edit(): SharedPreferences.Editor {
-                    val editor = prefs.edit()
-                    return object : SharedPreferences.Editor by editor {
-                        override fun putString(
-                            key: String?,
-                            value: String?,
-                        ): SharedPreferences.Editor {
-                            editor.putString(key, value)
-                            return this
-                        }
-
-                        override fun commit(): Boolean {
-                            val committed = editor.commit()
-                            if (failNextCommit) {
-                                failNextCommit = false
-                                return false
-                            }
-                            return committed
-                        }
-                    }
-                }
+        val originalIndex = savedIndex()
+        val failing =
+            object : DataStore<Preferences> by FilterListStore.indexStore(context) {
+                override suspend fun updateData(
+                    transform: suspend (t: Preferences) -> Preferences,
+                ): Preferences = throw IOException("Failed to write index")
             }
-        val failingContext =
-            object : ContextWrapper(context) {
-                override fun getApplicationContext(): Context = this
-
-                override fun getSharedPreferences(
-                    name: String?,
-                    mode: Int,
-                ): SharedPreferences = failingPrefs
-            }
-        val updating = FilterListStore(failingContext, validator = {})
+        val updating =
+            FilterListStore(context, validator = {}, preferences = failing)
 
         assertThrows(IOException::class.java) {
             updating.updateUrl(
@@ -136,7 +110,7 @@ class FilterListStoreTest {
             )
         }
 
-        assertEquals(originalIndex, prefs.getString("imports", null))
+        assertEquals(originalIndex, savedIndex())
         assertEquals(listOf(original), updating.list())
         assertEquals(listOf("||old.example^"), updating.enabledTexts())
     }
@@ -250,23 +224,47 @@ class FilterListStoreTest {
         assertEquals(listOf("||old.example^"), timed.enabledTexts())
     }
 
+    private fun addLegacyList(
+        name: String,
+        text: String,
+        sourceUrl: String? = null,
+    ): String {
+        val context = RuntimeEnvironment.getApplication()
+        val id = UUID.randomUUID().toString()
+        val directory = java.io.File(context.filesDir, "content-blocking-lists")
+        directory.mkdirs()
+        java.io.File(directory, "$id.txt").writeText(text)
+        val preferences = context.getSharedPreferences("content_blocking_lists", 0)
+        val index = JSONArray(preferences.getString("imports", "[]"))
+        index.put(
+            JSONObject().put("id", id).put("name", name).put("sourceUrl", sourceUrl),
+        )
+        assertTrue(
+            preferences.edit().putString("imports", index.toString()).commit(),
+        )
+        return id
+    }
+
+    @Test
+    fun damagedLegacyIndexDoesNotActivateRulesOrPreventAValidImport() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("content_blocking_lists", 0)
+        assertTrue(preferences.edit().putInt("imports", 42).commit())
+        assertTrue(store.list().isEmpty())
+        val item = store.importFrom("New", "||ads.example^".byteInputStream())
+        assertEquals(listOf(item), FilterListStore(context).list())
+    }
+
     @Test
     fun legacyListsKeepAnUnknownTimeUntilRefreshed() {
         val context = RuntimeEnvironment.getApplication()
+        val url = SuggestedFilterLists.all.first().url
+        val id = addLegacyList("Preset", "||old.example^", url)
         var time = 1_000L
         val timed = FilterListStore(context, {}, now = { time })
-        val item =
-            timed.importFrom(
-                "Preset",
-                "||old.example^".byteInputStream(),
-                SuggestedFilterLists.all.first().url,
-                FilterListType.PRESET,
-            )
-        val preferences = context.getSharedPreferences("content_blocking_lists", 0)
-        val index = JSONArray(preferences.getString("imports", "[]"))
-        index.getJSONObject(0).remove("lastRefreshedAt")
-        preferences.edit().putString("imports", index.toString()).commit()
-        assertNull(FilterListStore(context).list().single().lastRefreshedAt)
+        val item = timed.list().single()
+        assertEquals(id, item.id)
+        assertNull(item.lastRefreshedAt)
         time = 2_000L
         timed.setEnabled(item.id, false)
         assertNull(timed.info(item.id).item.lastRefreshedAt)
@@ -429,11 +427,7 @@ class FilterListStoreTest {
         store.setAllEnabled(true)
         store.setAllEnabled(false)
         assertTrue(store.list().isEmpty())
-        assertFalse(
-            RuntimeEnvironment.getApplication()
-                .getSharedPreferences("content_blocking_lists", 0)
-                .contains("imports"),
-        )
+        assertNull(savedIndex())
     }
 
     @Test
@@ -518,11 +512,7 @@ class FilterListStoreTest {
         store.setEnabled(emptySet(), true)
         store.remove(emptySet())
         assertTrue(store.list().isEmpty())
-        assertFalse(
-            RuntimeEnvironment.getApplication()
-                .getSharedPreferences("content_blocking_lists", 0)
-                .contains("imports"),
-        )
+        assertNull(savedIndex())
     }
 
     @Test
@@ -739,37 +729,36 @@ class FilterListStoreTest {
     @Test
     fun legacyIndexesInferPresetAndUrlTypesWithoutModifyingTheirRules() {
         val preset =
-            store.importFrom(
+            addLegacyList(
                 "EasyList.txt",
-                "||preset.example^".byteInputStream(),
-                sourceUrl = SuggestedFilterLists.all.first().url,
+                "||preset.example^",
+                SuggestedFilterLists.all.first().url,
             )
         val custom =
-            store.importFrom(
+            addLegacyList(
                 "My source",
-                "||custom.example^".byteInputStream(),
-                sourceUrl = "https://example.org/custom.txt",
+                "||custom.example^",
+                "https://example.org/custom.txt",
             )
-        val local =
-            store.importFrom("my-file.txt", "||local.example^".byteInputStream())
-        val preferences =
-            RuntimeEnvironment.getApplication()
-                .getSharedPreferences("content_blocking_lists", 0)
-        val oldIndex = JSONArray(preferences.getString("imports", "[]"))
-        for (index in 0 until oldIndex.length()) oldIndex
-            .getJSONObject(index)
-            .remove("type")
-        preferences.edit().putString("imports", oldIndex.toString()).commit()
+        val local = addLegacyList("my-file.txt", "||local.example^")
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("content_blocking_lists", 0)
+        val oldIndex = preferences.getString("imports", null)
 
-        val restored = FilterListStore(RuntimeEnvironment.getApplication()).list()
-        assertEquals(listOf(preset.id, custom.id, local.id), restored.map { it.id })
+        val restored = FilterListStore(context).list()
+        assertEquals(oldIndex, savedIndex())
+        assertFalse(preferences.contains("imports"))
+        assertEquals(listOf(preset, custom, local), restored.map { it.id })
         assertEquals(
             listOf(FilterListType.PRESET, FilterListType.URL, FilterListType.FILE),
             restored.map { it.type },
         )
-        assertEquals(3, store.enabledTexts().size)
+        assertEquals(
+            listOf("||preset.example^", "||custom.example^", "||local.example^"),
+            store.enabledTexts(),
+        )
         assertThrows(IllegalArgumentException::class.java) {
-            store.rename(preset.id, "Nope")
+            store.rename(preset, "Nope")
         }
     }
 
