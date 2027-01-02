@@ -14,10 +14,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowRestrictionsManager
 
 internal fun ShadowRestrictionsManager.publishRestrictions(bundle: Bundle) {
+    runBlocking { publishRestrictionsAndAwait(bundle) }
+}
+
+internal suspend fun ShadowRestrictionsManager.publishRestrictionsAndAwait(
+    bundle: Bundle,
+) {
     setApplicationRestrictions(bundle)
-    runBlocking {
-        ManagedRestrictions.get(RuntimeEnvironment.getApplication()).refresh()
-    }
+    ManagedRestrictions.get(RuntimeEnvironment.getApplication()).refresh()
 }
 
 internal fun awaitMainThreadCondition(condition: () -> Boolean) {

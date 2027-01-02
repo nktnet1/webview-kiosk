@@ -181,7 +181,7 @@ class MainActivityWebViewRefreshTest {
         previousBlocker = blockerField.get(null) as? ContentBlockingService
         okhttp3.OkHttp.initialize(context)
         val store = FilterListStore(context)
-        store.remove(store.list().map { it.id }.toSet())
+        runBlocking { store.remove(store.list().map { it.id }.toSet()) }
         val blocker =
             ContentBlockingService(store, KotlinFilterEngine()) { it.run() }
         blockingSettings = blocker.bindSettings(context)
@@ -218,7 +218,7 @@ class MainActivityWebViewRefreshTest {
         WebViewStartup.setGateForTests(null)
         if (documentRulesInstalled) {
             val store = FilterListStore(activity)
-            store.remove(store.list().map { it.id }.toSet())
+            runBlocking { store.remove(store.list().map { it.id }.toSet()) }
             reloadDocumentRules()
         }
         blockingSettings.close()
@@ -2001,8 +2001,10 @@ class MainActivityWebViewRefreshTest {
 
     private fun documentRules(text: String) {
         val store = FilterListStore(activity)
-        store.remove(store.list().map { it.id }.toSet())
-        store.importFrom("documents.txt", text.byteInputStream())
+        runBlocking {
+            store.remove(store.list().map { it.id }.toSet())
+            store.importFrom("documents.txt", text.byteInputStream())
+        }
         documentRulesInstalled = true
         ContentBlockingService.get(activity).setEnabled(true)
         reloadDocumentRules()

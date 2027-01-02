@@ -68,7 +68,7 @@ class ContentBlockingSettingsTest {
         for (managed in listOf(true, false)) {
             settings.enableContentBlocking = !managed
             shadowOf(restrictions)
-                .publishRestrictions(
+                .publishRestrictionsAndAwait(
                     Bundle().apply { putBoolean(key, managed) },
                 )
             assertTrue(settings.isRestricted(key))
@@ -81,10 +81,10 @@ class ContentBlockingSettingsTest {
             assertEquals(managed, settings.exportJson().getBoolean(key))
             assertEquals(
                 !managed,
-                context.savedUserSettings()[booleanPreferencesKey(key)],
+                context.savedUserSettings().valueOrNull(booleanPreferencesKey(key)),
             )
 
-            shadowOf(restrictions).publishRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
             assertFalse(settings.isRestricted(key))
             assertEquals(!managed, settings.enableContentBlocking)
         }

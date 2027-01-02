@@ -81,7 +81,7 @@ class SystemSettings(val context: Context) {
             val pending = intentUrl.takeIf { it.isNotEmpty() } ?: return
             val cleared =
                 store.commit(approved = { intentUrl == pending }) {
-                    it.remove(INTENT_URL)
+                    it -= INTENT_URL
                 }
             if (cleared) {
                 stores.clearedBrowserLink.set(pending)
@@ -95,7 +95,8 @@ class SystemSettings(val context: Context) {
     var unifiedpushEndpoint: UnifiedPushEndpoint?
         get() {
             val json =
-                store.snapshot.valueOrNull(UNIFIEDPUSH_ENDPOINT) ?: return null
+                store.snapshot.valueOrNull<String>(UNIFIEDPUSH_ENDPOINT)
+                    ?: return null
             return try {
                 Json.decodeFromString(UnifiedPushEndpoint.serializer(), json)
             } catch (e: IllegalArgumentException) {
@@ -106,7 +107,7 @@ class SystemSettings(val context: Context) {
                 )
                 store.edit {
                     if (it.valueOrNull(UNIFIEDPUSH_ENDPOINT) == json) {
-                        it.remove(UNIFIEDPUSH_ENDPOINT)
+                        it -= UNIFIEDPUSH_ENDPOINT
                     }
                 }
                 null
@@ -118,7 +119,7 @@ class SystemSettings(val context: Context) {
 
     private fun MutablePreferences.setEndpoint(value: UnifiedPushEndpoint?) {
         if (value == null) {
-            remove(UNIFIEDPUSH_ENDPOINT)
+            this -= UNIFIEDPUSH_ENDPOINT
         } else {
             this[UNIFIEDPUSH_ENDPOINT] =
                 Json.encodeToString(UnifiedPushEndpoint.serializer(), value)

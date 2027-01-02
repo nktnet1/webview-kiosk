@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.blocking
 
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -16,7 +17,7 @@ import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 @RunWith(RobolectricTestRunner::class)
 class ScriptletServiceTest {
     @Test
-    fun androidCompilationPublishesEntityRoutingUsingPackagedSuffixData() {
+    fun androidPublishesEntityRoutingUsingPackagedSuffixes() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         okhttp3.OkHttp.initialize(context)
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
@@ -39,7 +40,7 @@ class ScriptletServiceTest {
     }
 
     @Test
-    fun publishesScriptletsOnlyAfterDeferredCompilationAndClearsThemWhenDisabled() {
+    fun deferredScriptletsPublishOnCompileAndClearOnDisable() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
         val store = FilterListStore(context)

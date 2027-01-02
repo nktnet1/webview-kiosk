@@ -95,7 +95,11 @@ fun GenericSettingFieldDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!saving) {
+                onDismiss()
+            }
+        },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -148,7 +152,13 @@ fun GenericSettingFieldDialog(
                         }
                     },
                 ) {
-                    Text(resolvedSaveText)
+                    Text(
+                        if (saving) {
+                            stringResource(R.string.ui_saving)
+                        } else {
+                            resolvedSaveText
+                        },
+                    )
                 }
             }
         },

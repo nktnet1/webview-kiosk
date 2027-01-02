@@ -278,7 +278,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
         onStored: (() -> Unit)? = null,
         onSuccess: (() -> Unit)? = null,
         onFailure: (suspend (String) -> Unit)? = null,
-        block: (FilterListDownloadCancellation?) -> Unit,
+        block: suspend (FilterListDownloadCancellation?) -> Unit,
     ) {
         if (working || !AuthenticationManager.canSaveSettings(userSettings)) {
             return
@@ -1375,7 +1375,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
 
                                     else -> null
                                 }
-                            store.updateFile(item.id, name, input)
+                            input.use { store.updateFile(item.id, name, it) }
                         }
 
                         FilterListType.URL ->
@@ -1437,7 +1437,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                         } else {
                             text.byteInputStream(Charsets.UTF_8)
                         }
-                    store.importFrom(name, input)
+                    input.use { store.importFrom(name, it) }
                 }
             },
             onDownloadUrl = { url, name ->

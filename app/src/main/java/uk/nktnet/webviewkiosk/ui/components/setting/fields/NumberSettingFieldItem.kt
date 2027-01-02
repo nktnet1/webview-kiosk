@@ -98,7 +98,9 @@ fun NumberSettingFieldItem(
     }
 
     if (showDialog) {
+        val save = rememberSettingSave()
         GenericSettingFieldDialog(
+            saving = save.saving,
             title = label,
             infoText = infoText,
             settingKey = settingKey,
@@ -112,15 +114,16 @@ fun NumberSettingFieldItem(
                         } else {
                             draftValue.toIntOrNull() ?: 0
                         }
-                    value = number
-                    onSave(number)
-                    showDialog = false
+                    save.submit({ onSave(number) }) {
+                        value = number
+                        showDialog = false
+                    }
                 }
             },
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 TextField(
-                    enabled = !restricted,
+                    enabled = !restricted && !save.saving,
                     value = draftValue,
                     onValueChange = {
                         draftValue =
@@ -147,7 +150,7 @@ fun NumberSettingFieldItem(
                                 draftValue = ""
                                 draftError = !validateNumber("")
                             },
-                            enabled = draftValue.isNotEmpty(),
+                            enabled = draftValue.isNotEmpty() && !save.saving,
                         ) {
                             Icon(
                                 painter =
@@ -195,9 +198,11 @@ fun NumberSettingFieldItem(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                 }
-                extraContent?.invoke(draftValue) { newValue ->
-                    draftValue = newValue
-                    draftError = !validateNumber(newValue)
+                if (!save.saving) {
+                    extraContent?.invoke(draftValue) { newValue ->
+                        draftValue = newValue
+                        draftError = !validateNumber(newValue)
+                    }
                 }
             }
         }

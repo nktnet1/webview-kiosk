@@ -117,7 +117,7 @@ class ResetActionsSettingsTest {
     fun managedSelectionOverridesLocalAndRejectsWrites() = runBlocking {
         settings.resetActions = listOf(ResetActionOption.CACHE)
         shadowOf(restrictions)
-            .publishRestrictions(
+            .publishRestrictionsAndAwait(
                 Bundle().apply {
                     putStringArray(key, arrayOf("HISTORY", "COOKIES"))
                 },
@@ -133,7 +133,7 @@ class ResetActionsSettingsTest {
         )
         assertEquals(2, settings.exportJson().getJSONArray(key).length())
 
-        shadowOf(restrictions).publishRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
         assertFalse(settings.isRestricted(key))
         assertEquals(listOf(ResetActionOption.CACHE), settings.resetActions)
     }

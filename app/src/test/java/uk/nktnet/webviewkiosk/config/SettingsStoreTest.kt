@@ -19,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,6 +33,7 @@ import org.robolectric.annotation.Config
 import uk.nktnet.webviewkiosk.config.option.ResetActionOption
 import uk.nktnet.webviewkiosk.config.option.ThemeOption
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
+import uk.nktnet.webviewkiosk.ui.components.setting.fields.SettingSave
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsStoreTest {
@@ -56,7 +58,7 @@ class SettingsStoreTest {
     fun upgradePreservesTypedValuesTemplatesAndPendingRoomImports() = runBlocking {
         val user = app.getSharedPreferences("user_settings", 0)
         val system = app.getSharedPreferences("system_settings", 0)
-        val template = "client-\${APP_INSTANCE_ID}"
+        val template = $$"client-${APP_INSTANCE_ID}"
         user
             .edit()
             .putString("mqtt.connection.client_id", template)
@@ -252,7 +254,12 @@ class SettingsStoreTest {
     fun delayedRemovalOrRedactionCannotOverwriteANewerEndpoint() = runBlocking {
         val system = SystemSettings(app)
         val previous =
-            UnifiedPushEndpoint(null, "https://example.org/old", false, false)
+            UnifiedPushEndpoint(
+                pubKeySet = null,
+                url = "https://example.org/old",
+                temporary = false,
+                redacted = false,
+            )
         val next = previous.copy(url = "https://example.org/new")
         val redacted = UnifiedPushEndpoint.createRedactEndpoint(false)
         assertTrue(system.saveEndpoint(next) { true })
@@ -324,13 +331,9 @@ class SettingsStoreTest {
             }
         settings.lockOnLaunch = false
         assertEquals(listOf("https://example.org" to true), observed)
-        assertEquals(
-            false,
-            app.savedUserSettings()[
-                    booleanPreferencesKey(
-                        UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH,
-                    )],
-        )
+        val lockOnLaunch =
+            booleanPreferencesKey(UserSettingsKeys.WebLifecycle.LOCK_ON_LAUNCH)
+        assertEquals(false, app.savedUserSettings().valueOrNull(lockOnLaunch))
     }
 
     private class DelayedStore : DataStore<Preferences> {
@@ -353,6 +356,59 @@ class SettingsStoreTest {
             data.value = transform(data.value)
             return data.value
         }
+    }
+
+    @Test
+    fun editorWaitsForDiskAndIgnoresDuplicateSubmissions() = runBlocking {
+        val file = DelayedStore()
+        val store = SettingsStore(file, this)
+        store.load()
+        val settings = UserSettings(app, store)
+        val editor = SettingSave(store, this)
+        val confirmed = CompletableDeferred<Unit>()
+        editor.submit({ settings.homeUrl = "first" }) { confirmed.complete(Unit) }
+        file.started.await()
+        assertEquals("first", settings.homeUrl)
+        assertTrue(editor.saving)
+        assertFalse(confirmed.isCompleted)
+        editor.submit({ settings.homeUrl = "duplicate" }) { error("duplicate") }
+        file.release.complete(Unit)
+        withTimeout(5_000) { confirmed.await() }
+        assertFalse(editor.saving)
+        val key = stringPreferencesKey(UserSettingsKeys.WebContent.HOME_URL)
+        assertEquals("first", file.data.value.valueOrNull(key))
+    }
+
+    @Test
+    fun rolledBackEditorSaveIsNotConfirmedAndCanBeRetried(): Unit = runBlocking {
+        val file = DelayedStore()
+        file.release.complete(Unit)
+        val store = SettingsStore(file, this)
+        store.load()
+        val settings = UserSettings(app, store)
+        val original = settings.homeUrl
+        file.failure = IOException("disk full")
+        assertFalse(store.saveEdit { settings.homeUrl = "new" })
+        assertEquals(original, settings.homeUrl)
+        assertTrue(store.saveEdit { settings.homeUrl = "retry" })
+        assertEquals("retry", settings.homeUrl)
+        assertEquals(store.snapshot, file.data.value)
+    }
+
+    @Test
+    fun leavingTheEditorDoesNotCancelAnAcceptedEdit(): Unit = runBlocking {
+        val file = DelayedStore()
+        val store = SettingsStore(file, this)
+        store.load()
+        val settings = UserSettings(app, store)
+        val edit = async { store.saveEdit { settings.homeUrl = "saved" } }
+        file.started.await()
+        edit.cancel()
+        file.release.complete(Unit)
+        store.awaitWrites()
+        assertTrue(edit.isCancelled)
+        assertEquals("saved", settings.homeUrl)
+        assertEquals(store.snapshot, file.data.value)
     }
 
     @Test
@@ -425,7 +481,7 @@ class SettingsStoreTest {
             assertTrue(first.await())
             assertFalse(second.await())
             assertEquals("first", settings.customAuthPassword)
-            assertEquals("first", file.data.value[key])
+            assertEquals("first", file.data.value.valueOrNull(key))
         }
 
     @Test
@@ -460,7 +516,7 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun overlappingImportHonoursLaterLocalChoicesAndRechecksQueuedApproval() =
+    fun overlappingImportHonoursLaterLocalChoicesAndRechecksQueuedApproval(): Unit =
         runBlocking {
             val file = DelayedStore()
             val store = SettingsStore(file, this)
@@ -517,22 +573,23 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun aBurstWhileStorageIsBusySavesOnlyTheFirstAndLastSnapshot() = runBlocking {
-        val file = DelayedStore()
-        val store = SettingsStore(file, this)
-        store.load()
-        val settings = UserSettings(app, store)
-        settings.brightness = 0
-        file.started.await()
-        for (value in 1..100) {
-            settings.brightness = value
-            assertEquals(value, settings.brightness)
+    fun aBurstWhileStorageIsBusySavesOnlyTheFirstAndLastSnapshot(): Unit =
+        runBlocking {
+            val file = DelayedStore()
+            val store = SettingsStore(file, this)
+            store.load()
+            val settings = UserSettings(app, store)
+            settings.brightness = 0
+            file.started.await()
+            for (value in 1..100) {
+                settings.brightness = value
+                assertEquals(value, settings.brightness)
+            }
+            file.release.complete(Unit)
+            store.awaitWrites()
+            assertEquals(2, file.updates)
+            assertEquals(store.snapshot, file.data.value)
         }
-        file.release.complete(Unit)
-        store.awaitWrites()
-        assertEquals(2, file.updates)
-        assertEquals(store.snapshot, file.data.value)
-    }
 
     @Test
     fun cancelledStorageOperationDoesNotStrandSubsequentSaves() = runBlocking {
@@ -548,14 +605,14 @@ class SettingsStoreTest {
         assertNull(store.snapshot[key])
         store.edit { it[key] = "retry" }
         store.awaitWrites()
-        assertEquals("retry", file.data.value[key])
+        assertEquals("retry", file.data.value.valueOrNull(key))
 
         file.failure = CancellationException("commit cancelled")
         val result = runCatching { store.commit { it[key] = "second" } }
         assertTrue(result.exceptionOrNull() is IOException)
-        assertEquals("retry", store.snapshot[key])
+        assertEquals("retry", store.snapshot.valueOrNull(key))
         assertTrue(store.commit { it[key] = "saved" })
-        assertEquals("saved", file.data.value[key])
+        assertEquals("saved", file.data.value.valueOrNull(key))
     }
 
     @Test
@@ -577,7 +634,7 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun callerCancellationDoesNotInterruptAnAcceptedCommit() = runBlocking {
+    fun callerCancellationDoesNotInterruptAnAcceptedCommit(): Unit = runBlocking {
         val file = DelayedStore()
         val store = SettingsStore(file, this)
         store.load()
@@ -587,7 +644,7 @@ class SettingsStoreTest {
         accepted.cancel()
         file.release.complete(Unit)
         accepted.join()
-        assertEquals("accepted", store.snapshot[key])
+        assertEquals("accepted", store.snapshot.valueOrNull(key))
         assertEquals(file.data.value, store.snapshot)
     }
 
@@ -604,11 +661,8 @@ class SettingsStoreTest {
         settings.lockOnLaunch = true
         file.release.complete(Unit)
         store.awaitWrites()
-        assertEquals(
-            "two",
-            file.data.value[
-                    stringPreferencesKey(UserSettingsKeys.WebContent.HOME_URL)],
-        )
+        val homeUrl = stringPreferencesKey(UserSettingsKeys.WebContent.HOME_URL)
+        assertEquals("two", file.data.value.valueOrNull(homeUrl))
         assertTrue(settings.lockOnLaunch)
         assertEquals(0L, store.rollbacks.value)
         file.failure = IllegalStateException("storage unavailable")
@@ -618,10 +672,6 @@ class SettingsStoreTest {
         assertEquals(1L, store.rollbacks.value)
         settings.homeUrl = "four"
         store.awaitWrites()
-        assertEquals(
-            "four",
-            file.data.value[
-                    stringPreferencesKey(UserSettingsKeys.WebContent.HOME_URL)],
-        )
+        assertEquals("four", file.data.value.valueOrNull(homeUrl))
     }
 }

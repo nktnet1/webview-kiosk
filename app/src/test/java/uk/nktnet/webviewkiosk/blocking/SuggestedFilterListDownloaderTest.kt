@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -15,7 +16,6 @@ import okio.Buffer
 import okio.BufferedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -101,7 +101,7 @@ class SuggestedFilterListDownloaderTest {
         )
 
     @Test
-    fun redirectsCannotMakeRequestsOutsideTheSourceOrigin() {
+    fun redirectsCannotMakeRequestsOutsideTheSourceOrigin() = runBlocking {
         val source = "https://lists.example/root.txt"
         val requested = mutableListOf<String>()
         val downloader =
@@ -111,7 +111,7 @@ class SuggestedFilterListDownloaderTest {
             )
 
         val error =
-            assertThrows(IllegalArgumentException::class.java) {
+            assertFilterFailure<IllegalArgumentException> {
                 downloader.downloadUrl(source, "List", store)
             }
 
@@ -121,7 +121,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun relativeIncludesUseTheUrlThatServedTheList() {
+    fun relativeIncludesUseTheUrlThatServedTheList() = runBlocking {
         val source = "https://lists.example/previous/root.txt"
         val actual = "https://lists.example/current/root.txt"
         val include = "https://lists.example/current/extra.txt"
@@ -145,7 +145,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun includeRedirectCannotEscapeItsSourceDirectoryOrChangeTheSavedList() {
+    fun escapingIncludeRedirectCannotChangeTheSavedList() = runBlocking {
         val source = "https://lists.example/filters/root.txt"
         val include = "https://lists.example/filters/extra.txt"
         val original =
@@ -159,7 +159,7 @@ class SuggestedFilterListDownloaderTest {
             )
 
         val error =
-            assertThrows(IllegalArgumentException::class.java) {
+            assertFilterFailure<IllegalArgumentException> {
                 downloader.refresh(original, store)
             }
 
@@ -173,7 +173,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun individualDownloadReportsKnownBytesThenValidationAndSave() {
+    fun individualDownloadReportsKnownBytesThenValidationAndSave() = runBlocking {
         val content = buildString {
             repeat(5_000) { line -> append("||ads$line.example^\n") }
         }
@@ -205,7 +205,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun cancellingActiveCallAlsoPreventsAnotherDownload() {
+    fun cancellingActiveCallAlsoPreventsAnotherDownload() = runBlocking {
         val cancellation = FilterListDownloadCancellation()
         val call =
             OkHttpClient()
@@ -218,7 +218,7 @@ class SuggestedFilterListDownloaderTest {
         assertTrue(call.isCanceled())
         assertTrue(cancellation.isCancelled)
         val requests = AtomicInteger()
-        assertThrows(CancellationException::class.java) {
+        assertFilterFailure<CancellationException> {
             downloader(requests = requests)
                 .download(
                     preset,
@@ -232,9 +232,9 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun cancellationDuringTransferDoesNotImportPartialList() {
+    fun cancellationDuringTransferDoesNotImportPartialList() = runBlocking {
         val cancellation = FilterListDownloadCancellation()
-        assertThrows(CancellationException::class.java) {
+        assertFilterFailure<CancellationException> {
             downloader().download(preset, store, cancellation) { progress ->
                 if (progress.stage == FilterListDownloadStage.DOWNLOADING) {
                     cancellation.cancel()
@@ -245,7 +245,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun cancellationBeforeSavingPreservesExistingRulesAndMetadata() {
+    fun cancellationBeforeSavingPreservesExistingRulesAndMetadata() = runBlocking {
         val existing =
             store.importFrom(
                 "Existing",
@@ -254,7 +254,7 @@ class SuggestedFilterListDownloaderTest {
             )
         val cancellation = FilterListDownloadCancellation()
         currentTime += 1000
-        assertThrows(CancellationException::class.java) {
+        assertFilterFailure<CancellationException> {
             downloader().refresh(existing, store, cancellation) { progress ->
                 if (progress.stage == FilterListDownloadStage.SAVING) {
                     cancellation.cancel()
@@ -266,7 +266,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun cancellingBatchStopsNextRequestButKeepsCompletedLists() {
+    fun cancellingBatchStopsNextRequestButKeepsCompletedLists() = runBlocking {
         val requested = SuggestedFilterLists.defaults.take(3)
         val requests = AtomicInteger()
         val cancellation = FilterListDownloadCancellation()
@@ -285,7 +285,7 @@ class SuggestedFilterListDownloaderTest {
                     }
                     .build(),
             )
-        assertThrows(CancellationException::class.java) {
+        assertFilterFailure<CancellationException> {
             client.downloadDefaults(store, requested, cancellation) { progress ->
                 if (progress.completed == 1) {
                     cancellation.cancel()
@@ -300,7 +300,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun cancellationDuringCurrentBatchItemDoesNotCountItAsFinished() {
+    fun cancellationDuringCurrentBatchItemDoesNotCountItAsFinished() = runBlocking {
         val requested = SuggestedFilterLists.defaults.take(2)
         val cancellation = FilterListDownloadCancellation()
         val progress = mutableListOf<FilterListBatchProgress>()
@@ -321,7 +321,7 @@ class SuggestedFilterListDownloaderTest {
                     .build(),
             )
 
-        assertThrows(CancellationException::class.java) {
+        assertFilterFailure<CancellationException> {
             client.downloadDefaults(store, requested, cancellation) { update ->
                 progress += update
                 if (
@@ -348,7 +348,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun unknownHttpLengthReportsBytesWithoutInventingATotal() {
+    fun unknownHttpLengthReportsBytesWithoutInventingATotal() = runBlocking {
         val content = "||ads.example^\n"
         val client =
             SuggestedFilterListDownloader(
@@ -388,7 +388,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun defaultBatchProgressIdentifiesCurrentListAndCountsFailuresAsProcessed() {
+    fun defaultProgressNamesCurrentListAndCountsFailures() = runBlocking {
         val requested = SuggestedFilterLists.defaults.take(3)
         val alreadyAdded = requested.first()
         store.importFrom(
@@ -452,7 +452,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun refreshSelectedReportsOnlyDownloadableListsInOrder() {
+    fun refreshSelectedReportsOnlyDownloadableListsInOrder() = runBlocking {
         val first =
             store.importFrom(
                 "One",
@@ -505,7 +505,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun confirmationBatchAddsOnlyTheRequestedMissingDefaults() {
+    fun confirmationBatchAddsOnlyTheRequestedMissingDefaults() = runBlocking {
         val requested = SuggestedFilterLists.defaults.take(2)
         val first =
             store.importFrom(
@@ -535,7 +535,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun annoyancePresetsAreTrustedOnlyAfterDownloadAndStayOutOfDefaults() {
+    fun nonDefaultAnnoyancePresetsAreTrustedOnlyAfterDownload() = runBlocking {
         val suggestion =
             SuggestedFilterLists.all.first {
                 it.name == "uBlock Annoyances - Cookies"
@@ -553,58 +553,64 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun onlyFreshApprovedPresetDownloadsCarryTrustedProvenance() {
-        val text =
-            "||ads.example^\n" +
+    fun onlyFreshApprovedDownloadsAreTrusted() =
+        runBlocking<Unit> {
+            val text =
+                "||ads.example^\n" +
+                    "site.example##+js(trusted-prevent-xhr, ads, literal response)"
+            val ublock = SuggestedFilterLists.all.first { it.name == "uBlock Ads" }
+            // Metadata alone does not attest that stored bytes passed the loader.
+            val legacy =
+                store.importFrom(
+                    "Legacy",
+                    text.byteInputStream(),
+                    ublock.url,
+                    FilterListType.PRESET,
+                )
+            assertFalse(legacy.trusted)
+            assertFalse(store.enabledSources().single().trusted)
+            val refreshed =
+                downloader(content = text, suggestion = ublock)
+                    .refresh(legacy, store)
+            assertTrue(refreshed.trusted)
+            assertTrue(store.list().single().trusted)
+            assertTrue(store.enabledSources().single().trusted)
+            val easy = SuggestedFilterLists.all.first { it.name == "EasyList" }
+            val ordinary =
+                downloader(content = text, suggestion = easy).download(easy, store)
+            assertFalse(ordinary.trusted)
+            val custom =
+                store.importFrom("Custom", text.byteInputStream(), ublock.url)
+            assertFalse(custom.trusted)
+            assertFalse(store.enabledSources().last().trusted)
+            assertFilterFailure<IllegalArgumentException> {
+                store.importFrom(
+                    "Spoofed",
+                    text.byteInputStream(),
+                    ublock.url,
+                    trusted = true,
+                )
+            }
+        }
+
+    @Test
+    fun trustedOnlyPresetValidatesAndRuns() =
+        runBlocking<Unit> {
+            val validatedStore = FilterListStore(RuntimeEnvironment.getApplication())
+            val text =
                 "site.example##+js(trusted-prevent-xhr, ads, literal response)"
-        val ublock = SuggestedFilterLists.all.first { it.name == "uBlock Ads" }
-        // Metadata alone does not attest that stored bytes passed the loader.
-        val legacy =
-            store.importFrom(
-                "Legacy",
-                text.byteInputStream(),
-                ublock.url,
-                FilterListType.PRESET,
-            )
-        assertFalse(legacy.trusted)
-        assertFalse(store.enabledSources().single().trusted)
-        val refreshed =
-            downloader(content = text, suggestion = ublock).refresh(legacy, store)
-        assertTrue(refreshed.trusted)
-        assertTrue(store.list().single().trusted)
-        assertTrue(store.enabledSources().single().trusted)
-        val easy = SuggestedFilterLists.all.first { it.name == "EasyList" }
-        val ordinary =
-            downloader(content = text, suggestion = easy).download(easy, store)
-        assertFalse(ordinary.trusted)
-        val custom = store.importFrom("Custom", text.byteInputStream(), ublock.url)
-        assertFalse(custom.trusted)
-        assertFalse(store.enabledSources().last().trusted)
-        assertThrows(IllegalArgumentException::class.java) {
-            store.importFrom(
-                "Spoofed",
-                text.byteInputStream(),
-                ublock.url,
-                trusted = true,
-            )
+            val imported =
+                downloader(content = text).download(preset, validatedStore)
+            assertTrue(imported.trusted)
+            assertEquals(1, validatedStore.info(imported.id).scriptletRules)
+            assertEquals(0, validatedStore.info(imported.id).unsupportedRules)
+            assertFilterFailure<IllegalArgumentException> {
+                validatedStore.importFrom("Custom", text.byteInputStream())
+            }
         }
-    }
 
     @Test
-    fun trustedOnlyPresetPassesValidationAndIsCountedAsExecutable() {
-        val validatedStore = FilterListStore(RuntimeEnvironment.getApplication())
-        val text = "site.example##+js(trusted-prevent-xhr, ads, literal response)"
-        val imported = downloader(content = text).download(preset, validatedStore)
-        assertTrue(imported.trusted)
-        assertEquals(1, validatedStore.info(imported.id).scriptletRules)
-        assertEquals(0, validatedStore.info(imported.id).unsupportedRules)
-        assertThrows(IllegalArgumentException::class.java) {
-            validatedStore.importFrom("Custom", text.byteInputStream())
-        }
-    }
-
-    @Test
-    fun officialUBlockIncludesResolveSameOriginAndSkipInactiveBranches() {
+    fun uBlockIncludesStaySameOriginAndSkipInactiveBranches() = runBlocking {
         val ublock = SuggestedFilterLists.all.first { it.name == "uBlock Ads" }
         val requested = mutableListOf<String>()
         val contents =
@@ -659,7 +665,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun unsafeRepeatedAndMissingIncludesNeverReplaceSavedRules() {
+    fun unsafeRepeatedAndMissingIncludesNeverReplaceSavedRules() = runBlocking {
         val source = "https://example.org/filters/list.txt"
         val saved =
             store.importFrom("List", "||old.example^".byteInputStream(), source)
@@ -701,13 +707,13 @@ class SuggestedFilterListDownloaderTest {
                         }
                         .build(),
                 )
-            assertThrows(Exception::class.java) { client.refresh(saved, store) }
+            assertFilterFailure<Exception> { client.refresh(saved, store) }
             assertEquals(originals, store.enabledTexts())
         }
     }
 
     @Test
-    fun suggestionsAreLinksNotBundledLists() {
+    fun suggestionsAreLinksNotBundledLists() = runBlocking {
         assertEquals(
             listOf(
                 "uBlock Ads",
@@ -755,7 +761,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun defaultSubscriptionsSkipExtendedScopesButStillRejectMalformedRefreshes() {
+    fun defaultsSkipExtendedScopesAndRejectMalformedRefreshes() = runBlocking {
         val validatedStore = FilterListStore(RuntimeEnvironment.getApplication())
         val inputs =
             listOf(
@@ -782,7 +788,7 @@ class SuggestedFilterListDownloaderTest {
             SuggestedFilterLists.defaults.first { it.url == original.sourceUrl }
         val malformed =
             downloader(content = "site example##.advert", suggestion = suggestion)
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             malformed.refresh(original, validatedStore)
         }
         assertEquals(original, validatedStore.list().first())
@@ -790,7 +796,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun defaultsMatchUpstreamAndPreserveExistingStateAndOrder() {
+    fun defaultsMatchUpstreamAndPreserveExistingStateAndOrder() = runBlocking {
         assertEquals(
             SuggestedFilterLists.all
                 .filterNot {
@@ -840,7 +846,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun defaultDownloadsKeepSuccessfulListsAndRetryOnlyFailures() {
+    fun defaultDownloadsKeepSuccessfulListsAndRetryOnlyFailures() = runBlocking {
         val failedUrl = SuggestedFilterLists.defaults[2].url
         val fail = AtomicBoolean(true)
         val requested = mutableListOf<String>()
@@ -879,7 +885,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun everyPresetCanBeDownloadedOnDemand() {
+    fun everyPresetCanBeDownloadedOnDemand() = runBlocking {
         SuggestedFilterLists.all.forEach { suggestion ->
             val imported =
                 downloader(suggestion = suggestion).download(suggestion, store)
@@ -893,7 +899,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun previouslyImportedAdGuardUrlListIsPreservedWhenItBecomesAPreset() {
+    fun adGuardUrlIsPreservedWhenItBecomesAPreset() = runBlocking {
         val old =
             store.importFrom(
                 "AdGuard Base.txt",
@@ -910,7 +916,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun manuallyAddedUBlockUrlRemainsEditableAfterAddingThePreset() {
+    fun manuallyAddedUBlockUrlRemainsEditableAfterAddingThePreset() = runBlocking {
         val source = SuggestedFilterLists.all.first { it.name == "uBlock Ads" }.url
         val existing =
             store.importFrom(
@@ -936,7 +942,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun explicitDownloadStoresListAndSourceWithoutRequiringNativeCode() {
+    fun downloadStoresListAndSourceWithoutNativeCode() = runBlocking {
         val imported = downloader().download(preset, store)
         assertEquals("${preset.name}.txt", imported.name)
         assertEquals(preset.url, imported.sourceUrl)
@@ -960,7 +966,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun repeatedDownloadIsRejectedWithoutAnotherNetworkRequest() {
+    fun repeatedDownloadIsRejectedWithoutAnotherNetworkRequest() = runBlocking {
         val calls = AtomicInteger()
         val client = downloader(requests = calls)
         client.download(preset, store)
@@ -970,7 +976,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun presetPickerExcludesInstalledPresetsAndRestoresThemWhenRemoved() {
+    fun pickerHidesInstalledPresetsAndRestoresRemovedOnes() = runBlocking {
         val available = SuggestedFilterLists.all
         assertEquals(available, SuggestedFilterLists.availablePresets(store.list()))
 
@@ -999,7 +1005,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun presetAndUrlCanShareASourceAndDuplicateTypesAreRejectedBeforeFetching() {
+    fun sharedPresetAndUrlRejectDuplicateTypesBeforeFetch() = runBlocking {
         for (presetFirst in listOf(true, false)) {
             val calls = AtomicInteger()
             val client = downloader(requests = calls)
@@ -1015,10 +1021,10 @@ class SuggestedFilterListDownloaderTest {
                 setOf(FilterListType.PRESET, FilterListType.URL),
                 store.list().map { it.type }.toSet(),
             )
-            assertThrows(IllegalArgumentException::class.java) {
+            assertFilterFailure<IllegalArgumentException> {
                 client.download(preset, store)
             }
-            assertThrows(IllegalArgumentException::class.java) {
+            assertFilterFailure<IllegalArgumentException> {
                 client.downloadUrl(preset.url, "Duplicate", store)
             }
             assertEquals(2, calls.get())
@@ -1027,7 +1033,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun duplicateUrlEditsAreRejectedBeforeFetchingWithoutChangingSavedData() {
+    fun duplicateUrlEditsFailBeforeFetchingOrSaving() = runBlocking {
         val first =
             store.importFrom(
                 "First",
@@ -1041,7 +1047,7 @@ class SuggestedFilterListDownloaderTest {
                 preset.url,
             )
         val calls = AtomicInteger()
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             downloader(requests = calls)
                 .editUrl(first, "Duplicate", second.sourceUrl!!, store)
         }
@@ -1050,7 +1056,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun aUrlEditMayMatchAnExistingPreset() {
+    fun aUrlEditMayMatchAnExistingPreset() = runBlocking {
         val installed = downloader().download(preset, store)
         val url =
             store.importFrom(
@@ -1069,7 +1075,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun errorsAndHtmlDoNotImportOrActivateLists() {
+    fun errorsAndHtmlDoNotImportOrActivateLists() = runBlocking {
         assertTrue(
             runCatching { downloader(status = 503).download(preset, store) }
                 .exceptionOrNull() is IOException,
@@ -1086,7 +1092,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun downloadedBodyUsesSameSizeValidationAsLocalImports() {
+    fun downloadedBodyUsesSameSizeValidationAsLocalImports() = runBlocking {
         val large = "||ads.example^\n".repeat(900_000)
         assertTrue(large.toByteArray().size > 12 * 1024 * 1024)
         val imported = downloader(content = large).download(preset, store)
@@ -1097,7 +1103,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun downloadsStillRejectBodiesAboveTheNewLimit() {
+    fun downloadsStillRejectBodiesAboveTheNewLimit() = runBlocking {
         val oversizedBody =
             object : ResponseBody() {
                 override fun contentType() = "text/plain".toMediaType()
@@ -1122,13 +1128,13 @@ class SuggestedFilterListDownloaderTest {
                     .build(),
             )
         val error =
-            assertThrows(IOException::class.java) { client.download(preset, store) }
+            assertFilterFailure<IOException> { client.download(preset, store) }
         assertEquals("Expanded filter list exceeds 64 MiB", error.message)
         assertTrue(store.list().isEmpty())
     }
 
     @Test
-    fun importedFilesHaveNoSourceAndRemainCompatible() {
+    fun importedFilesHaveNoSourceAndRemainCompatible() = runBlocking {
         val imported =
             store.importFrom("custom.txt", "||ads.example^".byteInputStream())
         assertEquals(null, imported.sourceUrl)
@@ -1139,7 +1145,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun refreshDownloadsInPlaceAndPreservesRenamedDisabledLists() {
+    fun refreshDownloadsInPlaceAndPreservesRenamedDisabledLists() = runBlocking {
         val original =
             store.importFrom(
                 "EasyList.txt",
@@ -1167,7 +1173,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun refreshSupportsOlderCustomSourceUrls() {
+    fun refreshSupportsOlderCustomSourceUrls() = runBlocking {
         val legacyUrl = "https://filters.adtidy.org/extension/ublock/filters/2.txt"
         val legacy = SuggestedFilterList("Previously downloaded", "", legacyUrl)
         val old =
@@ -1184,7 +1190,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun failedRefreshKeepsOriginalRulesAndMetadata() {
+    fun failedRefreshKeepsOriginalRulesAndMetadata() = runBlocking {
         val original =
             store.importFrom(
                 "Original.txt",
@@ -1206,14 +1212,14 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun refreshNeverFetchesLocalOrMissingLists() {
+    fun refreshNeverFetchesLocalOrMissingLists() = runBlocking {
         val local = store.importFrom("Local.txt", "||old.example^".byteInputStream())
         val calls = AtomicInteger()
         val client = downloader(requests = calls)
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             client.refresh(local, store)
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             client.refresh(local.copy(id = "missing"), store)
         }
         assertEquals(0, calls.get())
@@ -1221,7 +1227,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun refreshAcceptsHttpSourceUrlsAndPreservesTheSavedList() {
+    fun refreshAcceptsHttpSourceUrlsAndPreservesTheSavedList() = runBlocking {
         val old =
             store.importFrom(
                 "HTTP list",
@@ -1244,7 +1250,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun manuallyEnteredHttpAndHttpsUrlsCreateEditableUrlLists() {
+    fun manuallyEnteredHttpAndHttpsUrlsCreateEditableUrlLists() = runBlocking {
         listOf("http", "https").forEach { scheme ->
             val source = preset.copy(url = "$scheme://example.org/list.txt")
             val imported =
@@ -1262,12 +1268,12 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun duplicateHttpUrlsAreNormalizedAndRejectedBeforeFetching() {
+    fun duplicateHttpUrlsAreNormalizedAndRejectedBeforeFetching() = runBlocking {
         val calls = AtomicInteger()
         val source = preset.copy(url = "http://example.org/list.txt")
         val client = downloader(suggestion = source, requests = calls)
         client.downloadUrl(" HTTP://EXAMPLE.ORG:80/list.txt ", "First", store)
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             client.downloadUrl(source.url, "Duplicate", store)
         }
         assertEquals(1, calls.get())
@@ -1275,7 +1281,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun manualDownloadRejectsUnsafeUrlsBeforeFetching() {
+    fun manualDownloadRejectsUnsafeUrlsBeforeFetching() = runBlocking {
         val calls = AtomicInteger()
         val client = downloader(requests = calls)
         listOf(
@@ -1287,7 +1293,7 @@ class SuggestedFilterListDownloaderTest {
                 "https://user:pass@example.org/list",
             )
             .forEach { unsafe ->
-                assertThrows(IllegalArgumentException::class.java) {
+                assertFilterFailure<IllegalArgumentException> {
                     client.downloadUrl(unsafe, "Invalid", store)
                 }
             }
@@ -1296,7 +1302,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun editingUrlFetchesNewSourceWhileNameOnlyEditStaysOffline() {
+    fun editingUrlFetchesNewSourceWhileNameOnlyEditStaysOffline() = runBlocking {
         val original =
             store.importFrom(
                 "Initial",
@@ -1343,7 +1349,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun failedUrlChangeDoesNotChangeNameSourceOrRules() {
+    fun failedUrlChangeDoesNotChangeNameSourceOrRules() = runBlocking {
         val original =
             store.importFrom(
                 "Initial",
@@ -1364,7 +1370,7 @@ class SuggestedFilterListDownloaderTest {
                     }
                     .build(),
             )
-        assertThrows(IOException::class.java) {
+        assertFilterFailure<IOException> {
             client.editUrl(original, "Other", "https://example.org/new.txt", store)
         }
         assertEquals(original, store.list().single())
@@ -1372,7 +1378,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun updateAllSkipsFilesAndContinuesAfterIndividualFailures() {
+    fun updateAllSkipsFilesAndContinuesAfterIndividualFailures() = runBlocking {
         val good =
             store.importFrom(
                 "Good",
@@ -1435,7 +1441,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun updateSelectionSkipsUnselectedListsAndLocalFiles() {
+    fun updateSelectionSkipsUnselectedListsAndLocalFiles() = runBlocking {
         val selectedPreset =
             store.importFrom(
                 "Preset",
@@ -1504,7 +1510,7 @@ class SuggestedFilterListDownloaderTest {
     }
 
     @Test
-    fun failedSelectedDownloadKeepsItsRulesAndContinuesToNextSelection() {
+    fun failedSelectedDownloadKeepsItsRulesAndContinues() = runBlocking {
         val bad =
             store.importFrom(
                 "Bad",

@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.config
 
 import android.app.Application
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import java.util.concurrent.Executor
@@ -101,10 +102,10 @@ internal var SystemSettings.historyIndex: Int
         history.replaceForTest(historyStack, value)
     }
 
-internal fun Context.savedUserSettings() = runBlocking {
-    val stores = SettingsStores.get(this@savedUserSettings)
+internal suspend fun Context.savedUserSettings(): Preferences {
+    val stores = SettingsStores.get(this)
     stores.user.awaitWrites()
-    stores.preferences(UserSettingsKeys.PREFS_NAME).data.first()
+    return stores.preferences(UserSettingsKeys.PREFS_NAME).data.first()
 }
 
 // Simulate an upgrade from a build that had no DataStore files. The normal

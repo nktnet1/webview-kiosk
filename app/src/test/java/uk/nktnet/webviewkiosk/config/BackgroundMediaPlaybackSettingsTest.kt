@@ -61,13 +61,13 @@ class BackgroundMediaPlaybackSettingsTest {
     fun managedValuesOverridePreferencesAndCannotBeChangedLocally() = runBlocking {
         settings.backgroundMediaPlayback = true
         shadowOf(restrictions)
-            .publishRestrictions(Bundle().apply { putBoolean(key, false) })
+            .publishRestrictionsAndAwait(Bundle().apply { putBoolean(key, false) })
         assertTrue(settings.isRestricted(key))
         assertFalse(settings.backgroundMediaPlayback)
         settings.backgroundMediaPlayback = true
         assertTrue(settings.importJson(JSONObject().put(key, true).toString()))
         assertFalse(settings.exportJson().getBoolean(key))
-        shadowOf(restrictions).publishRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
         assertFalse(settings.isRestricted(key))
         assertTrue(settings.backgroundMediaPlayback)
     }

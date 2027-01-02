@@ -66,6 +66,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
@@ -366,8 +367,19 @@ open class MainActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 restrictions.awaitCurrent()
                 if (browser && !isFinishing && !isDestroyed) {
+                    val settings = SystemSettings(applicationContext)
+                    // A browser created in the background may never be shown.
+                    // Leave its one-time link on disk until a host can accept it.
+                    if (settings.intentUrl.isNotEmpty()) {
+                        lifecycle.currentStateFlow.first {
+                            it == Lifecycle.State.RESUMED
+                        }
+                        if (isFinishing || isDestroyed) {
+                            return@launch
+                        }
+                    }
                     try {
-                        SystemSettings(applicationContext).prepareLegacyBrowserLink()
+                        settings.prepareLegacyBrowserLink()
                     } catch (error: IOException) {
                         // Leave the link unopened for a later launch. A full
                         // disk must not prevent the kiosk from starting.

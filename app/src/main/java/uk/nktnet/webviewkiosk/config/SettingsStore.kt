@@ -63,14 +63,14 @@ private class SystemSettingsMigration(app: Context) : DataMigration<Preferences>
         return legacy.migrate(currentData)
     }
 
-    override suspend fun cleanUp() = legacy.cleanUp()
+    override suspend fun cleanUp() {
+        legacy.cleanUp()
+    }
 }
 
 /** One DataStore per file, shared by all activities, services and receivers. */
 internal class SettingsStores private constructor(private val app: Context) {
     private val job = SupervisorJob()
-    // Filter index transactions can wait for DataStore from an IO worker.
-    // Keep the store workers independent of that dispatcher's parallelism limit.
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scope = CoroutineScope(job + Dispatchers.IO.limitedParallelism(4))
     private val stores = mutableMapOf<String, DataStore<Preferences>>()
@@ -176,12 +176,13 @@ internal class SettingsStores private constructor(private val app: Context) {
 internal fun Context.preferencesStore(name: String, keys: Set<String>) =
     SettingsStores.get(this).preferences(name, keys)
 
+internal fun Preferences.rawValue(key: Preferences.Key<*>): Any? = get(key)
+
 // A malformed legacy entry can have the right name but the wrong storage type.
 internal inline fun <reified T> Preferences.valueOrNull(
     key: Preferences.Key<T>,
 ): T? {
-    val value: Any? = this[key]
-    return value as? T
+    return rawValue(key) as? T
 }
 
 /**
@@ -339,12 +340,16 @@ internal class SettingsStore(
                     if (current !== pending) {
                         return@withLock false
                     }
-                    writer = null
                     current = saved
+                    writer = null
+                    // Publish the outcome before another thread can observe an
+                    // idle writer and confirm a save that actually rolled back.
+                    if (pending != saved) {
+                        rollbacks.value++
+                    }
                 }
                 if (pending != saved) {
                     notifyChanges(pending, saved)
-                    rollbacks.value++
                     onSaveFailure()
                 }
                 true
@@ -353,6 +358,15 @@ internal class SettingsStore(
                 return
             }
         }
+    }
+
+    // Editors can keep their immediate feedback while waiting to acknowledge a
+    // save. The application owns the writer even if the editor goes away.
+    suspend fun saveEdit(edit: () -> Unit): Boolean {
+        val revision = rollbacks.value
+        edit()
+        awaitWrites()
+        return revision == rollbacks.value
     }
 
     fun afterWrites(action: () -> Unit) {

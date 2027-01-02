@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
 import androidx.core.net.toUri
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.lifecycleScope
@@ -126,7 +127,7 @@ class ManagedRestrictionsTest {
             }
             settings.allowUniversalAccessFromFileURLs = false
             val local = SettingsStores.get(app).user.snapshot
-            assertEquals(true, local[booleanPreferencesKey(key)])
+            assertEquals(true, local.valueOrNull(booleanPreferencesKey(key)))
             assertEquals(1, calls.get())
 
             var processed = false
@@ -850,6 +851,35 @@ class ManagedRestrictionsTest {
         first.pause().stop().destroy()
         val next = startBrowserTask()
         try {
+            assertNull(next.get().consumeWebViewStartUrl())
+        } finally {
+            next.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun browserThatNeverResumesLeavesTheLegacyLinkOnDisk() {
+        val link = "https://example.com/pending"
+        SystemSettings(app).intentUrl = link
+        runBlocking { SettingsStores.get(app).system.awaitWrites() }
+        val browser =
+            Robolectric.buildActivity(MainActivity::class.java).create().start()
+        try {
+            awaitMainThreadCondition { store.isCurrent }
+        } finally {
+            browser.stop().destroy()
+        }
+        runBlocking {
+            ManagedRestrictions.closeForTest(app)
+            SettingsStores.closeForTest(app)
+            store = ManagedRestrictions.get(app)
+            store.awaitReady()
+        }
+        assertEquals(link, SystemSettings(app).intentUrl)
+        val next = startBrowserTask()
+        try {
+            awaitMainThreadCondition { next.get().launchLockReady }
+            assertEquals(link, next.get().consumeWebViewStartUrl())
             assertNull(next.get().consumeWebViewStartUrl())
         } finally {
             next.pause().stop().destroy()
@@ -1797,7 +1827,7 @@ class ManagedRestrictionsTest {
     }
 
     @Test
-    fun existingReleasePreferencesAndRegistrationSurviveColdStartup() {
+    fun existingReleasePreferencesAndRegistrationSurviveColdStartup() = runBlocking {
         // Use the actual 0.26.31 preference names and serialized endpoint rather
         // than the new version's setters, so a storage rename cannot pass unnoticed.
         val local = app.getSharedPreferences("user_settings", Context.MODE_PRIVATE)
@@ -1824,7 +1854,7 @@ class ManagedRestrictionsTest {
             .commit()
         val savedLocal = local.all
         val savedSystem = system.all
-        runBlocking { app.prepareLegacyUpgrade() }
+        app.prepareLegacyUpgrade()
         BlockingRestrictionsShadow.onRead = {
             Bundle().apply {
                 putString(
@@ -1834,7 +1864,7 @@ class ManagedRestrictionsTest {
             }
         }
         val cold = ManagedRestrictions.get(app)
-        runBlocking { cold.awaitReady() }
+        cold.awaitReady()
         val user = UserSettings(app)
         val storage = SystemSettings(app)
         assertEquals("https://example.com/managed", user.homeUrl)
@@ -1853,19 +1883,16 @@ class ManagedRestrictionsTest {
         assertEquals("existing-key", storage.unifiedpushEndpoint?.pubKeySet?.pubKey)
         assertEquals("https://example.com/pending", storage.intentUrl)
         BlockingRestrictionsShadow.onRead = { Bundle() }
-        runBlocking { cold.refresh() }
+        cold.refresh()
         assertEquals("https://example.com/existing", user.homeUrl)
         assertTrue(local.all.isEmpty())
         assertTrue(system.all.isEmpty())
-        assertEquals(
-            savedLocal,
-            app.savedUserSettings().asMap().mapKeys { it.key.name },
-        )
-        assertEquals(
-            savedSystem,
-            SettingsStores.get(app).system.snapshot.asMap().mapKeys { it.key.name },
-        )
+        assertEquals(savedLocal, app.savedUserSettings().byName())
+        assertEquals(savedSystem, SettingsStores.get(app).system.snapshot.byName())
     }
+
+    private fun Preferences.byName(): Map<String, Any> =
+        asMap().mapKeys { it.key.name }
 
     @Test
     fun queuedMessagesCannotDisplaceTheLatestRegistrationState() {

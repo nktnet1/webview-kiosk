@@ -3,7 +3,6 @@ package uk.nktnet.webviewkiosk.blocking
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import androidx.annotation.WorkerThread
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import java.io.File
 import java.util.concurrent.Executor
@@ -13,8 +12,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import uk.nktnet.webviewkiosk.adblock.BlockingResponse
 import uk.nktnet.webviewkiosk.adblock.CosmeticProcedure
+import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.NetworkFilterEngine
 import uk.nktnet.webviewkiosk.adblock.RuleLoadStage
@@ -132,8 +133,7 @@ internal class ContentBlockingService(
 
     // A failed index migration or read can leave the initial engine empty.
     // A successful Settings read schedules one retry on the next WebView entry.
-    @WorkerThread
-    fun listsForSettings(): List<ImportedFilterList> {
+    suspend fun listsForSettings(): List<ImportedFilterList> {
         val lists = store.list()
         // The loader may have failed while Settings was reading the index.
         synchronized(this) {
@@ -210,7 +210,11 @@ internal class ContentBlockingService(
                     if (revision != generation.get()) {
                         return@execute
                     }
-                    val sources = store.enabledSources()
+                    // This dedicated serial executor must finish one load before
+                    // dequeuing the next clear or reload.
+                    val sources: List<FilterSource> = runBlocking {
+                        store.enabledSources()
+                    }
                     sourceCount = sources.size
                     if (revision != generation.get()) {
                         return@execute

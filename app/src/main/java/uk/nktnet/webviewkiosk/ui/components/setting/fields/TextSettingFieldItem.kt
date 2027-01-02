@@ -133,12 +133,17 @@ fun TextSettingFieldItem(
         fun currentDraft(): String =
             passwordState?.text?.toString() ?: textDraft?.value.orEmpty()
 
+        val save = rememberSettingSave()
         fun updateDraft(text: String) {
+            if (save.saving) {
+                return
+            }
             passwordState?.setTextAndPlaceCursorAtEnd(text)
             textDraft?.value = text
         }
 
         GenericSettingFieldDialog(
+            saving = save.saving,
             title = label,
             infoText =
                 if (supportsVariables) {
@@ -158,15 +163,14 @@ fun TextSettingFieldItem(
             onSave = {
                 val submitted = currentDraft()
                 if (validator(submitted)) {
-                    if (onSaveDeferred != null) {
-                        onSaveDeferred(submitted) {
-                            value = submitted
-                            showDialog = false
-                        }
-                    } else {
-                        onSave?.invoke(submitted)
+                    fun finish() {
                         value = submitted
                         showDialog = false
+                    }
+                    if (onSaveDeferred != null) {
+                        onSaveDeferred(submitted, ::finish)
+                    } else {
+                        save.submit({ onSave?.invoke(submitted) }, ::finish)
                     }
                 }
             },
@@ -200,6 +204,7 @@ fun TextSettingFieldItem(
                     if (
                         !multiline &&
                             !restricted &&
+                            !save.saving &&
                             (passwordState == null || !readOnly)
                     ) {
                         {
@@ -238,7 +243,7 @@ fun TextSettingFieldItem(
                         }
                     OutlinedSecureTextField(
                         state = fieldState,
-                        enabled = !restricted && !readOnly,
+                        enabled = !restricted && !readOnly && !save.saving,
                         isError = draftError,
                         placeholder = placeholderContent,
                         trailingIcon = clearIcon,
@@ -253,7 +258,7 @@ fun TextSettingFieldItem(
                         value = draftValue,
                         onValueChange = ::updateDraft,
                         enabled = !restricted,
-                        readOnly = readOnly,
+                        readOnly = readOnly || save.saving,
                         keyboardOptions =
                             KeyboardOptions(keyboardType = KeyboardType.Text),
                         isError = draftError,
@@ -272,7 +277,7 @@ fun TextSettingFieldItem(
                     )
                 }
 
-                if (multiline && !restricted) {
+                if (multiline && !restricted && !save.saving) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -327,7 +332,9 @@ fun TextSettingFieldItem(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                 }
-                extraContent?.invoke(draftValue, ::updateDraft)
+                if (!save.saving) {
+                    extraContent?.invoke(draftValue, ::updateDraft)
+                }
             }
         }
     }

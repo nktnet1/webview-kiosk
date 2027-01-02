@@ -8,8 +8,14 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -17,13 +23,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import uk.nktnet.webviewkiosk.config.valueOrNull
 
 @RunWith(RobolectricTestRunner::class)
 class FilterListStoreTest {
@@ -64,7 +70,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun initialStateContainsNoLists() {
+    fun initialStateContainsNoLists() = runBlocking {
         assertTrue(store.list().isEmpty())
         assertTrue(store.enabledTexts().isEmpty())
     }
@@ -78,14 +84,14 @@ class FilterListStoreTest {
         )
     }
 
-    private fun savedIndex() = runBlocking {
+    private suspend fun savedIndex(): String? =
         FilterListStore.indexStore(RuntimeEnvironment.getApplication())
             .data
-            .first()[stringPreferencesKey("imports")]
-    }
+            .first()
+            .valueOrNull(stringPreferencesKey("imports"))
 
     @Test
-    fun failedDataStoreWriteKeepsTheSavedIndexAndRestoresTheRules() {
+    fun failedDataStoreWriteKeepsTheSavedIndexAndRestoresTheRules() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val source = "https://example.org/original.txt"
         val original =
@@ -100,7 +106,7 @@ class FilterListStoreTest {
         val updating =
             FilterListStore(context, validator = {}, preferences = failing)
 
-        assertThrows(IOException::class.java) {
+        assertFilterFailure<IOException> {
             updating.updateUrl(
                 original.id,
                 source,
@@ -116,7 +122,49 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun downloadTimesPersistAndArePreservedByMetadataChanges() {
+    fun cancellationAfterCommitKeepsRulesAndIndexTogether() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val original = store.importFrom("Old", "||old.example^".byteInputStream())
+        val index = FilterListStore.indexStore(context)
+        val committed = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val paused =
+            object : DataStore<Preferences> by index {
+                override suspend fun updateData(
+                    transform: suspend (t: Preferences) -> Preferences,
+                ): Preferences {
+                    val saved = index.updateData(transform)
+                    committed.complete(Unit)
+                    withTimeout(5.seconds) { resume.await() }
+                    return saved
+                }
+            }
+        val updating = FilterListStore(context, validator = {}, preferences = paused)
+        val update = launch {
+            updating.updateFile(
+                original.id,
+                "New",
+                "||new.example^".byteInputStream(),
+            )
+        }
+        withTimeout(5.seconds) { committed.await() }
+        val rules =
+            async(start = CoroutineStart.UNDISPATCHED) { updating.enabledTexts() }
+        try {
+            assertFalse(rules.isCompleted)
+            update.cancel()
+        } finally {
+            resume.complete(Unit)
+        }
+        update.join()
+        assertTrue(update.isCancelled)
+        assertEquals(listOf("||new.example^"), rules.await())
+        assertEquals(listOf(original.copy(name = "New")), store.list())
+        assertEquals(listOf("||new.example^"), store.enabledTexts())
+    }
+
+    @Test
+    fun downloadTimesPersistAndArePreservedByMetadataChanges() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         var time = 1_000L
         val timed = FilterListStore(context, {}, now = { time })
@@ -132,7 +180,7 @@ class FilterListStoreTest {
         timed.rename(remote.id, "Renamed")
         timed.setEnabled(remote.id, false)
         timed.setAllEnabled(true)
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             timed.cloneList(remote.id)
         }
         assertEquals(1_000L, timed.info(remote.id).item.lastRefreshedAt)
@@ -147,7 +195,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun successfulRefreshesAndSourceChangesAdvanceTheirSavedTime() {
+    fun successfulRefreshesAndSourceChangesAdvanceTheirSavedTime() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         var time = 1_000L
         val timed = FilterListStore(context, {}, now = { time })
@@ -193,7 +241,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun failedRefreshOrSourceChangeRetainsThePreviousTimeAndRules() {
+    fun failedRefreshOrSourceChangeRetainsThePreviousTimeAndRules() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         var time = 1_000L
         val timed = FilterListStore(context, {}, now = { time })
@@ -204,14 +252,14 @@ class FilterListStoreTest {
                 "https://example.org/list.txt",
             )
         time = 2_000L
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             timed.replaceFromSource(
                 item.id,
                 item.sourceUrl!!,
                 byteArrayOf().inputStream(),
             )
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             timed.updateUrl(
                 item.id,
                 item.sourceUrl!!,
@@ -246,7 +294,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun damagedLegacyIndexDoesNotActivateRulesOrPreventAValidImport() {
+    fun damagedLegacyIndexDoesNotActivateRulesOrPreventAValidImport() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val preferences = context.getSharedPreferences("content_blocking_lists", 0)
         assertTrue(preferences.edit().putInt("imports", 42).commit())
@@ -256,7 +304,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun legacyListsKeepAnUnknownTimeUntilRefreshed() {
+    fun legacyListsKeepAnUnknownTimeUntilRefreshed() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val url = SuggestedFilterLists.all.first().url
         val id = addLegacyList("Preset", "||old.example^", url)
@@ -278,7 +326,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun infoCountsOnlyTheRequestedSavedListWithoutChangingItsState() {
+    fun infoCountsOnlyTheRequestedSavedListWithoutChangingItsState() = runBlocking {
         val text =
             "\uFEFF! header\r\n0.0.0.0 ads.example alias.example\n||tracker.example^\n" +
                 $$"@@||allowed.example^\nsite.example##.広告\n##.ad\n||popup.example^$popup\n" +
@@ -310,7 +358,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun infoReflectsFileReplacementAndDisabledClones() {
+    fun infoReflectsFileReplacementAndDisabledClones() = runBlocking {
         val item = store.importFrom("Original", "||ads.example^".byteInputStream())
         assertEquals(1, store.info(item.id).networkRules)
         val text = $$"##.ad\n||popup.example^$popup"
@@ -329,33 +377,35 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun infoRejectsUnknownMissingAndOversizedFiles() {
-        assertThrows(IllegalArgumentException::class.java) {
-            store.info("../outside")
+    fun infoRejectsUnknownMissingAndOversizedFiles() =
+        runBlocking<Unit> {
+            assertFilterFailure<IllegalArgumentException> {
+                store.info("../outside")
+            }
+            val item =
+                store.importFrom("Original", "||ads.example^".byteInputStream())
+            val directory =
+                java.io.File(
+                    RuntimeEnvironment.getApplication().filesDir,
+                    "content-blocking-lists",
+                )
+            val file = java.io.File(directory, "${item.id}.txt")
+            assertTrue(file.delete())
+            assertFilterFailure<IOException> { store.info(item.id) }
+            assertFilterFailure<IOException> {
+                store.fileSizeBytes(item.id)
+            }
+            java.io.RandomAccessFile(file, "rw").use {
+                it.setLength(FilterListStore.MAX_LIST_BYTES + 1)
+            }
+            assertFilterFailure<IOException> { store.info(item.id) }
+            assertFilterFailure<IOException> {
+                store.fileSizeBytes(item.id)
+            }
         }
-        val item = store.importFrom("Original", "||ads.example^".byteInputStream())
-        val directory =
-            java.io.File(
-                RuntimeEnvironment.getApplication().filesDir,
-                "content-blocking-lists",
-            )
-        val file = java.io.File(directory, "${item.id}.txt")
-        assertTrue(file.delete())
-        assertThrows(IOException::class.java) { store.info(item.id) }
-        assertThrows(IOException::class.java) {
-            store.fileSizeBytes(item.id)
-        }
-        java.io.RandomAccessFile(file, "rw").use {
-            it.setLength(FilterListStore.MAX_LIST_BYTES + 1)
-        }
-        assertThrows(IOException::class.java) { store.info(item.id) }
-        assertThrows(IOException::class.java) {
-            store.fileSizeBytes(item.id)
-        }
-    }
 
     @Test
-    fun reorderingPersistsAndChangesTheEngineInputOrder() {
+    fun reorderingPersistsAndChangesTheEngineInputOrder() = runBlocking {
         val first = store.importFrom("First", "||first.example^".byteInputStream())
         val second =
             store.importFrom("Second", "||second.example^".byteInputStream())
@@ -381,7 +431,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun reorderingRejectsMissingUnknownOrDuplicateIdsWithoutChangingLists() {
+    fun invalidIdsLeaveReorderedListsUnchanged() = runBlocking {
         val first = store.importFrom("First", "||first.example^".byteInputStream())
         val second =
             store.importFrom("Second", "||second.example^".byteInputStream())
@@ -393,7 +443,7 @@ class FilterListStoreTest {
                 listOf(first.id, "unknown"),
             )
             .forEach { invalid ->
-                assertThrows(IllegalArgumentException::class.java) {
+                assertFilterFailure<IllegalArgumentException> {
                     store.reorder(invalid)
                 }
                 assertEquals(saved, store.list())
@@ -402,7 +452,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun bulkTogglesPreserveListMetadataAndAllSavedRuleFiles() {
+    fun bulkTogglesPreserveListMetadataAndAllSavedRuleFiles() = runBlocking {
         val text = "||ads.example^"
         val first = store.importFrom("File", text.byteInputStream())
         store.importFrom(
@@ -423,7 +473,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun bulkTogglesOnAnEmptyStoreDoNotCreateSavedEntries() {
+    fun bulkTogglesOnAnEmptyStoreDoNotCreateSavedEntries() = runBlocking {
         store.setAllEnabled(true)
         store.setAllEnabled(false)
         assertTrue(store.list().isEmpty())
@@ -431,7 +481,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun selectedTogglesPreserveOtherListsAndFollowIdsAfterReordering() {
+    fun selectedTogglesFollowIdsAndPreserveOtherLists() = runBlocking {
         val first = store.importFrom("First", "||first.example^".byteInputStream())
         val other =
             store.importFrom(
@@ -467,7 +517,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun selectedRemovalDeletesOnlySelectedRulesAndPreservesRemainingOrder() {
+    fun selectedRemovalKeepsOtherRulesInOrder() = runBlocking {
         val first = store.importFrom("First", "||first.example^".byteInputStream())
         val other = store.importFrom("Other", "||other.example^".byteInputStream())
         val last = store.importFrom("Last", "||last.example^".byteInputStream())
@@ -487,16 +537,16 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun staleSelectionsCannotPartiallyToggleOrRemoveLists() {
+    fun staleSelectionsCannotPartiallyToggleOrRemoveLists() = runBlocking {
         val first = store.importFrom("First", "||first.example^".byteInputStream())
         val other = store.importFrom("Other", "||other.example^".byteInputStream())
         val saved = store.list()
         val invalid = setOf(first.id, "unknown")
 
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.setEnabled(invalid, false)
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.remove(invalid)
         }
         assertEquals(saved, store.list())
@@ -508,7 +558,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun emptySelectionsDoNotCreateSavedEntries() {
+    fun emptySelectionsDoNotCreateSavedEntries() = runBlocking {
         store.setEnabled(emptySet(), true)
         store.remove(emptySet())
         assertTrue(store.list().isEmpty())
@@ -516,7 +566,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun importedListsPersistAndCanBeDisabledAndRemoved() {
+    fun importedListsPersistAndCanBeDisabledAndRemoved() = runBlocking {
         val entry = store.importFrom("ads.txt", "||ads.example^\n".byteInputStream())
         assertEquals("ads.txt", entry.name)
         assertEquals(listOf("||ads.example^\n"), store.enabledTexts())
@@ -537,7 +587,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun invalidUtf8AndOversizeListAreRejectedWithoutPersisting() {
+    fun invalidUtf8AndOversizeListAreRejectedWithoutPersisting() = runBlocking {
         val malformed = runCatching {
             store.importFrom(
                 "bad",
@@ -560,7 +610,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun largeListsAndCombinedStorageBeyondFormerLimitsAreAccepted() {
+    fun largeListsAndCombinedStorageBeyondFormerLimitsAreAccepted() = runBlocking {
         // A Vivaldi URLhaus-sized document must fit, and copies must not run
         // into the former 32 MiB aggregate limit.
         val text = $$"||malicious.example^$document\n".repeat(550_000)
@@ -580,7 +630,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun listNamesCannotEscapePrivateDirectory() {
+    fun listNamesCannotEscapePrivateDirectory() = runBlocking {
         val item =
             store.importFrom(
                 "../../untrusted.txt",
@@ -601,7 +651,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun renameIsPersistentAndDoesNotChangeRulesStateOrSource() {
+    fun renameIsPersistentAndDoesNotChangeRulesStateOrSource() = runBlocking {
         val item =
             store.importFrom(
                 "Original.txt",
@@ -622,22 +672,22 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun invalidRenamesLeaveExistingNameUntouched() {
+    fun invalidRenamesLeaveExistingNameUntouched() = runBlocking {
         val item =
             store.importFrom("Original.txt", "||old.example^".byteInputStream())
         listOf(" ", "x".repeat(101), "Bad\nName", "Bad\u0000Name").forEach { name ->
-            assertThrows(IllegalArgumentException::class.java) {
+            assertFilterFailure<IllegalArgumentException> {
                 store.rename(item.id, name)
             }
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.rename("unknown", "Valid")
         }
         assertEquals("Original.txt", store.list().single().name)
     }
 
     @Test
-    fun refreshReplacesRulesButKeepsIdentityNameAndEnablement() {
+    fun refreshReplacesRulesButKeepsIdentityNameAndEnablement() = runBlocking {
         val item =
             store.importFrom(
                 "Original.txt",
@@ -670,7 +720,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun badRefreshCannotDeleteOrDamageOriginalRules() {
+    fun badRefreshCannotDeleteOrDamageOriginalRules() = runBlocking {
         val item =
             store.importFrom(
                 "Original.txt",
@@ -697,7 +747,7 @@ class FilterListStoreTest {
             )
             assertEquals(listOf("||old.example^"), store.enabledTexts())
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.replaceFromSource(
                 item.id,
                 "https://wrong.example/list",
@@ -714,9 +764,9 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun localImportsCannotBeRefreshedFromUnrelatedUrls() {
+    fun localImportsCannotBeRefreshedFromUnrelatedUrls() = runBlocking {
         val item = store.importFrom("local.txt", "||old.example^".byteInputStream())
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.replaceFromSource(
                 item.id,
                 "https://example.org/list.txt",
@@ -727,43 +777,49 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun legacyIndexesInferPresetAndUrlTypesWithoutModifyingTheirRules() {
-        val preset =
-            addLegacyList(
-                "EasyList.txt",
-                "||preset.example^",
-                SuggestedFilterLists.all.first().url,
-            )
-        val custom =
-            addLegacyList(
-                "My source",
-                "||custom.example^",
-                "https://example.org/custom.txt",
-            )
-        val local = addLegacyList("my-file.txt", "||local.example^")
-        val context = RuntimeEnvironment.getApplication()
-        val preferences = context.getSharedPreferences("content_blocking_lists", 0)
-        val oldIndex = preferences.getString("imports", null)
+    fun legacyIndexInfersPresetAndUrlTypesWithoutRuleChanges() =
+        runBlocking<Unit> {
+            val preset =
+                addLegacyList(
+                    "EasyList.txt",
+                    "||preset.example^",
+                    SuggestedFilterLists.all.first().url,
+                )
+            val custom =
+                addLegacyList(
+                    "My source",
+                    "||custom.example^",
+                    "https://example.org/custom.txt",
+                )
+            val local = addLegacyList("my-file.txt", "||local.example^")
+            val context = RuntimeEnvironment.getApplication()
+            val preferences =
+                context.getSharedPreferences("content_blocking_lists", 0)
+            val oldIndex = preferences.getString("imports", null)
 
-        val restored = FilterListStore(context).list()
-        assertEquals(oldIndex, savedIndex())
-        assertFalse(preferences.contains("imports"))
-        assertEquals(listOf(preset, custom, local), restored.map { it.id })
-        assertEquals(
-            listOf(FilterListType.PRESET, FilterListType.URL, FilterListType.FILE),
-            restored.map { it.type },
-        )
-        assertEquals(
-            listOf("||preset.example^", "||custom.example^", "||local.example^"),
-            store.enabledTexts(),
-        )
-        assertThrows(IllegalArgumentException::class.java) {
-            store.rename(preset, "Nope")
+            val restored = FilterListStore(context).list()
+            assertEquals(oldIndex, savedIndex())
+            assertFalse(preferences.contains("imports"))
+            assertEquals(listOf(preset, custom, local), restored.map { it.id })
+            assertEquals(
+                listOf(
+                    FilterListType.PRESET,
+                    FilterListType.URL,
+                    FilterListType.FILE,
+                ),
+                restored.map { it.type },
+            )
+            assertEquals(
+                listOf("||preset.example^", "||custom.example^", "||local.example^"),
+                store.enabledTexts(),
+            )
+            assertFilterFailure<IllegalArgumentException> {
+                store.rename(preset, "Nope")
+            }
         }
-    }
 
     @Test
-    fun presetCannotBeClonedEvenWithoutAMatchingUrlList() {
+    fun presetCannotBeClonedEvenWithoutAMatchingUrlList() = runBlocking {
         val preset =
             store.importFrom(
                 "EasyList.txt",
@@ -772,7 +828,7 @@ class FilterListStoreTest {
                 type = FilterListType.PRESET,
             )
         val failure =
-            assertThrows(IllegalArgumentException::class.java) {
+            assertFilterFailure<IllegalArgumentException> {
                 store.cloneList(preset.id)
             }
         assertEquals("Preset lists cannot be cloned", failure.message)
@@ -781,7 +837,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun localFileClonesAreIndependentAndInlineEditsKeepOtherRules() {
+    fun localFileClonesAreIndependentAndInlineEditsKeepOtherRules() = runBlocking {
         val original =
             store.importFrom("local.txt", "||original.example^".byteInputStream())
         assertEquals("||original.example^", store.editableFileText(original.id))
@@ -804,7 +860,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun failedFileOrUrlEditsLeaveContentAndMetadataUntouched() {
+    fun failedFileOrUrlEditsLeaveContentAndMetadataUntouched() = runBlocking {
         val file =
             store.importFrom("local.txt", "||original.example^".byteInputStream())
         val url =
@@ -813,10 +869,10 @@ class FilterListStoreTest {
                 "||remote.example^".byteInputStream(),
                 sourceUrl = "https://example.org/remote.txt",
             )
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.updateFile(file.id, "Renamed", byteArrayOf(0).inputStream())
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.updateUrl(
                 url.id,
                 url.sourceUrl!!,
@@ -839,7 +895,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun urlEditsRejectOtherUrlSourcesAndCanKeepTheirOwnSource() {
+    fun urlEditsRejectOtherUrlSourcesAndCanKeepTheirOwnSource() = runBlocking {
         val first =
             store.importFrom(
                 "First",
@@ -852,7 +908,7 @@ class FilterListStoreTest {
                 "second".byteInputStream(),
                 "https://example.org/two.txt",
             )
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.updateUrl(
                 first.id,
                 first.sourceUrl!!,
@@ -862,7 +918,7 @@ class FilterListStoreTest {
             )
         }
         assertEquals(listOf(first, second), store.list())
-        assertThrows(IllegalArgumentException::class.java) {
+        assertFilterFailure<IllegalArgumentException> {
             store.cloneList(first.id)
         }
         store.updateUrl(
@@ -877,7 +933,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun presetAndUrlSourcesMayOverlapButEachTypeRemainsUniqueInEitherOrder() {
+    fun overlappingPresetAndUrlStayUniqueInEitherOrder() = runBlocking {
         val source = SuggestedFilterLists.all.first().url
         for (types in
             listOf(
@@ -895,7 +951,7 @@ class FilterListStoreTest {
             assertTrue(store.containsUrl(source))
             assertTrue(store.containsPreset(source))
             for (type in types) {
-                assertThrows(IllegalArgumentException::class.java) {
+                assertFilterFailure<IllegalArgumentException> {
                     store.importFrom(
                         "Duplicate",
                         "||other.example^".byteInputStream(),
@@ -905,7 +961,7 @@ class FilterListStoreTest {
                 }
             }
             val preset = added.first { it.type == FilterListType.PRESET }
-            assertThrows(IllegalArgumentException::class.java) {
+            assertFilterFailure<IllegalArgumentException> {
                 store.cloneList(preset.id)
             }
             assertEquals(added, store.list())
@@ -914,7 +970,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun urlEditsMayAdoptAPresetAddressWithoutChangingThePreset() {
+    fun urlEditsMayAdoptAPresetAddressWithoutChangingThePreset() = runBlocking {
         val source = SuggestedFilterLists.all.first().url
         val preset =
             store.importFrom(
@@ -947,7 +1003,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun identicalLocalFilesCanBeAddedWithIndependentIds() {
+    fun identicalLocalFilesCanBeAddedWithIndependentIds() = runBlocking {
         val first = store.importFrom("Same name", "||ads.example^".byteInputStream())
         val second =
             store.importFrom("Same name", "||ads.example^".byteInputStream())
@@ -958,7 +1014,7 @@ class FilterListStoreTest {
     }
 
     @Test
-    fun largeFileRequiresReplacementAndCanStillBeUpdated() {
+    fun largeFileRequiresReplacementAndCanStillBeUpdated() = runBlocking {
         val originalText = "||ads.example^\n".repeat(12_000)
         val file = store.importFrom("large.txt", originalText.byteInputStream())
         assertNull(store.editableFileText(file.id))
@@ -971,4 +1027,16 @@ class FilterListStoreTest {
         assertEquals(listOf("||replacement.example^"), store.enabledTexts())
         assertEquals("Still large", store.list().single().name)
     }
+}
+
+// JUnit's Java assertThrows callback cannot suspend. Keep the call inline so
+// a test can await the operation directly in its own coroutine.
+internal inline fun <reified E : Throwable> assertFilterFailure(
+    block: () -> Unit,
+): E {
+    val failure = runCatching(block).exceptionOrNull()
+    if (failure !is E) {
+        throw AssertionError("Expected ${E::class.java.name}", failure)
+    }
+    return failure
 }

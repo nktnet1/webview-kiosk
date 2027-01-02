@@ -104,13 +104,13 @@ private constructor(
         value: T,
         approved: () -> Boolean,
     ): Boolean {
-        val before = store.snapshot
+        val previous = store.snapshot.rawValue(key)
         return restrictions.withPolicyApproval(approved) { allowed ->
             store.commit(
                 approved = {
                     allowed() &&
                         !isRestricted(key.name) &&
-                        before.asMap()[key] == store.snapshot.asMap()[key]
+                        previous == store.snapshot.rawValue(key)
                 },
             ) { values ->
                 values[key] = value

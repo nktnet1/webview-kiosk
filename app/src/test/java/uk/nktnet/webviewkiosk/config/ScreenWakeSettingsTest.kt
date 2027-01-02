@@ -61,13 +61,13 @@ class ScreenWakeSettingsTest {
     fun managedValuesOverrideLocalSettingsAndRejectImportsAndWrites() = runBlocking {
         settings.refreshOnScreenWake = true
         shadowOf(restrictions)
-            .publishRestrictions(Bundle().apply { putBoolean(key, false) })
+            .publishRestrictionsAndAwait(Bundle().apply { putBoolean(key, false) })
         assertTrue(settings.isRestricted(key))
         assertFalse(settings.refreshOnScreenWake)
         settings.refreshOnScreenWake = true
         assertTrue(settings.importJson(JSONObject().put(key, true).toString()))
         assertFalse(settings.exportJson().getBoolean(key))
-        shadowOf(restrictions).publishRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
         assertFalse(settings.isRestricted(key))
         assertTrue(settings.refreshOnScreenWake)
     }

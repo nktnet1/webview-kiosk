@@ -9,14 +9,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
@@ -47,8 +44,6 @@ fun <T> DropdownSettingFieldItem(
 ) {
     val context = LocalContext.current
     val userSettings = remember(context) { UserSettings(context) }
-    var saving by remember { mutableStateOf(false) }
-    val canEdit = !restricted && disabledReason == null && !saving
     var showDialog by remember { mutableStateOf(false) }
     var value by remember { mutableStateOf(initialValue) }
     var draftValue by remember { mutableStateOf(initialValue) }
@@ -77,12 +72,13 @@ fun <T> DropdownSettingFieldItem(
     }
 
     if (showDialog) {
-        val scope = rememberCoroutineScope()
+        val save = rememberSettingSave()
+        val canEdit = !restricted && disabledReason == null && !save.saving
         GenericSettingFieldDialog(
             title = label,
             infoText = infoText,
             onDismiss = {
-                if (!saving) {
+                if (!save.saving) {
                     approvalGeneration++
                     onDialogDismiss()
                     showDialog = false
@@ -91,9 +87,9 @@ fun <T> DropdownSettingFieldItem(
             settingKey = settingKey,
             restricted = restricted,
             disabledReason = disabledReason,
-            saving = saving,
+            saving = save.saving,
             onSave = {
-                if (canEdit && !saving && !draftError) {
+                if (canEdit && !save.saving && !draftError) {
                     val requestedValue = draftValue
                     val generation = ++approvalGeneration
                     val approve = {
@@ -103,23 +99,16 @@ fun <T> DropdownSettingFieldItem(
                                 draftValue == requestedValue &&
                                 AuthenticationManager.canSaveSettings(userSettings)
                         ) {
-                            fun apply() {
+                            fun finish() {
                                 value = requestedValue
-                                onSave(requestedValue)
                                 showDialog = false
                             }
                             if (persist == null) {
-                                apply()
-                            } else if (!saving) {
-                                saving = true
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    try {
-                                        if (persist(requestedValue)) {
-                                            apply()
-                                        }
-                                    } finally {
-                                        saving = false
-                                    }
+                                save.submit({ onSave(requestedValue) }, ::finish)
+                            } else {
+                                save.submitVerified({ persist(requestedValue) }) {
+                                    onSave(requestedValue)
+                                    finish()
                                 }
                             }
                         }
@@ -167,10 +156,12 @@ fun <T> DropdownSettingFieldItem(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
-            extraContentForValue?.invoke(draftValue)
-            extraContent?.invoke {
-                if (canEdit) {
-                    draftValue = it
+            if (!save.saving) {
+                extraContentForValue?.invoke(draftValue)
+                extraContent?.invoke {
+                    if (canEdit) {
+                        draftValue = it
+                    }
                 }
             }
         }

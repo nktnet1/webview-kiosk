@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,7 +58,7 @@ class ContentBlockingGateTest {
     private var frameNanos = 0L
 
     @Before
-    fun setUp() {
+    fun setUp() = runBlocking {
         controller =
             Robolectric.buildActivity(AppCompatActivity::class.java)
                 .setup()
@@ -137,7 +138,7 @@ class ContentBlockingGateTest {
     }
 
     @Test
-    fun savedSettingsEditsCompileOnlyWhenWebViewIsShownAgain() {
+    fun savedSettingsEditsCompileOnlyWhenWebViewIsShownAgain() = runBlocking {
         blocker.start()
         worker.runAll()
         showPage.value = true
@@ -165,7 +166,7 @@ class ContentBlockingGateTest {
     }
 
     @Test
-    fun editsWhileWebViewIsVisibleTemporarilyGateThePage() {
+    fun editsWhileWebViewIsVisibleTemporarilyGateThePage() = runBlocking {
         blocker.start()
         worker.runAll()
         showPage.value = true

@@ -18,7 +18,6 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -62,7 +61,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun recoveredIndexRetriesOnceWhenReturningToTheWebView() {
+    fun recoveredIndexRetriesOnceWhenReturningToTheWebView() = runBlocking {
         val item = store.importFrom("ads.txt", "||ads.example^".byteInputStream())
         var offline = true
         simulateIndexFailure { offline }
@@ -71,7 +70,7 @@ class ContentBlockingServiceTest {
         assertTrue(service.initialLoadComplete.value)
         assertEquals(BlockingStatus.ERROR, service.status.value)
         assertFalse(service.hasActiveRules)
-        assertThrows(FilterIndexReadException::class.java) {
+        assertFilterFailure<FilterIndexReadException> {
             service.listsForSettings()
         }
         assertFalse(service.rulesPending.value)
@@ -123,7 +122,7 @@ class ContentBlockingServiceTest {
         }
 
     @Test
-    fun manualRetryConsumesIndexRecoveryEvenIfStorageFailsAgain() {
+    fun manualRetryConsumesIndexRecoveryEvenIfStorageFailsAgain() = runBlocking {
         store.importFrom("ads.txt", "||ads.example^".byteInputStream())
         var offline = false
         simulateIndexFailure { offline }
@@ -147,7 +146,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun readingTheIndexDoesNotRetryAMissingRuleFile() {
+    fun readingTheIndexDoesNotRetryAMissingRuleFile() = runBlocking {
         val item = store.importFrom("ads.txt", "||ads.example^".byteInputStream())
         val context = RuntimeEnvironment.getApplication()
         val directory = File(context.filesDir, "content-blocking-lists")
@@ -178,7 +177,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun settingsEditsWaitForTheNextWebViewBeforeCompilingOnce() {
+    fun settingsEditsWaitForTheNextWebViewBeforeCompilingOnce() = runBlocking {
         service.start()
         executor.runAll()
 
@@ -208,7 +207,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun pendingEditsAreConsumedOnlyWhenReenteringTheWebView() {
+    fun pendingEditsAreConsumedOnlyWhenReenteringTheWebView() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()
@@ -231,7 +230,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun editsBeforeFirstStartAreIncludedInAOneTimeInitialLoad() {
+    fun editsBeforeFirstStartAreIncludedInAOneTimeInitialLoad() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.markRulesChanged()
         assertTrue(service.rulesPending.value)
@@ -243,7 +242,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun reportsTheActualLoadPhaseAndClearsItOnCompletionOrFailure() {
+    fun reportsTheActualLoadPhaseAndClearsItOnCompletionOrFailure() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         assertEquals(RuleLoadStage.READING_LISTS, service.loadStage.value)
@@ -267,7 +266,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun compilationOccursOutsideRequestAndIsReplacedAfterUpdate() {
+    fun compilationOccursOutsideRequestAndIsReplacedAfterUpdate() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         assertFalse(
@@ -314,7 +313,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun supersededReloadDoesNotRestoreStaleRules() {
+    fun supersededReloadDoesNotRestoreStaleRules() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         store.setEnabled(item.id, false)
@@ -325,7 +324,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun engineLoadFailureLeavesRequestsAllowed() {
+    fun engineLoadFailureLeavesRequestsAllowed() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         engine.failReplace = true
         service.start()
@@ -357,7 +356,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun failedReloadKeepsWorkingRulesAndReportsTheError() {
+    fun failedReloadKeepsWorkingRulesAndReportsTheError() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()
@@ -378,7 +377,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun skippedRuleCountTracksOnlyTheCommittedSnapshotAndClearsWhenDisabled() {
+    fun skippedCountUsesCommittedRulesAndClearsWhenDisabled() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         engine.skipped = 2
         service.start()
@@ -582,7 +581,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun disablingDuringCompilationPreventsItsResultFromReactivatingBlocking() {
+    fun disablingMidCompilePreventsReactivation() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         engine.duringReplace = { service.setEnabled(false) }
         service.start()
@@ -597,7 +596,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun reenableBeforeCleanupReleasesOldRulesBeforeCompilingTheNewSnapshot() {
+    fun reenablingBeforeCleanupReleasesOldRulesFirst() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()
@@ -619,7 +618,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun failedCleanupDoesNotEnableBlockingAndCanBeRetried() {
+    fun failedCleanupDoesNotEnableBlockingAndCanBeRetried() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()

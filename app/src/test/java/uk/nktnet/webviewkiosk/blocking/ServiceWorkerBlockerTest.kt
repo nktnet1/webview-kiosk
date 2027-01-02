@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.blocking
 
 import android.net.Uri
 import android.webkit.WebResourceRequest
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -20,7 +21,7 @@ class ServiceWorkerBlockerTest {
     private var lastMethod: String? = null
 
     @Before
-    fun setup() {
+    fun setup() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
         val store = FilterListStore(context, {})
