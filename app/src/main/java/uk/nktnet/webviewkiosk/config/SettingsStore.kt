@@ -30,6 +30,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -176,8 +177,12 @@ internal class SettingsStores private constructor(private val app: Context) {
 internal fun Context.preferencesStore(name: String, keys: Set<String>) =
     SettingsStores.get(this).preferences(name, keys)
 
-internal fun <T> Preferences.rawValue(key: Preferences.Key<T>): Any? =
-    this.get<T>(key)
+internal suspend fun readPreferences(store: DataStore<Preferences>): Preferences {
+    val snapshots: Flow<Preferences> = store.data
+    return snapshots.first()
+}
+
+internal fun Preferences.rawValue(key: Preferences.Key<*>): Any? = this[key]
 
 // A malformed legacy entry can have the right name but the wrong storage type.
 internal inline fun <reified T> Preferences.valueOrNull(
@@ -216,7 +221,7 @@ internal class SettingsStore(
         if (current == null) {
             val loaded =
                 if (initialize == null) {
-                    dataStore.data.first()
+                    readPreferences(dataStore)
                 } else {
                     dataStore.edit { initialize(it) }
                 }

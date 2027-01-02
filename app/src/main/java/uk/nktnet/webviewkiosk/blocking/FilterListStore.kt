@@ -12,7 +12,6 @@ import java.nio.charset.CharacterCodingException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,6 +23,7 @@ import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.inspectFilterList
 import uk.nktnet.webviewkiosk.config.preferencesStore
+import uk.nktnet.webviewkiosk.config.readPreferences
 import uk.nktnet.webviewkiosk.config.valueOrNull
 
 internal enum class FilterListType {
@@ -106,7 +106,7 @@ internal class FilterListStore(
     // the loader so it can keep the current rules and retry.
     private suspend fun readIndex(): String? =
         try {
-            preferences.data.first<Preferences>().valueOrNull<String>(INDEX_KEY)
+            readPreferences(preferences).valueOrNull<String>(INDEX_KEY)
         } catch (e: IOException) {
             throw FilterIndexReadException(e)
         }
