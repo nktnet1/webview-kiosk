@@ -17,7 +17,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,9 +99,10 @@ internal class SettingsStores private constructor(private val app: Context) {
         ToastManager.show(app, app.getString(R.string.ui_settings_save_failed))
     }
 
-    // Only the main browser task consumes this pre-DataStore launch. A failed
-    // cleanup must not make it eligible again on activity recreation.
-    val legacyLinkClaimed = AtomicBoolean()
+    // The browser activity may be recreated while clearing the legacy URL.
+    // Keep the cleared link available for the next live browser host.
+    val browserLinkPreparation = Mutex()
+    val clearedBrowserLink = AtomicReference<String?>(null)
 
     val user =
         SettingsStore(
@@ -265,9 +266,16 @@ internal class SettingsStore(
     // interactive edit is visible immediately and survives either outcome.
     suspend fun commit(
         approved: () -> Boolean = { true },
+        preflight: suspend () -> Boolean = { true },
         update: (MutablePreferences) -> Unit,
     ): Boolean = writes.withLock {
         val caller = currentCoroutineContext()
+        caller.ensureActive()
+        // Check external state after queued commits finish. The snapshot monitor
+        // stays available to readers and interactive edits during this check.
+        if (!preflight()) {
+            return false
+        }
         val pending =
             synchronized(this) {
                 val next = snapshot.updated(update)

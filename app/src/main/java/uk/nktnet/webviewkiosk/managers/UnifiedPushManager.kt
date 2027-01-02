@@ -5,6 +5,7 @@ import android.util.Log
 import java.io.IOException
 import java.util.Date
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -65,6 +66,22 @@ object UnifiedPushManager {
     fun getAckDistributor(context: Context): String? {
         return UnifiedPush.getAckDistributor(context)
     }
+
+    internal suspend fun clearUnacknowledgedEndpoint(
+        settings: SystemSettings,
+        expected: UnifiedPushEndpoint,
+        readAcknowledgement: () -> String? = { getAckDistributor(settings.context) },
+    ): Boolean =
+        settings.replaceEndpoint(
+            expected,
+            null,
+            // A distributor can reconnect with identical credentials while we
+            // wait for a previous write. The connector checks its database and
+            // installed packages, so read it off the main thread.
+            preflight = {
+                withContext(Dispatchers.IO) { readAcknowledgement().isNullOrBlank() }
+            },
+        )
 
     fun saveDistributor(context: Context, distributor: String) {
         try {

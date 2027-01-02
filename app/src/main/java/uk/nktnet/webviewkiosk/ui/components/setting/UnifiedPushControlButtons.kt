@@ -82,12 +82,10 @@ fun UnifiedPushControlButtons() {
     val isRedacted = endpoint?.redacted == true
     val showValues = isRedacted || showValuesCheckbox
 
-    suspend fun replaceEndpoint(
-        previous: UnifiedPushEndpoint,
-        next: UnifiedPushEndpoint?,
-    ): Boolean {
+    suspend fun trySaveEndpoint(save: suspend () -> Unit): Boolean {
         return try {
-            systemSettings.replaceEndpoint(previous, next)
+            save()
+            true
         } catch (_: IOException) {
             ToastManager.show(
                 context,
@@ -108,7 +106,14 @@ fun UnifiedPushControlButtons() {
                 // Avoid an endless save and toast loop if storage is unavailable.
                 // A new registration or reopening the screen permits another try.
                 if (saved != failedRemoval && !saving) {
-                    if (!replaceEndpoint(saved, null)) {
+                    val success = trySaveEndpoint {
+                        UnifiedPushManager.clearUnacknowledgedEndpoint(
+                            systemSettings,
+                            saved,
+                        )
+                    }
+                    // A skipped stale poll is safe to retry on the next tick.
+                    if (!success) {
                         failedRemoval = saved
                     }
                 }
@@ -346,12 +351,14 @@ fun UnifiedPushControlButtons() {
                             showValuesCheckbox = false
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    replaceEndpoint(
-                                        target,
-                                        UnifiedPushEndpoint.createRedactEndpoint(
-                                            target.temporary,
-                                        ),
-                                    )
+                                    trySaveEndpoint {
+                                        systemSettings.replaceEndpoint(
+                                            target,
+                                            UnifiedPushEndpoint.createRedactEndpoint(
+                                                target.temporary,
+                                            ),
+                                        )
+                                    }
                                     endpoint = systemSettings.unifiedpushEndpoint
                                 } finally {
                                     saving = false

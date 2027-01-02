@@ -14,8 +14,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -832,6 +834,58 @@ class UnifiedPushManagerTest {
         assertTrue(observed.isEmpty())
         assertEquals(2, settings.historyStack.size)
         assertEquals(initialHome, userSettings.homeUrl)
+    }
+
+    @Test
+    fun queuedPollCannotClearAnIdenticalEndpointAfterReconnection() = runBlocking {
+        SettingsStores.get(context).system.awaitWrites()
+        var acknowledged: String? = null
+        lateinit var cleanup: Deferred<Boolean>
+
+        // Start the poll while a registration holds the writer. The distributor
+        // reconnects with unchanged credentials before cleanup can take its turn.
+        settings.saveEndpoint(initialEndpoint) {
+            cleanup =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    UnifiedPushManager.clearUnacknowledgedEndpoint(
+                        settings,
+                        initialEndpoint,
+                    ) {
+                        acknowledged
+                    }
+                }
+            assertFalse(cleanup.isCompleted)
+            acknowledged = "org.example.distributor"
+            true
+        }
+        assertFalse(cleanup.await())
+        assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
+
+        acknowledged = null
+        assertTrue(
+            UnifiedPushManager.clearUnacknowledgedEndpoint(
+                settings,
+                initialEndpoint,
+            ) {
+                acknowledged
+            },
+        )
+        assertNull(settings.unifiedpushEndpoint)
+    }
+
+    @Test
+    fun disconnectedPollLeavesAReplacedEndpointAlone() = runBlocking {
+        val newer = initialEndpoint.copy(url = "https://push.example.com/replaced")
+        assertTrue(settings.saveEndpoint(newer) { true })
+        assertFalse(
+            UnifiedPushManager.clearUnacknowledgedEndpoint(
+                settings,
+                initialEndpoint,
+            ) {
+                null
+            },
+        )
+        assertEquals(newer, settings.unifiedpushEndpoint)
     }
 
     @Test

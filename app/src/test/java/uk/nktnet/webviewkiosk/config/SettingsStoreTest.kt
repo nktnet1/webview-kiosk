@@ -187,8 +187,12 @@ class SettingsStoreTest {
                 system.showLegacyLocalFileLinks = true
                 system.isKioskControlPanelSticky = true
                 system.setMenuOffset(3f, 5f)
-                assertEquals(link, system.takeLegacyBrowserLink())
                 store.awaitWrites()
+                assertTrue(
+                    runCatching { system.prepareLegacyBrowserLink() }
+                        .exceptionOrNull() is IOException,
+                )
+                assertNull(system.takeLegacyBrowserLink())
                 assertTrue(system.rollbacks.value > before)
                 assertFalse(system.isKioskControlPanelSticky)
                 assertFalse(system.showLegacyLocalFileLinks)
@@ -200,11 +204,49 @@ class SettingsStoreTest {
                 check(backup.renameTo(file))
             }
 
-            assertNull(SystemSettings(app).takeLegacyBrowserLink())
-            store.awaitWrites()
+            system.prepareLegacyBrowserLink()
+            // A replacement activity can take over after the durable clear.
+            val recreated = SystemSettings(app)
+            recreated.prepareLegacyBrowserLink()
+            assertEquals(link, recreated.takeLegacyBrowserLink())
+            assertNull(system.takeLegacyBrowserLink())
             restart()
             assertEquals("", SystemSettings(app).intentUrl)
         }
+
+    @Test
+    fun failedLegacyLinkClearCannotReplayAfterAProcessRestart() = runBlocking {
+        val link = "https://example.org/once"
+        val first = SystemSettings(app)
+        first.intentUrl = link
+        SettingsStores.get(app).system.awaitWrites()
+
+        val file = app.preferencesDataStoreFile(SystemSettings.PREFS_NAME)
+        val backup = file.resolveSibling("pending-link")
+        check(file.renameTo(backup))
+        try {
+            check(file.mkdir())
+            val failure = runCatching {
+                first.prepareLegacyBrowserLink()
+            }
+                .exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertNull(first.takeLegacyBrowserLink())
+            assertEquals(link, first.intentUrl)
+        } finally {
+            check(file.delete())
+            check(backup.renameTo(file))
+        }
+
+        restart()
+        val next = SystemSettings(app)
+        next.prepareLegacyBrowserLink()
+        assertEquals(link, next.takeLegacyBrowserLink())
+        restart()
+        val last = SystemSettings(app)
+        last.prepareLegacyBrowserLink()
+        assertNull(last.takeLegacyBrowserLink())
+    }
 
     @Test
     fun delayedRemovalOrRedactionCannotOverwriteANewerEndpoint() = runBlocking {

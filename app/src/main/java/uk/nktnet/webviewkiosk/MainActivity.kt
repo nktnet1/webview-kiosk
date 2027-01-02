@@ -56,6 +56,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -84,6 +85,7 @@ import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
+import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.states.LockStateSingleton
 import uk.nktnet.webviewkiosk.states.ThemeStateSingleton
@@ -318,7 +320,11 @@ open class MainActivity : AppCompatActivity() {
             }
         }
         val restrictions = ManagedRestrictions.get(applicationContext)
-        if (restrictions.isReady) {
+        val browser = javaClass == MainActivity::class.java
+        if (
+            restrictions.isReady &&
+                (!browser || SystemSettings(applicationContext).intentUrl.isEmpty())
+        ) {
             initializeActivity()
         } else {
             // Do not navigate, authenticate, or handle remote commands using
@@ -359,6 +365,26 @@ open class MainActivity : AppCompatActivity() {
             }
             lifecycleScope.launch {
                 restrictions.awaitCurrent()
+                if (browser && !isFinishing && !isDestroyed) {
+                    try {
+                        SystemSettings(applicationContext).prepareLegacyBrowserLink()
+                    } catch (error: IOException) {
+                        // Leave the link unopened for a later launch. A full
+                        // disk must not prevent the kiosk from starting.
+                        Log.e(
+                            Constants.APP_SCHEME,
+                            "Could not clear pending browser link",
+                            error,
+                        )
+                        ToastManager.show(
+                            applicationContext,
+                            getString(R.string.ui_settings_commit_failed),
+                        )
+                    }
+                    // onStart or a policy broadcast can supersede the first read
+                    // while the browser waits for the one-time clear.
+                    restrictions.awaitCurrent()
+                }
                 if (isFinishing || isDestroyed) {
                     return@launch
                 }
@@ -450,7 +476,9 @@ open class MainActivity : AppCompatActivity() {
             uploadingFileUri = null
             deferredHomeNavigation = false
         }
-        if (javaClass == MainActivity::class.java) {
+        // The initial settings read can finish after onResume. Pick up the
+        // link before startReadyHost can redirect to the Android 6 kiosk.
+        if (resumedForLockTask) {
             restoreLegacyBrowserLink()
         }
 
@@ -805,6 +833,9 @@ open class MainActivity : AppCompatActivity() {
     // Older releases could leave a browser link in preferences. A new launch
     // takes precedence, and the HOME task should never claim that link.
     private fun restoreLegacyBrowserLink() {
+        if (javaClass != MainActivity::class.java) {
+            return
+        }
         val legacyUrl = systemSettings.takeLegacyBrowserLink() ?: return
         if (
             !pendingHomeNavigation && pendingUrl == null && uploadingFileUri == null
@@ -1119,6 +1150,9 @@ open class MainActivity : AppCompatActivity() {
         // when we are still waiting for the first snapshot.
         ManagedRestrictions.get(applicationContext).requestRefresh()
         if (ready) {
+            // A paused host must leave the link for its replacement if the
+            // clear finished after Android saved the old activity's state.
+            restoreLegacyBrowserLink()
             resumeReadyHost()
         }
     }

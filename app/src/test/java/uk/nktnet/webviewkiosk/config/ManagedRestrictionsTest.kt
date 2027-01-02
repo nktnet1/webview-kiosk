@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.UserManager
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.lifecycleScope
 import com.hivemq.client.mqtt.MqttClientState
 import java.io.File
@@ -869,9 +870,66 @@ class ManagedRestrictionsTest {
         }
         val browser = startBrowserTask()
         try {
+            awaitMainThreadCondition {
+                storage.intentUrl.isEmpty() && browser.get().launchLockReady
+            }
             assertEquals(legacy, browser.get().consumeWebViewStartUrl())
             assertNull(browser.get().consumeWebViewStartUrl())
             assertEquals("", storage.intentUrl)
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun failedLegacyLinkCleanupLetsTheKioskStartWithoutOpeningTheLink() {
+        val storage = SystemSettings(app)
+        val link = "https://example.com/legacy"
+        storage.intentUrl = link
+        runBlocking { SettingsStores.get(app).system.awaitWrites() }
+        val file = app.preferencesDataStoreFile(SystemSettings.PREFS_NAME)
+        val backup = file.resolveSibling("browser-settings")
+        check(file.renameTo(backup))
+        try {
+            check(file.mkdir())
+            val browser = startBrowserTask()
+            try {
+                awaitMainThreadCondition { browser.get().launchLockReady }
+                assertNull(browser.get().consumeWebViewStartUrl())
+                assertEquals(link, storage.intentUrl)
+            } finally {
+                browser.pause().stop().destroy()
+            }
+        } finally {
+            check(file.delete())
+            check(backup.renameTo(file))
+        }
+        val retry = startBrowserTask()
+        try {
+            awaitMainThreadCondition { retry.get().launchLockReady }
+            assertEquals(link, retry.get().consumeWebViewStartUrl())
+            assertNull(retry.get().consumeWebViewStartUrl())
+        } finally {
+            retry.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recreatingTheBrowserDuringLegacyLinkCleanupKeepsOneLaunch() {
+        val link = "https://example.com/pending"
+        val storage = SystemSettings(app)
+        storage.intentUrl = link
+        runBlocking { SettingsStores.get(app).system.awaitWrites() }
+        val original =
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val first = startBrowserTask()
+        val browser = restoreHost(first, MainActivity::class.java, original)
+        try {
+            awaitMainThreadCondition {
+                storage.intentUrl.isEmpty() && browser.get().launchLockReady
+            }
+            assertEquals(link, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
         } finally {
             browser.pause().stop().destroy()
         }
@@ -884,6 +942,9 @@ class ManagedRestrictionsTest {
         val latest = "https://example.com/fresh"
         val browser = startBrowserTask(latest)
         try {
+            awaitMainThreadCondition {
+                storage.intentUrl.isEmpty() && browser.get().launchLockReady
+            }
             assertEquals(latest, browser.get().consumeWebViewStartUrl())
             assertNull(browser.get().consumeWebViewStartUrl())
             assertEquals("", storage.intentUrl)

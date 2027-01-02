@@ -1739,7 +1739,7 @@ private constructor(
                     store.commit(update = applySettings)
                 } else {
                     restrictions.withPolicyApproval(approved) { allowed ->
-                        store.commit(allowed, applySettings)
+                        store.commit(allowed, update = applySettings)
                     } == true
                 }
             } catch (e: CancellationException) {

@@ -134,13 +134,15 @@ internal class ContentBlockingService(
     // A successful Settings read schedules one retry on the next WebView entry.
     @WorkerThread
     fun listsForSettings(): List<ImportedFilterList> {
-        val previous = completedLoad.value
         val lists = store.list()
-        if (previous.error is FilterIndexReadException) {
-            synchronized(this) {
-                if (previous.revision == generation.get()) {
-                    _rulesPending.value = true
-                }
+        // The loader may have failed while Settings was reading the index.
+        synchronized(this) {
+            val latest = completedLoad.value
+            if (
+                latest.revision == generation.get() &&
+                    latest.error is FilterIndexReadException
+            ) {
+                _rulesPending.value = true
             }
         }
         return lists

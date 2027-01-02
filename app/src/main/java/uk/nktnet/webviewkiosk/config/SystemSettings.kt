@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.util.UUID
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
@@ -71,11 +72,25 @@ class SystemSettings(val context: Context) {
         get() = store.snapshot.valueOrNull(INTENT_URL).orEmpty()
         set(value) = store.edit { it[INTENT_URL] = value }
 
-    internal fun takeLegacyBrowserLink(): String? {
-        val pending = intentUrl.takeIf { it.isNotEmpty() } ?: return null
-        intentUrl = ""
-        return pending.takeIf { stores.legacyLinkClaimed.compareAndSet(false, true) }
+    // Do not open an old link until its removal survives a process restart.
+    internal suspend fun prepareLegacyBrowserLink() {
+        // A waiting activity can resume as soon as commit releases its writer.
+        // Serialize the entire handoff so it cannot see an empty URL before
+        // the previous activity has made the cleared link available.
+        stores.browserLinkPreparation.withLock {
+            val pending = intentUrl.takeIf { it.isNotEmpty() } ?: return
+            val cleared =
+                store.commit(approved = { intentUrl == pending }) {
+                    it.remove(INTENT_URL)
+                }
+            if (cleared) {
+                stores.clearedBrowserLink.set(pending)
+            }
+        }
     }
+
+    internal fun takeLegacyBrowserLink(): String? =
+        stores.clearedBrowserLink.getAndSet(null)
 
     var unifiedpushEndpoint: UnifiedPushEndpoint?
         get() {
@@ -119,7 +134,14 @@ class SystemSettings(val context: Context) {
     internal suspend fun replaceEndpoint(
         expected: UnifiedPushEndpoint,
         replacement: UnifiedPushEndpoint?,
-    ): Boolean = saveEndpoint(replacement) { unifiedpushEndpoint == expected }
+        preflight: suspend () -> Boolean = { true },
+    ): Boolean =
+        store.commit(
+            approved = { unifiedpushEndpoint == expected },
+            preflight = preflight,
+        ) {
+            it.setEndpoint(replacement)
+        }
 
     var urlBeforeNavigation by mutableStateOf("")
     var urlBeingHandled by mutableStateOf("")

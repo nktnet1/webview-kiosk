@@ -7,7 +7,9 @@ import java.io.IOException
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -43,7 +45,7 @@ class ContentBlockingServiceTest {
         service = ContentBlockingService(store, engine, executor)
     }
 
-    private fun simulateIndexFailure(unavailable: () -> Boolean) {
+    private fun simulateIndexFailure(unavailable: suspend () -> Boolean) {
         val context = RuntimeEnvironment.getApplication()
         val index = FilterListStore.indexStore(context)
         val intermittent =
@@ -87,6 +89,38 @@ class ContentBlockingServiceTest {
         service.prepareForWebView()
         assertTrue(executor.queue.isEmpty())
     }
+
+    @Test
+    fun settingsReadRecoversAnIndexFailureReportedWhileTheReadWasPending() =
+        runBlocking {
+            val item =
+                store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+            val reading = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            simulateIndexFailure {
+                if (reading.complete(Unit)) {
+                    // Hold the Settings read until the queued loader has failed.
+                    withTimeout(5.seconds) { resume.await() }
+                    false
+                } else {
+                    !resume.isCompleted
+                }
+            }
+            service.start()
+            val lists = async(Dispatchers.IO) { service.listsForSettings() }
+            withTimeout(5.seconds) { reading.await() }
+            executor.runNext()
+            assertEquals(BlockingStatus.ERROR, service.status.value)
+            resume.complete(Unit)
+            assertEquals(listOf(item), lists.await())
+            assertTrue(service.rulesPending.value)
+            assertTrue(executor.queue.isEmpty())
+
+            service.prepareForWebView()
+            executor.runAll()
+            assertTrue(service.hasActiveRules)
+            assertEquals(1, engine.replacements)
+        }
 
     @Test
     fun manualRetryConsumesIndexRecoveryEvenIfStorageFailsAgain() {
