@@ -42,13 +42,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.unifiedpush.UnifiedPushEndpoint
+import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.managers.UnifiedPushManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
 import uk.nktnet.webviewkiosk.utils.normaliseInfoText
@@ -56,6 +59,7 @@ import uk.nktnet.webviewkiosk.utils.normaliseInfoText
 @Composable
 fun UnifiedPushControlButtons() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val userSettings = remember { UserSettings(context) }
     val systemSettings = remember { SystemSettings(context) }
 
@@ -72,21 +76,46 @@ fun UnifiedPushControlButtons() {
     var showValuesCheckbox by remember { mutableStateOf(false) }
 
     var showUnregisterConfirm by remember { mutableStateOf(false) }
-    var showRedactConfirm by remember { mutableStateOf(false) }
+    var redactTarget by remember { mutableStateOf<UnifiedPushEndpoint?>(null) }
+    var saving by remember { mutableStateOf(false) }
 
     val isRedacted = endpoint?.redacted == true
     val showValues = isRedacted || showValuesCheckbox
 
+    suspend fun replaceEndpoint(
+        previous: UnifiedPushEndpoint,
+        next: UnifiedPushEndpoint?,
+    ): Boolean {
+        return try {
+            systemSettings.replaceEndpoint(previous, next)
+        } catch (_: IOException) {
+            ToastManager.show(
+                context,
+                context.getString(R.string.ui_settings_commit_failed),
+            )
+            false
+        }
+    }
+
     LaunchedEffect(Unit) {
+        var failedRemoval: UnifiedPushEndpoint? = null
         while (true) {
             delay(1000.milliseconds)
             savedDistributor = UnifiedPushManager.getSavedDistributor(context)
             ackDistributor = UnifiedPushManager.getAckDistributor(context)
-            if (ackDistributor.isNullOrBlank()) {
-                endpoint = null
-                systemSettings.unifiedpushEndpoint = null
-            } else {
+            val saved = systemSettings.unifiedpushEndpoint
+            if (ackDistributor.isNullOrBlank() && saved != null) {
+                // Avoid an endless save and toast loop if storage is unavailable.
+                // A new registration or reopening the screen permits another try.
+                if (saved != failedRemoval && !saving) {
+                    if (!replaceEndpoint(saved, null)) {
+                        failedRemoval = saved
+                    }
+                }
                 endpoint = systemSettings.unifiedpushEndpoint
+            } else {
+                failedRemoval = null
+                endpoint = saved
             }
         }
     }
@@ -195,13 +224,13 @@ fun UnifiedPushControlButtons() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             TextButton(
-                                enabled = endpoint != null && !isRedacted,
+                                enabled = !saving && endpoint != null && !isRedacted,
                                 colors =
                                     ButtonDefaults.textButtonColors(
                                         contentColor =
                                             MaterialTheme.colorScheme.error,
                                     ),
-                                onClick = { showRedactConfirm = true },
+                                onClick = { redactTarget = endpoint },
                             ) {
                                 Text(stringResource(R.string.ui_redact))
                             }
@@ -235,6 +264,7 @@ fun UnifiedPushControlButtons() {
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(
+                enabled = !saving,
                 onClick = { showUnregisterConfirm = true },
                 modifier = Modifier.weight(1f),
                 colors =
@@ -246,6 +276,7 @@ fun UnifiedPushControlButtons() {
                 Text(stringResource(R.string.ui_unregister))
             }
             Button(
+                enabled = !saving,
                 onClick = { UnifiedPushManager.register(context) },
                 modifier = Modifier.weight(1f),
                 colors =
@@ -264,8 +295,16 @@ fun UnifiedPushControlButtons() {
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            UnifiedPushManager.unregister(context)
                             showUnregisterConfirm = false
+                            saving = true
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                try {
+                                    UnifiedPushManager.unregister(context)
+                                    endpoint = systemSettings.unifiedpushEndpoint
+                                } finally {
+                                    saving = false
+                                }
+                            }
                         },
                     ) {
                         Text(
@@ -296,19 +335,28 @@ fun UnifiedPushControlButtons() {
             )
         }
 
-        if (showRedactConfirm) {
+        redactTarget?.let { target ->
             AlertDialog(
-                onDismissRequest = { showRedactConfirm = false },
+                onDismissRequest = { redactTarget = null },
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            val redactedEndpoint =
-                                UnifiedPushEndpoint.createRedactEndpoint(
-                                    endpoint?.temporary ?: false,
-                                )
-                            systemSettings.unifiedpushEndpoint = redactedEndpoint
-                            endpoint = redactedEndpoint
-                            showRedactConfirm = false
+                            redactTarget = null
+                            saving = true
+                            showValuesCheckbox = false
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                try {
+                                    replaceEndpoint(
+                                        target,
+                                        UnifiedPushEndpoint.createRedactEndpoint(
+                                            target.temporary,
+                                        ),
+                                    )
+                                    endpoint = systemSettings.unifiedpushEndpoint
+                                } finally {
+                                    saving = false
+                                }
+                            }
                         },
                     ) {
                         Text(
@@ -318,7 +366,7 @@ fun UnifiedPushControlButtons() {
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showRedactConfirm = false }) {
+                    TextButton(onClick = { redactTarget = null }) {
                         Text(stringResource(R.string.ui_cancel))
                     }
                 },

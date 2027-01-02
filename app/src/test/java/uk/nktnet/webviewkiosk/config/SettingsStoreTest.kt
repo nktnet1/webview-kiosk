@@ -10,11 +10,13 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -124,6 +126,103 @@ class SettingsStoreTest {
     }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
+    fun leftoverSystemXmlCannotRestoreAnUnregisteredEndpoint() = runBlocking {
+        val legacy = app.getSharedPreferences("system_settings", 0)
+        val endpoint =
+            """{"pubKeySet":null,"url":"https://push.example/old","temporary":false,"redacted":false}"""
+        legacy
+            .edit()
+            .putString("app_instance_id", "original")
+            .putString("unifiedpush_endpoint", endpoint)
+            .putString("intent_url", "")
+            .putBoolean("show_legacy_local_file_links", false)
+            .putBoolean("is_kiosk_control_panel_sticky", false)
+            .putFloat("menu_offset_x", 10f)
+            .putFloat("menu_offset_y", 20f)
+            .putString("history_stack", "[]")
+            .commit()
+        app.prepareLegacyUpgrade()
+        ManagedRestrictions.get(app).awaitReady()
+        assertEquals(
+            "https://push.example/old",
+            SystemSettings(app).unifiedpushEndpoint?.url,
+        )
+
+        // A process can stop between the DataStore write and XML cleanup.
+        // Retry cleanup even with a complete set of target keys.
+        legacy.edit().putString("unifiedpush_endpoint", endpoint).commit()
+        restart()
+        assertEquals(setOf("history_stack"), legacy.all.keys)
+
+        SystemSettings(app).unifiedpushEndpoint = null
+        SettingsStores.get(app).system.awaitWrites()
+        legacy
+            .edit()
+            .putString("app_instance_id", "stale")
+            .putString("unifiedpush_endpoint", endpoint)
+            .commit()
+        restart()
+        assertNull(SystemSettings(app).unifiedpushEndpoint)
+        assertEquals("original", SystemSettings(app).appInstanceId)
+        assertEquals(mapOf("history_stack" to "[]"), legacy.all)
+    }
+
+    @Test
+    fun failedSystemEditsRevertWithoutReplayingALegacyLinkOnRecreation() =
+        runBlocking {
+            val system = SystemSettings(app)
+            val link = "https://example.org/once"
+            system.intentUrl = link
+            system.setMenuOffset(12f, 42f)
+            val store = SettingsStores.get(app).system
+            store.awaitWrites()
+
+            val file = app.preferencesDataStoreFile(SystemSettings.PREFS_NAME)
+            val backup = file.resolveSibling("saved-system-settings")
+            check(file.renameTo(backup))
+            try {
+                check(file.mkdir())
+                val before = system.rollbacks.value
+                system.showLegacyLocalFileLinks = true
+                system.isKioskControlPanelSticky = true
+                system.setMenuOffset(3f, 5f)
+                assertEquals(link, system.takeLegacyBrowserLink())
+                store.awaitWrites()
+                assertTrue(system.rollbacks.value > before)
+                assertFalse(system.isKioskControlPanelSticky)
+                assertFalse(system.showLegacyLocalFileLinks)
+                assertEquals(12f, system.menuOffsetX, 0f)
+                assertEquals(42f, system.menuOffsetY, 0f)
+                assertEquals(link, system.intentUrl)
+            } finally {
+                check(file.delete())
+                check(backup.renameTo(file))
+            }
+
+            assertNull(SystemSettings(app).takeLegacyBrowserLink())
+            store.awaitWrites()
+            restart()
+            assertEquals("", SystemSettings(app).intentUrl)
+        }
+
+    @Test
+    fun delayedRemovalOrRedactionCannotOverwriteANewerEndpoint() = runBlocking {
+        val system = SystemSettings(app)
+        val previous =
+            UnifiedPushEndpoint(null, "https://example.org/old", false, false)
+        val next = previous.copy(url = "https://example.org/new")
+        val redacted = UnifiedPushEndpoint.createRedactEndpoint(false)
+        assertTrue(system.saveEndpoint(next) { true })
+        assertFalse(system.replaceEndpoint(previous, null))
+        assertFalse(system.replaceEndpoint(previous, redacted))
+        assertEquals(next, system.unifiedpushEndpoint)
+        assertTrue(system.replaceEndpoint(next, redacted))
+        restart()
+        assertEquals(redacted, SystemSettings(app).unifiedpushEndpoint)
+    }
+
+    @Test
     fun malformedLegacyValuesUseDefaultsWithoutLosingOtherSettings() = runBlocking {
         app.getSharedPreferences("user_settings", 0)
             .edit()
@@ -136,7 +235,8 @@ class SettingsStoreTest {
             .edit()
             .putString("unifiedpush_endpoint", "{")
             .commit()
-        restart()
+        app.prepareLegacyUpgrade()
+        ManagedRestrictions.get(app).awaitReady()
         val settings = UserSettings(app)
         assertEquals(-1, settings.brightness)
         assertEquals(Constants.WEBSITE_URL, settings.homeUrl)
@@ -231,6 +331,59 @@ class SettingsStoreTest {
             )
             assertTrue(runCatching { stores.user.snapshot }.isFailure)
             assertTrue(file.readBytes().contentEquals(invalid))
+        }
+
+    @Test
+    fun failedMqttDisableDoesNotNotifyTheServiceAndCanRetry() = runBlocking {
+        val file = DelayedStore()
+        file.release.complete(Unit)
+        val store = SettingsStore(file, this)
+        store.load()
+        val settings = UserSettings(app, store)
+        val key = booleanPreferencesKey(UserSettingsKeys.Mqtt.ENABLED)
+        settings.mqttEnabled = true
+        store.awaitWrites()
+        var notifications = 0
+        settings
+            .observeChanges(key) { notifications++ }
+            .use {
+                file.failure = IOException("out of space")
+                val result = runCatching {
+                    settings.commitSetting(key, false) { true }
+                }
+                assertTrue(result.exceptionOrNull() is IOException)
+                assertTrue(settings.mqttEnabled)
+                assertEquals(0, notifications)
+                assertTrue(settings.commitSetting(key, false) { true })
+                assertFalse(settings.mqttEnabled)
+                assertEquals(1, notifications)
+            }
+    }
+
+    @Test
+    fun queuedSaveCannotOverwriteANewerPasswordAndIsPrivateUntilSaved() =
+        runBlocking {
+            val file = DelayedStore()
+            val store = SettingsStore(file, this)
+            store.load()
+            val settings = UserSettings(app, store)
+            val key =
+                stringPreferencesKey(UserSettingsKeys.Device.CUSTOM_AUTH_PASSWORD)
+            val first =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    settings.commitSetting(key, "first") { true }
+                }
+            file.started.await()
+            val second =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    settings.commitSetting(key, "second") { true }
+                }
+            assertEquals("", settings.customAuthPassword)
+            file.release.complete(Unit)
+            assertTrue(first.await())
+            assertFalse(second.await())
+            assertEquals("first", settings.customAuthPassword)
+            assertEquals("first", file.data.value[key])
         }
 
     @Test
@@ -337,6 +490,63 @@ class SettingsStoreTest {
         store.awaitWrites()
         assertEquals(2, file.updates)
         assertEquals(store.snapshot, file.data.value)
+    }
+
+    @Test
+    fun cancelledStorageOperationDoesNotStrandSubsequentSaves() = runBlocking {
+        val file = DelayedStore()
+        file.release.complete(Unit)
+        val store = SettingsStore(file, this)
+        store.load()
+        val key = stringPreferencesKey("value")
+        file.failure = CancellationException("write cancelled")
+        store.edit { it[key] = "first" }
+        store.awaitWrites()
+        assertEquals(1L, store.rollbacks.value)
+        assertNull(store.snapshot[key])
+        store.edit { it[key] = "retry" }
+        store.awaitWrites()
+        assertEquals("retry", file.data.value[key])
+
+        file.failure = CancellationException("commit cancelled")
+        val result = runCatching { store.commit { it[key] = "second" } }
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals("retry", store.snapshot[key])
+        assertTrue(store.commit { it[key] = "saved" })
+        assertEquals("saved", file.data.value[key])
+    }
+
+    @Test
+    fun cancelledCallerCannotStartACommit() = runBlocking {
+        val file = DelayedStore()
+        file.release.complete(Unit)
+        val store = SettingsStore(file, this)
+        store.load()
+        val key = stringPreferencesKey("value")
+        val cancelled =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                cancel()
+                store.commit { it[key] = "should not be saved" }
+            }
+        cancelled.join()
+        assertTrue(cancelled.isCancelled)
+        assertEquals(0, file.updates)
+        assertNull(store.snapshot[key])
+    }
+
+    @Test
+    fun callerCancellationDoesNotInterruptAnAcceptedCommit() = runBlocking {
+        val file = DelayedStore()
+        val store = SettingsStore(file, this)
+        store.load()
+        val key = stringPreferencesKey("value")
+        val accepted = async { store.commit { it[key] = "accepted" } }
+        file.started.await()
+        accepted.cancel()
+        file.release.complete(Unit)
+        accepted.join()
+        assertEquals("accepted", store.snapshot[key])
+        assertEquals(file.data.value, store.snapshot)
     }
 
     @Test

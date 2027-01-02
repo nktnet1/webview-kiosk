@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -25,7 +26,11 @@ data class HistoryEntry(
 )
 
 class SystemSettings(val context: Context) {
-    private val store = SettingsStores.get(context).system
+    private val stores = SettingsStores.get(context)
+    private val store = stores.system
+
+    internal val rollbacks
+        get() = store.rollbacks
 
     var menuOffsetX: Float
         get() = store.snapshot.valueOrNull(MENU_OFFSET_X) ?: -1f
@@ -66,6 +71,12 @@ class SystemSettings(val context: Context) {
         get() = store.snapshot.valueOrNull(INTENT_URL).orEmpty()
         set(value) = store.edit { it[INTENT_URL] = value }
 
+    internal fun takeLegacyBrowserLink(): String? {
+        val pending = intentUrl.takeIf { it.isNotEmpty() } ?: return null
+        intentUrl = ""
+        return pending.takeIf { stores.legacyLinkClaimed.compareAndSet(false, true) }
+    }
+
     var unifiedpushEndpoint: UnifiedPushEndpoint?
         get() {
             val json =
@@ -104,6 +115,12 @@ class SystemSettings(val context: Context) {
         approved: () -> Boolean,
     ): Boolean = store.commit(approved) { it.setEndpoint(endpoint) }
 
+    // A late poll or confirmation must not delete a newer registration.
+    internal suspend fun replaceEndpoint(
+        expected: UnifiedPushEndpoint,
+        replacement: UnifiedPushEndpoint?,
+    ): Boolean = saveEndpoint(replacement) { unifiedpushEndpoint == expected }
+
     var urlBeforeNavigation by mutableStateOf("")
     var urlBeingHandled by mutableStateOf("")
 
@@ -120,9 +137,12 @@ class SystemSettings(val context: Context) {
         private val UNIFIEDPUSH_ENDPOINT =
             stringPreferencesKey("unifiedpush_endpoint")
 
+        internal fun hasPersistedIdentity(values: Preferences) =
+            !values.valueOrNull(APP_INSTANCE_ID).isNullOrEmpty()
+
         // Persist a new identity before MQTT or UnifiedPush can advertise it.
         internal fun ensureInstanceId(values: MutablePreferences) {
-            if (values.valueOrNull(APP_INSTANCE_ID).isNullOrEmpty()) {
+            if (!hasPersistedIdentity(values)) {
                 values[APP_INSTANCE_ID] = UUID.randomUUID().toString()
             }
         }

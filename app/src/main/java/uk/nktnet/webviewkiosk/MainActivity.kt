@@ -805,11 +805,7 @@ open class MainActivity : AppCompatActivity() {
     // Older releases could leave a browser link in preferences. A new launch
     // takes precedence, and the HOME task should never claim that link.
     private fun restoreLegacyBrowserLink() {
-        val legacyUrl = systemSettings.intentUrl
-        if (legacyUrl.isEmpty()) {
-            return
-        }
-        systemSettings.intentUrl = ""
+        val legacyUrl = systemSettings.takeLegacyBrowserLink() ?: return
         if (
             !pendingHomeNavigation && pendingUrl == null && uploadingFileUri == null
         ) {

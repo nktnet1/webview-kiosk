@@ -96,6 +96,28 @@ private constructor(
         }
     }
 
+    // Use for interactive edits that affect a running service or authentication.
+    // Recheck after any policy refresh or queued write, including a concurrent
+    // remote change to this same setting.
+    internal suspend fun <T : Any> commitSetting(
+        key: Preferences.Key<T>,
+        value: T,
+        approved: () -> Boolean,
+    ): Boolean {
+        val before = store.snapshot
+        return restrictions.withPolicyApproval(approved) { allowed ->
+            store.commit(
+                approved = {
+                    allowed() &&
+                        !isRestricted(key.name) &&
+                        before.asMap()[key] == store.snapshot.asMap()[key]
+                },
+            ) { values ->
+                values[key] = value
+            }
+        } == true
+    }
+
     // The storage key fixes the on-disk type. Managed values always take
     // precedence, including when the managed value is malformed.
     private inline fun <reified S : Any, T> setting(
@@ -474,8 +496,15 @@ private constructor(
                     aliases.enqueueRetain(activeSiteKeys(), revision)
                 } else if (aliases.isCurrent(revision)) {
                     // Discard decisions made using the rolled-back rules.
-                    aliases.invalidateSelections()
-                    val _ = runCatching { WebView.clearClientCertPreferences(null) }
+                    if (mutualTlsPref != previous) {
+                        // A concurrent import survived while the local edit failed.
+                        refreshMutualTlsState()
+                    } else {
+                        aliases.invalidateSelections()
+                        val _ = runCatching {
+                            WebView.clearClientCertPreferences(null)
+                        }
+                    }
                 }
             }
         }

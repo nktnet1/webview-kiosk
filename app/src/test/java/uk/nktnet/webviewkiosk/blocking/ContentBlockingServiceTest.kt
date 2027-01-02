@@ -1,15 +1,22 @@
 package uk.nktnet.webviewkiosk.blocking
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import java.io.File
+import java.io.IOException
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -29,11 +36,93 @@ class ContentBlockingServiceTest {
     @Before
     fun setup() {
         val context = RuntimeEnvironment.getApplication()
-        java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
+        File(context.filesDir, "content-blocking-lists").deleteRecursively()
         store = FilterListStore(context, validator = {})
         engine = FakeEngine()
         executor = QueuedExecutor()
         service = ContentBlockingService(store, engine, executor)
+    }
+
+    private fun simulateIndexFailure(unavailable: () -> Boolean) {
+        val context = RuntimeEnvironment.getApplication()
+        val index = FilterListStore.indexStore(context)
+        val intermittent =
+            object : DataStore<Preferences> by index {
+                override val data = flow {
+                    if (unavailable()) {
+                        throw IOException("Index unavailable")
+                    }
+                    emitAll(index.data)
+                }
+            }
+        store = FilterListStore(context, validator = {}, preferences = intermittent)
+        service = ContentBlockingService(store, engine, executor)
+    }
+
+    @Test
+    fun recoveredIndexRetriesOnceWhenReturningToTheWebView() {
+        val item = store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+        var offline = true
+        simulateIndexFailure { offline }
+        service.start()
+        executor.runAll()
+        assertTrue(service.initialLoadComplete.value)
+        assertEquals(BlockingStatus.ERROR, service.status.value)
+        assertFalse(service.hasActiveRules)
+        assertThrows(FilterIndexReadException::class.java) {
+            service.listsForSettings()
+        }
+        assertFalse(service.rulesPending.value)
+
+        offline = false
+        assertEquals(listOf(item), service.listsForSettings())
+        assertTrue(service.rulesPending.value)
+        assertTrue(executor.queue.isEmpty())
+        service.prepareForWebView()
+        assertEquals(BlockingStatus.LOADING, service.status.value)
+        executor.runAll()
+        assertTrue(service.hasActiveRules)
+        assertEquals(1, engine.replacements)
+        service.listsForSettings()
+        service.prepareForWebView()
+        assertTrue(executor.queue.isEmpty())
+    }
+
+    @Test
+    fun manualRetryConsumesIndexRecoveryEvenIfStorageFailsAgain() {
+        store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+        var offline = false
+        simulateIndexFailure { offline }
+        service.start()
+        executor.runAll()
+        offline = true
+        service.reload()
+        executor.runAll()
+        assertTrue(service.hasActiveRules)
+        offline = false
+        service.listsForSettings()
+        assertTrue(service.rulesPending.value)
+        offline = true
+        service.reload()
+        executor.runAll()
+        assertEquals(BlockingStatus.ERROR, service.status.value)
+        assertTrue(service.hasActiveRules)
+        assertFalse(service.rulesPending.value)
+        service.prepareForWebView()
+        assertTrue(executor.queue.isEmpty())
+    }
+
+    @Test
+    fun readingTheIndexDoesNotRetryAMissingRuleFile() {
+        val item = store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(context.filesDir, "content-blocking-lists")
+        assertTrue(File(directory, "${item.id}.txt").delete())
+        service.start()
+        executor.runAll()
+        assertEquals(BlockingStatus.ERROR, service.status.value)
+        assertEquals(listOf(item), service.listsForSettings())
+        assertFalse(service.rulesPending.value)
     }
 
     @Test

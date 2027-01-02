@@ -10,7 +10,6 @@ import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.ui.components.setting.ForegroundServiceNotificationPermissionContent
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.BooleanSettingFieldItem
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
-import uk.nktnet.webviewkiosk.utils.initMqttForegroundService
 
 @Composable
 fun MqttUseForegroundServiceSetting() {
@@ -27,15 +26,9 @@ fun MqttUseForegroundServiceSetting() {
         initialValue = userSettings.mqttUseForegroundService,
         settingKey = settingKey,
         restricted = userSettings.isRestricted(settingKey),
-        onSave = { isEnabled ->
-            val isChanged = isEnabled != userSettings.mqttUseForegroundService
-            if (isChanged) {
-                userSettings.mqttUseForegroundService = isEnabled
-                initMqttForegroundService(
-                    context,
-                    userSettings.mqttEnabled && isEnabled,
-                )
-            }
+        persist = { requested ->
+            requested == userSettings.mqttUseForegroundService ||
+                userSettings.saveMqttServiceSetting(settingKey, requested)
         },
         extraContentForValue = { enabled ->
             ForegroundServiceNotificationPermissionContent(

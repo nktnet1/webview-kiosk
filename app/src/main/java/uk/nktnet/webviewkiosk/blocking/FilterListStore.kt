@@ -29,6 +29,9 @@ internal enum class FilterListType {
     PRESET,
 }
 
+internal class FilterIndexReadException(cause: IOException) :
+    IOException("Cannot read the filter list index", cause)
+
 internal data class ImportedFilterList(
     val id: String,
     val name: String,
@@ -83,6 +86,9 @@ internal class FilterListStore(
         File(context.applicationContext.filesDir, "content-blocking-lists")
     private val cacheDirectory = context.applicationContext.cacheDir
 
+    fun sharesIndexWith(other: FilterListStore): Boolean =
+        preferences === other.preferences
+
     fun <T> withDownloadFile(useFile: (File) -> T): T {
         val file = File.createTempFile("filter-download-", ".tmp", cacheDirectory)
         try {
@@ -96,7 +102,12 @@ internal class FilterListStore(
     @WorkerThread
     fun list(): List<ImportedFilterList> {
         // A damaged legacy key must never crash Settings or activate unknown rules.
-        val snapshot = runBlocking { preferences.data.first() }
+        val snapshot =
+            try {
+                runBlocking { preferences.data.first() }
+            } catch (e: IOException) {
+                throw FilterIndexReadException(e)
+            }
         val json = snapshot.valueOrNull(INDEX_KEY) ?: return emptyList()
         val records = runCatching {
             JSONArray(json)

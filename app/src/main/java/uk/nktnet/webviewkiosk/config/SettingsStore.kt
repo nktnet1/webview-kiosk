@@ -6,15 +6,18 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -34,6 +39,32 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.managers.ToastManager
+
+private class SystemSettingsMigration(app: Context) : DataMigration<Preferences> {
+    private val legacy =
+        SharedPreferencesMigration(
+            app,
+            SystemSettings.PREFS_NAME,
+            SystemSettings.legacyKeys,
+        )
+
+    // Check for leftover XML even when every target key is already present.
+    // An interrupted cleanup must still remove the migrated keys, leaving
+    // pending Room imports alone.
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        legacy.shouldMigrate(emptyPreferences())
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        // The app persists its identity before first use of DataStore. Once
+        // initialized, a missing endpoint can mean the user unregistered.
+        if (SystemSettings.hasPersistedIdentity(currentData)) {
+            return currentData
+        }
+        return legacy.migrate(currentData)
+    }
+
+    override suspend fun cleanUp() = legacy.cleanUp()
+}
 
 /** One DataStore per file, shared by all activities, services and receivers. */
 internal class SettingsStores private constructor(private val app: Context) {
@@ -51,10 +82,10 @@ internal class SettingsStores private constructor(private val app: Context) {
     ): DataStore<Preferences> =
         stores.getOrPut(name) {
             val migration =
-                if (keys == null) {
-                    SharedPreferencesMigration(app, name)
-                } else {
-                    SharedPreferencesMigration(app, name, keys)
+                when {
+                    name == SystemSettings.PREFS_NAME -> SystemSettingsMigration(app)
+                    keys == null -> SharedPreferencesMigration(app, name)
+                    else -> SharedPreferencesMigration(app, name, keys)
                 }
             PreferenceDataStoreFactory.create(
                 migrations = listOf(migration),
@@ -68,6 +99,10 @@ internal class SettingsStores private constructor(private val app: Context) {
         ToastManager.show(app, app.getString(R.string.ui_settings_save_failed))
     }
 
+    // Only the main browser task consumes this pre-DataStore launch. A failed
+    // cleanup must not make it eligible again on activity recreation.
+    val legacyLinkClaimed = AtomicBoolean()
+
     val user =
         SettingsStore(
             preferences(UserSettingsKeys.PREFS_NAME),
@@ -76,7 +111,7 @@ internal class SettingsStores private constructor(private val app: Context) {
         )
     val system =
         SettingsStore(
-            preferences(SystemSettings.PREFS_NAME, SystemSettings.legacyKeys),
+            preferences(SystemSettings.PREFS_NAME),
             scope,
             ::reportSaveFailure,
         )
@@ -232,12 +267,14 @@ internal class SettingsStore(
         approved: () -> Boolean = { true },
         update: (MutablePreferences) -> Unit,
     ): Boolean = writes.withLock {
+        val caller = currentCoroutineContext()
         val pending =
             synchronized(this) {
                 val next = snapshot.updated(update)
                 if (!approved()) {
                     return false
                 }
+                caller.ensureActive()
                 staged = next
                 next
             }
@@ -270,7 +307,10 @@ internal class SettingsStore(
         try {
             saved = dataStore.updateData { pending }
         } catch (error: CancellationException) {
-            throw error
+            // A cancelled storage operation can leave its caller active.
+            // Report that as a failed write so subsequent edits can still save.
+            currentCoroutineContext().ensureActive()
+            throw IOException("Settings write cancelled by storage", error)
         } catch (error: Exception) {
             throw IOException("Unable to save settings", error)
         }

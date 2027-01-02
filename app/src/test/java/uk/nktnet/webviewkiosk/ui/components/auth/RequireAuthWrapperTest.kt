@@ -373,7 +373,11 @@ class RequireAuthWrapperTest {
         )
 
         prompts.single().succeed()
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.OFF
+        }
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             UserSettings(activity).settingsAuthRequirement,
@@ -394,6 +398,11 @@ class RequireAuthWrapperTest {
         click(message(SettingsAuthRequirementOption.REQUIRE.displayLabelRes))
         click(message(R.string.ui_save))
 
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.REQUIRE
+        }
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             UserSettings(activity).settingsAuthRequirement,
@@ -453,7 +462,11 @@ class RequireAuthWrapperTest {
 
         assertEquals(0, prompt.cancelCalls)
         prompt.succeed()
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.OFF
+        }
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             UserSettings(activity).settingsAuthRequirement,
@@ -482,7 +495,11 @@ class RequireAuthWrapperTest {
             prompts.single().info.description,
         )
         prompts.single().succeed()
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.OFF
+        }
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             UserSettings(activity).settingsAuthRequirement,
@@ -503,6 +520,11 @@ class RequireAuthWrapperTest {
         )
         click(message(R.string.ui_import))
 
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.REQUIRE
+        }
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             UserSettings(activity).settingsAuthRequirement,
@@ -572,7 +594,10 @@ class RequireAuthWrapperTest {
         assertTrue(manager.isCurrentCustomAuthRequest(request))
 
         manager.customAuthSuccess(request)
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).customAuthPassword == ""
+        }
         assertEquals("", UserSettings(activity).customAuthPassword)
     }
 
@@ -613,7 +638,10 @@ class RequireAuthWrapperTest {
         assertEquals("existing password", settings.customAuthPassword)
 
         manager.customAuthSuccess(request)
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).customAuthPassword == " replacement password "
+        }
         assertEquals(" replacement password ", settings.customAuthPassword)
     }
 

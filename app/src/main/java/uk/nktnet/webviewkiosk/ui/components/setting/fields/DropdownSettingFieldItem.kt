@@ -9,11 +9,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
@@ -34,7 +37,8 @@ fun <T> DropdownSettingFieldItem(
     extraContentForValue: (@Composable (T) -> Unit)? = null,
     validator: (value: T) -> Boolean = { true },
     validationMessage: String? = null,
-    onSave: (T) -> Unit,
+    onSave: (T) -> Unit = {},
+    persist: (suspend (T) -> Boolean)? = null,
     // Optional deferred approval (e.g. a fresh credential prompt). The value
     // is committed only if the callback invokes approve.
     requestSaveApproval: ((T, approve: () -> Unit) -> Unit)? = null,
@@ -43,7 +47,8 @@ fun <T> DropdownSettingFieldItem(
 ) {
     val context = LocalContext.current
     val userSettings = remember(context) { UserSettings(context) }
-    val canEdit = !restricted && disabledReason == null
+    var saving by remember { mutableStateOf(false) }
+    val canEdit = !restricted && disabledReason == null && !saving
     var showDialog by remember { mutableStateOf(false) }
     var value by remember { mutableStateOf(initialValue) }
     var draftValue by remember { mutableStateOf(initialValue) }
@@ -72,19 +77,23 @@ fun <T> DropdownSettingFieldItem(
     }
 
     if (showDialog) {
+        val scope = rememberCoroutineScope()
         GenericSettingFieldDialog(
             title = label,
             infoText = infoText,
             onDismiss = {
-                approvalGeneration++
-                onDialogDismiss()
-                showDialog = false
+                if (!saving) {
+                    approvalGeneration++
+                    onDialogDismiss()
+                    showDialog = false
+                }
             },
             settingKey = settingKey,
             restricted = restricted,
             disabledReason = disabledReason,
+            saving = saving,
             onSave = {
-                if (canEdit && !draftError) {
+                if (canEdit && !saving && !draftError) {
                     val requestedValue = draftValue
                     val generation = ++approvalGeneration
                     val approve = {
@@ -94,9 +103,25 @@ fun <T> DropdownSettingFieldItem(
                                 draftValue == requestedValue &&
                                 AuthenticationManager.canSaveSettings(userSettings)
                         ) {
-                            value = requestedValue
-                            onSave(requestedValue)
-                            showDialog = false
+                            fun apply() {
+                                value = requestedValue
+                                onSave(requestedValue)
+                                showDialog = false
+                            }
+                            if (persist == null) {
+                                apply()
+                            } else if (!saving) {
+                                saving = true
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    try {
+                                        if (persist(requestedValue)) {
+                                            apply()
+                                        }
+                                    } finally {
+                                        saving = false
+                                    }
+                                }
+                            }
                         }
                     }
                     if (requestSaveApproval == null) {

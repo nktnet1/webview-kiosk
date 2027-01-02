@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -32,6 +33,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.UserSettings
@@ -40,6 +44,7 @@ import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.common.SystemSafeAlertDialog as AlertDialog
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.TextSettingFieldItem
+import uk.nktnet.webviewkiosk.ui.components.setting.fields.saveVerified
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 import uk.nktnet.webviewkiosk.utils.maskPasswordAccessibilityText
 import uk.nktnet.webviewkiosk.utils.normaliseInfoText
@@ -53,6 +58,8 @@ fun CustomAuthPasswordSetting() {
 
     val restricted = userSettings.isRestricted(settingKey)
     val maxCharacters = 128
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
 
     var showConfirmationDialog by remember { mutableStateOf(false) }
 
@@ -98,10 +105,23 @@ fun CustomAuthPasswordSetting() {
                         R.string.ui_this_setting_is_managed_by_your_it_admin,
                     ),
                 )
-            } else {
-                userSettings.customAuthPassword = password
-                commit()
-                onApplied()
+            } else if (!saving) {
+                saving = true
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        if (
+                            userSettings.saveVerified(
+                                stringPreferencesKey(settingKey),
+                                password,
+                            )
+                        ) {
+                            commit()
+                            onApplied()
+                        }
+                    } finally {
+                        saving = false
+                    }
+                }
             }
         }
 
@@ -211,6 +231,9 @@ fun CustomAuthPasswordSetting() {
 
         AlertDialog(
             onDismissRequest = {
+                if (saving) {
+                    return@AlertDialog
+                }
                 cancelVerification()
                 showConfirmationDialog = false
                 pendingCommit = null
@@ -225,6 +248,7 @@ fun CustomAuthPasswordSetting() {
                 Column {
                     OutlinedSecureTextField(
                         state = confirmPassword,
+                        enabled = !saving,
                         label = {
                             Text(stringResource(R.string.ui_confirm_password))
                         },
@@ -301,7 +325,7 @@ fun CustomAuthPasswordSetting() {
             },
             confirmButton = {
                 TextButton(
-                    enabled = pendingVerification.value == null,
+                    enabled = !saving && pendingVerification.value == null,
                     onClick = {
                         val confirmation = confirmPassword.text.toString()
                         if (confirmation == pendingPassword) {
@@ -319,6 +343,7 @@ fun CustomAuthPasswordSetting() {
             },
             dismissButton = {
                 TextButton(
+                    enabled = !saving,
                     onClick = {
                         cancelVerification()
                         showConfirmationDialog = false
@@ -334,6 +359,9 @@ fun CustomAuthPasswordSetting() {
     if (showRemovePasswordDialog) {
         AlertDialog(
             onDismissRequest = {
+                if (saving) {
+                    return@AlertDialog
+                }
                 cancelVerification()
                 showRemovePasswordDialog = false
                 pendingRemoveCommit = null
@@ -355,7 +383,7 @@ fun CustomAuthPasswordSetting() {
             },
             confirmButton = {
                 TextButton(
-                    enabled = pendingVerification.value == null,
+                    enabled = !saving && pendingVerification.value == null,
                     colors =
                         ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
@@ -372,6 +400,7 @@ fun CustomAuthPasswordSetting() {
             },
             dismissButton = {
                 TextButton(
+                    enabled = !saving,
                     onClick = {
                         cancelVerification()
                         showRemovePasswordDialog = false

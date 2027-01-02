@@ -27,6 +27,7 @@ import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,11 @@ fun SettingsWebContentFilesScreen(navController: NavController) {
     var progress by remember { mutableFloatStateOf(0f) }
     var showLegacyLocalFileLinks by remember {
         mutableStateOf(systemSettings.showLegacyLocalFileLinks)
+    }
+    LaunchedEffect(systemSettings) {
+        systemSettings.rollbacks.collect {
+            showLegacyLocalFileLinks = systemSettings.showLegacyLocalFileLinks
+        }
     }
 
     val coroutineScope = rememberCoroutineScope()

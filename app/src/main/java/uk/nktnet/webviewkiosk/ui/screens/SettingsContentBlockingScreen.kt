@@ -258,7 +258,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
     suspend fun loadLists() {
         try {
             val savedLists = mutationMutex.withLock {
-                withContext(Dispatchers.IO) { store.list() }
+                withContext(Dispatchers.IO) { blocker.listsForSettings() }
             }
             lists = savedLists
             selectedIds = selectedIds.intersect(savedLists.map { it.id }.toSet())
@@ -309,7 +309,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                 blocker.markRulesChanged()
                             }
                         }
-                        store.list()
+                        blocker.listsForSettings()
                     }
                 }
                 lists = savedLists

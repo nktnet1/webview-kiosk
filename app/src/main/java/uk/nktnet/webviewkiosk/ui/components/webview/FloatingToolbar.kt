@@ -19,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +109,26 @@ fun FloatingToolbar(
     var isDragging by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
 
+    fun restorePosition() {
+        val marginPx = with(density) { 40.dp.toPx() }
+        offsetX =
+            systemSettings.menuOffsetX.takeIf { it in bounds.minX..bounds.maxX }
+                ?: (bounds.maxX - marginPx).coerceAtLeast(bounds.minX)
+        offsetY =
+            systemSettings.menuOffsetY.takeIf { it in bounds.minY..bounds.maxY }
+                ?: (bounds.maxY - marginPx).coerceAtLeast(bounds.minY)
+        visible = true
+    }
+
+    LaunchedEffect(systemSettings, density) {
+        systemSettings.rollbacks.collect {
+            // A newer gesture takes precedence over a failed earlier save.
+            if (visible && !isDragging) {
+                restorePosition()
+            }
+        }
+    }
+
     fun finishDrag() {
         if (isDragging) {
             isDragging = false
@@ -130,28 +151,7 @@ fun FloatingToolbar(
                     val rect = Rect(0f, 0f, size.width, size.height)
                     bounds = calculateBounds(rect, buttonSizePx)
                     if (offsetX < 0f || offsetY < 0f) {
-                        val marginPx = with(density) { 40.dp.toPx() }
-                        val savedX = systemSettings.menuOffsetX
-                        val savedY = systemSettings.menuOffsetY
-                        val [newX, newY] =
-                            clampOffset(
-                                savedX.takeIf {
-                                    it in bounds.minX..bounds.maxX
-                                }
-                                    ?: (bounds.maxX - marginPx).coerceAtLeast(
-                                        bounds.minX,
-                                    ),
-                                savedY.takeIf {
-                                    it in bounds.minY..bounds.maxY
-                                }
-                                    ?: (bounds.maxY - marginPx).coerceAtLeast(
-                                        bounds.minY,
-                                    ),
-                                bounds,
-                            )
-                        offsetX = newX
-                        offsetY = newY
-                        visible = true
+                        restorePosition()
                     }
                 },
     ) {

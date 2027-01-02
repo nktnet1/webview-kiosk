@@ -5,6 +5,8 @@ import android.util.Log
 import java.io.IOException
 import java.util.Date
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
@@ -165,18 +167,33 @@ object UnifiedPushManager {
         }
     }
 
-    fun unregister(context: Context) {
+    suspend fun unregister(context: Context) {
         val instance = getInstance(context)
+        val systemSettings = SystemSettings(context)
+        val previous = systemSettings.unifiedpushEndpoint
         try {
             UnifiedPush.unregister(context, instance)
-            val systemSettings = SystemSettings(context)
-            systemSettings.unifiedpushEndpoint = null
+            if (previous != null) {
+                // The distributor has already unregistered. Finish local cleanup
+                // even if the screen closes while another write is in progress.
+                withContext(NonCancellable) {
+                    systemSettings.replaceEndpoint(previous, null)
+                }
+            }
             addDebugLog(
                 "unregistered",
                 """
                 instance: $instance
                 """
                     .trimIndent(),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            addDebugLog("endpoint removal failed", "instance: $instance")
+            ToastManager.show(
+                context,
+                context.getString(R.string.ui_settings_commit_failed),
             )
         } catch (e: Exception) {
             addDebugLog(

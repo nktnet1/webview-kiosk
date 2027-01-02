@@ -328,6 +328,17 @@ class AuthenticationManagerTest {
     }
 
     @Test
+    fun queuedSettingsApprovalExpiresWhenThePasswordChanges() {
+        showPrompt()
+        prompts.single().succeed()
+        val settings = UserSettings(activity)
+        val approved = checkNotNull(manager.captureSettingsWriteApproval(settings))
+        assertTrue(approved())
+        settings.customAuthPassword = "updated password"
+        assertFalse(approved())
+    }
+
+    @Test
     fun changingSettingsAuthenticationRequiresANewPromptDespiteAValidSession() {
         showPrompt()
         prompts.single().succeed()
