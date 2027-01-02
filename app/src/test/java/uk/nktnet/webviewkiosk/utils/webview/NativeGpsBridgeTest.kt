@@ -13,6 +13,7 @@ import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import java.time.Duration
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -430,7 +431,7 @@ class NativeGpsBridgeTest {
     }
 
     @Test
-    fun directGpsSurvivesSettingsImportExport() {
+    fun directGpsSurvivesSettingsImportExport() = runBlocking {
         val key = UserSettingsKeys.Device.USE_DIRECT_GPS
         settings.useDirectGps = false
         assertFalse(settings.exportJson().getBoolean(key))

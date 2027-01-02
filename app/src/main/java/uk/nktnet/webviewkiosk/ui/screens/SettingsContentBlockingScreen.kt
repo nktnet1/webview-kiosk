@@ -169,7 +169,9 @@ fun SettingsContentBlockingScreen(navController: NavController) {
     val blockingStatus by blocker.status.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val mutationMutex = remember { Mutex() }
-    var lists by remember { mutableStateOf(store.list()) }
+    var lists by remember(store) { mutableStateOf(emptyList<ImportedFilterList>()) }
+    var loaded by remember(store) { mutableStateOf(false) }
+    var loadError by remember(store) { mutableStateOf<String?>(null) }
     var savingSwitchIds by remember { mutableStateOf(emptySet<String>()) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     val missingDefaults = SuggestedFilterLists.missingDefaults(lists)
@@ -253,6 +255,21 @@ fun SettingsContentBlockingScreen(navController: NavController) {
         )
     }
 
+    suspend fun loadLists() {
+        try {
+            val savedLists = mutationMutex.withLock {
+                withContext(Dispatchers.IO) { blocker.listsForSettings() }
+            }
+            lists = savedLists
+            selectedIds = selectedIds.intersect(savedLists.map { it.id }.toSet())
+            loaded = true
+        } catch (e: IOException) {
+            Log.w("ContentBlocking", "Cannot read filter lists", e)
+            loaded = false
+            loadError = filterListFailureMessage(e)
+        }
+    }
+
     fun update(
         affectsRules: Boolean = true,
         successMessage: String? = null,
@@ -260,8 +277,8 @@ fun SettingsContentBlockingScreen(navController: NavController) {
         initialProgress: FilterListBatchProgress? = null,
         onStored: (() -> Unit)? = null,
         onSuccess: (() -> Unit)? = null,
-        onFailure: ((String) -> Unit)? = null,
-        block: (FilterListDownloadCancellation?) -> Unit,
+        onFailure: (suspend (String) -> Unit)? = null,
+        block: suspend (FilterListDownloadCancellation?) -> Unit,
     ) {
         if (working || !AuthenticationManager.canSaveSettings(userSettings)) {
             return
@@ -292,7 +309,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                 blocker.markRulesChanged()
                             }
                         }
-                        store.list()
+                        blocker.listsForSettings()
                     }
                 }
                 lists = savedLists
@@ -312,12 +329,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                     if (!isActive) {
                         return@launch
                     }
-                    val savedLists = mutationMutex.withLock {
-                        withContext(Dispatchers.IO) { store.list() }
-                    }
-                    lists = savedLists
-                    selectedIds =
-                        selectedIds.intersect(savedLists.map { it.id }.toSet())
+                    loadLists()
                     notify(
                         context.getString(
                             R.string.ui_filter_list_download_cancelled,
@@ -613,6 +625,19 @@ fun SettingsContentBlockingScreen(navController: NavController) {
             },
         )
         SettingDivider()
+        if (!loaded) {
+            val error = loadError
+            if (error == null) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LaunchedEffect(store) { loadLists() }
+            } else {
+                Text(error, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { loadError = null }) {
+                    Text(stringResource(R.string.ui_retry))
+                }
+            }
+            return@Column
+        }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -1002,7 +1027,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                                     update(
                                         affectsRules = affectsRules,
                                         onFailure = { message ->
-                                            lists = store.list()
+                                            loadLists()
                                             notify(message)
                                         },
                                     ) {
@@ -1134,6 +1159,10 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                 )
             }
         }
+    }
+
+    if (!loaded) {
+        return
     }
 
     pendingInfo?.let { item ->
@@ -1346,7 +1375,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
 
                                     else -> null
                                 }
-                            store.updateFile(item.id, name, input)
+                            input.use { store.updateFile(item.id, name, it) }
                         }
 
                         FilterListType.URL ->
@@ -1408,7 +1437,7 @@ fun SettingsContentBlockingScreen(navController: NavController) {
                         } else {
                             text.byteInputStream(Charsets.UTF_8)
                         }
-                    store.importFrom(name, input)
+                    input.use { store.importFrom(name, it) }
                 }
             },
             onDownloadUrl = { url, name ->

@@ -68,6 +68,8 @@ object RemoteMessageManager {
 
         private val claimed = AtomicBoolean(false)
 
+        internal fun isApproved() = canDispatch()
+
         // Each envelope can be handled only once, even with overlapping observers.
         fun tryClaim(): Boolean = canDispatch() && claimed.compareAndSet(false, true)
 
@@ -227,11 +229,16 @@ object RemoteMessageManager {
         collectors.launch(start = CoroutineStart.UNDISPATCHED) {
             settingsFlow.collect { settings ->
                 if (settings.claimMqttHost(context) != null) {
+                    val approved =
+                        ManagedRestrictions.get(context)
+                            .captureConfigurationApproval()
                     RemoteInboundHandler.handleInboundSettings(
                         context,
                         settings.message,
                         settings.source,
-                    )
+                    ) {
+                        approved() && settings.isApproved()
+                    }
                 }
             }
         }

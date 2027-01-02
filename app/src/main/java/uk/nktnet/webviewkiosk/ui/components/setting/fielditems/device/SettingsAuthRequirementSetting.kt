@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.datastore.preferences.core.stringPreferencesKey
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -13,6 +14,7 @@ import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.ui.components.setting.fields.DropdownSettingFieldItem
+import uk.nktnet.webviewkiosk.ui.components.setting.fields.saveVerified
 import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 import uk.nktnet.webviewkiosk.ui.screens.settingDefinition
 
@@ -39,7 +41,9 @@ fun SettingsAuthRequirementSetting() {
         initialValue = userSettings.settingsAuthRequirement,
         settingKey = settingKey,
         restricted = userSettings.isRestricted(settingKey),
-        onSave = { userSettings.settingsAuthRequirement = it },
+        persist = {
+            userSettings.saveVerified(stringPreferencesKey(settingKey), it.name)
+        },
         requestSaveApproval = { requestedValue, approve ->
             val showError: (Int) -> Unit = { error ->
                 ToastManager.show(context, context.getString(error))

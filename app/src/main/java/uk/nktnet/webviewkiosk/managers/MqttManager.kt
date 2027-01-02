@@ -2,8 +2,8 @@ package uk.nktnet.webviewkiosk.managers
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.SharedPreferences
 import android.util.Log
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.hivemq.client.mqtt.MqttClient
 import com.hivemq.client.mqtt.MqttClientState
 import com.hivemq.client.mqtt.MqttWebSocketConfig
@@ -121,14 +121,7 @@ object MqttManager {
     @Volatile
     private var effectiveSettings: UserSettings? = null
 
-    private val enabledListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == UserSettingsKeys.Mqtt.ENABLED) {
-                disconnectIfDisabled()
-            }
-        }
-
-    private var restrictionBinding: AutoCloseable? = null
+    private var enablementBinding: AutoCloseable? = null
 
     private val scope = CoroutineScope(Dispatchers.Default)
 
@@ -280,14 +273,12 @@ object MqttManager {
                 return it
             }
         val settings = UserSettings(appContext)
-        restrictionBinding?.close()
-        restrictionBinding =
-            ManagedRestrictions.get(appContext).observeChanges {
-                disconnectIfDisabled()
-            }
-        appContext
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .registerOnSharedPreferenceChangeListener(enabledListener)
+        enablementBinding?.close()
+        enablementBinding =
+            settings.observeChanges(
+                booleanPreferencesKey(UserSettingsKeys.Mqtt.ENABLED),
+                ::disconnectIfDisabled,
+            )
         effectiveSettings = settings
         return settings
     }

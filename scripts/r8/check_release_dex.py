@@ -84,7 +84,7 @@ def build_smoke_apk():
     return SMOKE_APK
 
 
-def get_target_class(lines):
+def get_target_class(lines, target=TARGET):
     """Read a dexdump stream without buffering the other (potentially huge) classes."""
     selected = False
     buffer = []
@@ -95,15 +95,15 @@ def get_target_class(lines):
             selected = False
             buffer = []
         descriptor = CLASS_DESCRIPTOR.match(line.rstrip("\n"))
-        if descriptor and descriptor.group(1) == TARGET:
+        if descriptor and descriptor.group(1) == target:
             selected = True
         if selected:
             buffer.append(line)
     return "".join(buffer) if selected else None
 
 
-def method_code(class_text, name, signature):
-    """Extract DEX instructions for one named member, independent of offsets."""
+def method_text(class_text, name, signature):
+    """Extract the named member, including its access flags and exception table."""
     boundaries = list(MEMBER_HEADER.finditer(class_text))
     for index, member in enumerate(boundaries):
         end = boundaries[index + 1].start() if index + 1 < len(boundaries) else len(class_text)
@@ -112,14 +112,45 @@ def method_code(class_text, name, signature):
             re.search(rf"^      name\s+: '{re.escape(name)}'$", part, re.MULTILINE)
             and re.search(rf"^      type\s+: '{re.escape(signature)}'$", part, re.MULTILINE)
         ):
-            instructions = []
-            for match in INSTRUCTION.finditer(part):
-                instructions.append((int(match.group(1), 16), match.group(2), match.group(3) or ""))
-            return instructions
+            return part
     return None
 
 
-def check_guard(class_text):
+def instructions(member):
+    return [
+        (int(match[1], 16), match[2], match[3] or "")
+        for match in INSTRUCTION.finditer(member)
+    ]
+
+
+def outlined_throw(args, resolve):
+    """Verify the exact synthetic helper when R8 shares the throw across methods."""
+    call = re.fullmatch(r"\{\},\s*(L[\w$/]+;)\.([\w$]+):\(\)V(?:\s*//.*)?", args)
+    if not call or resolve is None:
+        return False
+    helper = resolve(call[1])
+    if not helper or not re.search(rf"^\s+Class descriptor\s+: '{re.escape(call[1])}'$", helper, re.MULTILINE):
+        return False
+    method = method_text(helper, call[2], "()V")
+    if not method or not re.search(r"^\s+access\s+: .*\bSTATIC\b.*\bSYNTHETIC\b", method, re.MULTILINE):
+        return False
+    if not re.search(r"^\s+catches\s+: \(none\)$", method, re.MULTILINE):
+        return False
+    code = instructions(method)
+    if len(code) != 3:
+        return False
+    exception = "Ljava/lang/UnsupportedOperationException;"
+    register = code[2][2]
+    return bool(re.fullmatch(r"v\d+", register)) and [
+        (offset, op, operands.split(" //", 1)[0]) for offset, op, operands in code
+    ] == [
+        (0, "new-instance", f"{register}, {exception}"),
+        (2, "invoke-direct", f"{{{register}}}, {exception}.<init>:()V"),
+        (5, "throw", register),
+    ]
+
+
+def check_guard(class_text, resolve=None):
     """Prove false-initialized returns and true-initialized throws in setSeed."""
     if not re.search(r"^\s+Superclass\s+: 'Ljava/util/Random;'$", class_text, re.MULTILINE):
         raise DexCheckError("ThreadLocalRandom no longer extends java.util.Random.")
@@ -128,7 +159,7 @@ def check_guard(class_text):
     ):
         raise DexCheckError("ThreadLocalRandom.initialized boolean field is missing.")
 
-    constructor = method_code(class_text, "<init>", "()V")
+    constructor = instructions(method_text(class_text, "<init>", "()V") or "")
     if not constructor:
         raise DexCheckError("ThreadLocalRandom constructor is missing.")
     super_calls = [
@@ -150,7 +181,8 @@ def check_guard(class_text):
     ):
         raise DexCheckError("ThreadLocalRandom constructor does not set initialized = true.")
 
-    code = method_code(class_text, "setSeed", "(J)V")
+    seed = method_text(class_text, "setSeed", "(J)V") or ""
+    code = instructions(seed)
     if not code or len(code) < 4:
         raise DexCheckError("ThreadLocalRandom.setSeed(long) has no valid guarded implementation.")
     _, load_op, load_args = code[0]
@@ -172,6 +204,12 @@ def check_guard(class_text):
     if code[false_index][1] != "return-void":
         raise DexCheckError("ThreadLocalRandom.setSeed() no longer returns during construction.")
     exception_path = code[true_index:]
+    if (
+        exception_path[0][1] == "invoke-static"
+        and re.search(r"^\s+catches\s+: \(none\)$", seed, re.MULTILINE)
+        and outlined_throw(exception_path[0][2], resolve)
+    ):
+        return
     # Do not accept an unreachable throw that appears *after* a return.
     first_terminal = next(
         (i for i, (_, op, _) in enumerate(exception_path) if op in ("throw", "return-void")),
@@ -184,7 +222,7 @@ def check_guard(class_text):
         raise DexCheckError("ThreadLocalRandom.setSeed() no longer rejects seeding after construction.")
 
 
-def dump_class(dexdump, dex_path):
+def dump_class(dexdump, dex_path, target=TARGET):
     """Stream full dexdump output; retain only target class and short diagnostics."""
     tail = deque(maxlen=12)
     try:
@@ -202,7 +240,7 @@ def dump_class(dexdump, dex_path):
                     tail.append(line)
                     yield line
 
-            found = get_target_class(lines())
+            found = get_target_class(lines(), target)
             # get_target_class can return before EOF; drain remaining stdout.
             for line in process.stdout:
                 tail.append(line)
@@ -231,7 +269,7 @@ def check_apk(apk, dexdump):
                     shutil.copyfileobj(source, target)
                 class_text = dump_class(dexdump, path)
                 if class_text is not None:
-                    check_guard(class_text)
+                    check_guard(class_text, resolve=lambda target: dump_class(dexdump, path, target))
                     return entry
     except (zipfile.BadZipFile, RuntimeError, OSError) as error:
         raise DexCheckError(f"Cannot inspect APK {apk}: {error}") from error

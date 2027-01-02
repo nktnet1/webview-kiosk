@@ -6,6 +6,7 @@ import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -34,16 +35,6 @@ class ContentBlockingSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         context.filesDir.resolve("content-blocking").deleteRecursively()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
@@ -54,7 +45,7 @@ class ContentBlockingSettingsTest {
     }
 
     @Test
-    fun defaultsToEnabledAndRoundTripsWithoutChangingLegacyImports() {
+    fun defaultsToEnabledAndRoundTripsWithoutChangingLegacyImports() = runBlocking {
         assertTrue(settings.enableContentBlocking)
         settings.enableContentBlocking = false
         assertFalse(UserSettings(context).enableContentBlocking)
@@ -73,13 +64,11 @@ class ContentBlockingSettingsTest {
     }
 
     @Test
-    fun managedValuesOverrideLocalValuesAndPreventWrites() {
-        val preferences =
-            context.getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
+    fun managedValuesOverrideLocalValuesAndPreventWrites() = runBlocking {
         for (managed in listOf(true, false)) {
-            preferences.edit().putBoolean(key, !managed).commit()
+            settings.enableContentBlocking = !managed
             shadowOf(restrictions)
-                .publishRestrictions(
+                .publishRestrictionsAndAwait(
                     Bundle().apply { putBoolean(key, managed) },
                 )
             assertTrue(settings.isRestricted(key))
@@ -90,9 +79,12 @@ class ContentBlockingSettingsTest {
             )
             assertEquals(managed, settings.enableContentBlocking)
             assertEquals(managed, settings.exportJson().getBoolean(key))
-            assertEquals(!managed, preferences.getBoolean(key, managed))
+            assertEquals(
+                !managed,
+                context.savedUserSettings().valueOrNull(booleanPreferencesKey(key)),
+            )
 
-            shadowOf(restrictions).publishRestrictions(Bundle())
+            shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
             assertFalse(settings.isRestricted(key))
             assertEquals(!managed, settings.enableContentBlocking)
         }

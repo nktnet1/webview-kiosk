@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -47,6 +49,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -61,17 +64,23 @@ import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import uk.nktnet.webviewkiosk.R
 import uk.nktnet.webviewkiosk.config.Screen
+import uk.nktnet.webviewkiosk.config.SettingsStores
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
+import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.publishRestrictions
+import uk.nktnet.webviewkiosk.config.savedUserSettings
+import uk.nktnet.webviewkiosk.config.valueOrNull
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.AuthenticationSession
+import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.GenericSettingFieldDialog
 import uk.nktnet.webviewkiosk.ui.components.setting.dialog.ImportSettingsDialog
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.CustomAuthPasswordSetting
 import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.device.SettingsAuthRequirementSetting
+import uk.nktnet.webviewkiosk.ui.components.setting.fielditems.mqtt.saveMqttServiceSetting
 import uk.nktnet.webviewkiosk.ui.resources.displayLabelRes
 
 @RunWith(RobolectricTestRunner::class)
@@ -108,11 +117,6 @@ class RequireAuthWrapperTest {
                 .setup()
                 .visible()
         activity = controller.get()
-        activity
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         val keyguard =
             activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         shadowOf(keyguard).setIsDeviceSecure(true)
@@ -378,11 +382,113 @@ class RequireAuthWrapperTest {
         )
 
         prompts.single().succeed()
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.OFF
+        }
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             UserSettings(activity).settingsAuthRequirement,
         )
+    }
+
+    @Test
+    fun failedAuthSaveRetainsTheDraftAndRequiresFreshApprovalToRetry() {
+        val settings = UserSettings(activity)
+        settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
+        owner.registry.currentState = Lifecycle.State.RESUMED
+        composeSettingsAuthRequirement()
+        val off = message(SettingsAuthRequirementOption.OFF.displayLabelRes)
+        val save = message(R.string.ui_save)
+        val cancel = message(R.string.ui_cancel)
+        click(message(R.string.device_settings_auth_requirement_title))
+        expandSettingsAuthDropdown()
+        click(off)
+        click(save)
+
+        withUserSettingsWritesBlocked {
+            prompts.single().succeed()
+            awaitMainThreadCondition {
+                pumpFrames()
+                ShadowToast.showedToast(
+                    message(R.string.ui_settings_commit_failed),
+                ) && save in texts()
+            }
+            assertEquals(
+                SettingsAuthRequirementOption.REQUIRE,
+                settings.settingsAuthRequirement,
+            )
+            assertTrue(off in texts())
+            assertTrue(cancel in texts())
+        }
+
+        click(save)
+        assertEquals(2, prompts.size)
+        assertEquals(
+            SettingsAuthRequirementOption.REQUIRE,
+            settings.settingsAuthRequirement,
+        )
+        prompts.last().succeed()
+        // Save changes to Saving while the write is in flight. Cancel stays
+        // visible until the dialog actually closes.
+        awaitMainThreadCondition {
+            pumpFrames()
+            cancel !in texts()
+        }
+        assertFalse(save in texts())
+        assertEquals(
+            SettingsAuthRequirementOption.OFF,
+            settings.settingsAuthRequirement,
+        )
+        val key =
+            stringPreferencesKey(UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT)
+        val persisted = awaitMainThreadResult { activity.savedUserSettings() }
+        assertEquals(
+            SettingsAuthRequirementOption.OFF.name,
+            persisted.valueOrNull(key),
+        )
+    }
+
+    @Test
+    fun failedMqttDisableDoesNotStopTheForegroundServiceUntilRetrySucceeds() {
+        val settings = UserSettings(activity)
+        settings.mqttEnabled = true
+        settings.mqttUseForegroundService = true
+        authenticateSettingsEditorIfRequired()
+        val application = shadowOf(activity.application)
+        fun disable() = awaitMainThreadResult {
+            settings.saveMqttServiceSetting(UserSettingsKeys.Mqtt.ENABLED, false)
+        }
+
+        withUserSettingsWritesBlocked {
+            assertFalse(disable())
+            assertTrue(settings.mqttEnabled)
+            assertNull(application.nextStoppedService)
+        }
+
+        assertTrue(disable())
+        assertFalse(settings.mqttEnabled)
+        assertEquals(
+            MqttForegroundService::class.java.name,
+            application.nextStoppedService?.component?.className,
+        )
+        assertNull(application.nextStoppedService)
+    }
+
+    private fun withUserSettingsWritesBlocked(block: () -> Unit) {
+        awaitMainThreadResult { SettingsStores.get(activity).user.awaitWrites() }
+        // Obstruct DataStore's atomic replacement only after the setup write.
+        val file = activity.preferencesDataStoreFile(UserSettingsKeys.PREFS_NAME)
+        val backup = file.resolveSibling("saved-user-settings")
+        check(file.renameTo(backup))
+        try {
+            check(file.mkdir())
+            block()
+        } finally {
+            check(file.delete())
+            check(backup.renameTo(file))
+        }
     }
 
     @Test
@@ -399,6 +505,11 @@ class RequireAuthWrapperTest {
         click(message(SettingsAuthRequirementOption.REQUIRE.displayLabelRes))
         click(message(R.string.ui_save))
 
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.REQUIRE
+        }
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             UserSettings(activity).settingsAuthRequirement,
@@ -458,7 +569,11 @@ class RequireAuthWrapperTest {
 
         assertEquals(0, prompt.cancelCalls)
         prompt.succeed()
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.OFF
+        }
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             UserSettings(activity).settingsAuthRequirement,
@@ -487,7 +602,11 @@ class RequireAuthWrapperTest {
             prompts.single().info.description,
         )
         prompts.single().succeed()
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.OFF
+        }
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             UserSettings(activity).settingsAuthRequirement,
@@ -508,6 +627,11 @@ class RequireAuthWrapperTest {
         )
         click(message(R.string.ui_import))
 
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).settingsAuthRequirement ==
+                SettingsAuthRequirementOption.REQUIRE
+        }
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             UserSettings(activity).settingsAuthRequirement,
@@ -558,7 +682,10 @@ class RequireAuthWrapperTest {
         assertTrue(manager.isCurrentCustomAuthRequest(request))
 
         manager.customAuthSuccess(request)
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).customAuthPassword.isEmpty()
+        }
         assertEquals("", UserSettings(activity).customAuthPassword)
     }
 
@@ -577,7 +704,10 @@ class RequireAuthWrapperTest {
         assertTrue(manager.isCurrentCustomAuthRequest(request))
 
         manager.customAuthSuccess(request)
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).customAuthPassword == ""
+        }
         assertEquals("", UserSettings(activity).customAuthPassword)
     }
 
@@ -618,7 +748,10 @@ class RequireAuthWrapperTest {
         assertEquals("existing password", settings.customAuthPassword)
 
         manager.customAuthSuccess(request)
-        pumpFrames()
+        awaitMainThreadCondition {
+            pumpFrames()
+            UserSettings(activity).customAuthPassword == " replacement password "
+        }
         assertEquals(" replacement password ", settings.customAuthPassword)
     }
 

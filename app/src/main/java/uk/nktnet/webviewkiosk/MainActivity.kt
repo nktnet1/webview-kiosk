@@ -56,6 +56,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -64,12 +65,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.nktnet.webviewkiosk.blocking.ContentBlockingService
 import uk.nktnet.webviewkiosk.config.Constants
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.Screen
+import uk.nktnet.webviewkiosk.config.SettingsStores
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -82,6 +86,7 @@ import uk.nktnet.webviewkiosk.managers.CustomNotificationManager
 import uk.nktnet.webviewkiosk.managers.DeviceOwnerManager
 import uk.nktnet.webviewkiosk.managers.MqttManager
 import uk.nktnet.webviewkiosk.managers.RemoteMessageManager
+import uk.nktnet.webviewkiosk.managers.ToastManager
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
 import uk.nktnet.webviewkiosk.states.LockStateSingleton
 import uk.nktnet.webviewkiosk.states.ThemeStateSingleton
@@ -316,7 +321,11 @@ open class MainActivity : AppCompatActivity() {
             }
         }
         val restrictions = ManagedRestrictions.get(applicationContext)
-        if (restrictions.isReady) {
+        val browser = javaClass == MainActivity::class.java
+        if (
+            restrictions.isReady &&
+                (!browser || SystemSettings(applicationContext).intentUrl.isEmpty())
+        ) {
             initializeActivity()
         } else {
             // Do not navigate, authenticate, or handle remote commands using
@@ -332,11 +341,24 @@ open class MainActivity : AppCompatActivity() {
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             CircularProgressIndicator()
+                            val failure by
+                                SettingsStores.get(applicationContext)
+                                    .loadFailure
+                                    .collectAsState()
                             Text(
-                                stringResource(
-                                    R.string.ui_loading_value,
-                                    stringResource(R.string.ui_settings),
-                                ),
+                                when (failure) {
+                                    SettingsStores.LoadFailure.CORRUPT ->
+                                        stringResource(R.string.ui_settings_corrupt)
+                                    SettingsStores.LoadFailure.IO ->
+                                        stringResource(
+                                            R.string.ui_settings_load_failed,
+                                        )
+                                    null ->
+                                        stringResource(
+                                            R.string.ui_loading_value,
+                                            stringResource(R.string.ui_settings),
+                                        )
+                                },
                             )
                         }
                     }
@@ -344,6 +366,37 @@ open class MainActivity : AppCompatActivity() {
             }
             lifecycleScope.launch {
                 restrictions.awaitCurrent()
+                if (browser && !isFinishing && !isDestroyed) {
+                    val settings = SystemSettings(applicationContext)
+                    // A browser created in the background may never be shown.
+                    // Leave its one-time link on disk until a host can accept it.
+                    if (settings.intentUrl.isNotEmpty()) {
+                        lifecycle.currentStateFlow.first {
+                            it == Lifecycle.State.RESUMED
+                        }
+                        if (isFinishing || isDestroyed) {
+                            return@launch
+                        }
+                    }
+                    try {
+                        settings.prepareLegacyBrowserLink()
+                    } catch (error: IOException) {
+                        // Leave the link unopened for a later launch. A full
+                        // disk must not prevent the kiosk from starting.
+                        Log.e(
+                            Constants.APP_SCHEME,
+                            "Could not clear pending browser link",
+                            error,
+                        )
+                        ToastManager.show(
+                            applicationContext,
+                            getString(R.string.ui_settings_commit_failed),
+                        )
+                    }
+                    // onStart or a policy broadcast can supersede the first read
+                    // while the browser waits for the one-time clear.
+                    restrictions.awaitCurrent()
+                }
                 if (isFinishing || isDestroyed) {
                     return@launch
                 }
@@ -392,6 +445,14 @@ open class MainActivity : AppCompatActivity() {
             },
         )
 
+        lifecycleScope.launch {
+            SettingsStores.get(applicationContext).user.rollbacks.drop(1).collect {
+                if (isApplicationEventHost()) {
+                    updateDeviceSettings(this@MainActivity)
+                }
+            }
+        }
+
         restrictionBinding =
             ManagedRestrictions.get(applicationContext).observeChanges {
                 if (isApplicationEventHost()) {
@@ -427,7 +488,9 @@ open class MainActivity : AppCompatActivity() {
             uploadingFileUri = null
             deferredHomeNavigation = false
         }
-        if (javaClass == MainActivity::class.java) {
+        // The initial settings read can finish after onResume. Pick up the
+        // link before startReadyHost can redirect to the Android 6 kiosk.
+        if (resumedForLockTask) {
             restoreLegacyBrowserLink()
         }
 
@@ -782,11 +845,10 @@ open class MainActivity : AppCompatActivity() {
     // Older releases could leave a browser link in preferences. A new launch
     // takes precedence, and the HOME task should never claim that link.
     private fun restoreLegacyBrowserLink() {
-        val legacyUrl = systemSettings.intentUrl
-        if (legacyUrl.isEmpty()) {
+        if (javaClass != MainActivity::class.java) {
             return
         }
-        systemSettings.intentUrl = ""
+        val legacyUrl = systemSettings.takeLegacyBrowserLink() ?: return
         if (
             !pendingHomeNavigation && pendingUrl == null && uploadingFileUri == null
         ) {
@@ -1100,6 +1162,9 @@ open class MainActivity : AppCompatActivity() {
         // when we are still waiting for the first snapshot.
         ManagedRestrictions.get(applicationContext).requestRefresh()
         if (ready) {
+            // A paused host must leave the link for its replacement if the
+            // clear finished after Android saved the old activity's state.
+            restoreLegacyBrowserLink()
             resumeReadyHost()
         }
     }

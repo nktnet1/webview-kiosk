@@ -1,23 +1,25 @@
 package uk.nktnet.webviewkiosk.blocking
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import java.io.File
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import uk.nktnet.webviewkiosk.adblock.BlockingResponse
 import uk.nktnet.webviewkiosk.adblock.CosmeticProcedure
+import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.NetworkFilterEngine
 import uk.nktnet.webviewkiosk.adblock.RuleLoadStage
 import uk.nktnet.webviewkiosk.adblock.ScriptletInjection
-import uk.nktnet.webviewkiosk.config.ManagedRestrictions
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
 
@@ -81,30 +83,18 @@ internal class ContentBlockingService(
 
     fun bindSettings(context: Context): AutoCloseable {
         check(settingsBinding == null) { "Settings are already bound" }
-        val application = context.applicationContext
-        val settings = UserSettings(application)
-        val preferences =
-            application.getSharedPreferences(
-                UserSettingsKeys.PREFS_NAME,
-                Context.MODE_PRIVATE,
-            )
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (
-                key == null ||
-                    key == UserSettingsKeys.WebContent.ENABLE_CONTENT_BLOCKING
+        val settings = UserSettings(context.applicationContext)
+        val subscription =
+            settings.observeChanges(
+                booleanPreferencesKey(
+                    UserSettingsKeys.WebContent.ENABLE_CONTENT_BLOCKING,
+                ),
             ) {
-                setEnabled(settings.enableContentBlocking)
-            }
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        val restrictionBinding =
-            ManagedRestrictions.get(application).observeChanges {
                 setEnabled(settings.enableContentBlocking)
             }
         setEnabled(settings.enableContentBlocking)
         val binding = AutoCloseable {
-            preferences.unregisterOnSharedPreferenceChangeListener(listener)
-            restrictionBinding.close()
+            subscription.close()
             settingsBinding = null
         }
         settingsBinding = binding
@@ -141,16 +131,30 @@ internal class ContentBlockingService(
         _rulesPending.value = true
     }
 
+    // A failed index migration or read can leave the initial engine empty.
+    // A successful Settings read schedules one retry on the next WebView entry.
+    suspend fun listsForSettings(): List<ImportedFilterList> {
+        val lists = store.list()
+        // The loader may have failed while Settings was reading the index.
+        synchronized(this) {
+            val latest = completedLoad.value
+            if (
+                latest.revision == generation.get() &&
+                    latest.error is FilterIndexReadException
+            ) {
+                _rulesPending.value = true
+            }
+        }
+        return lists
+    }
+
     /** Called when the WebView destination is entered, before page creation. */
     @Synchronized
     fun prepareForWebView() {
         if (!started) {
-            // The initial load reads the latest saved lists already.
-            _rulesPending.value = false
             start()
         } else if (_rulesPending.value) {
             reload()
-            _rulesPending.value = false
         }
     }
 
@@ -172,12 +176,16 @@ internal class ContentBlockingService(
             _lastError.value = null
             _skippedRules.value = 0
             _initialLoadComplete.value = true
+            _rulesPending.value = false
             completedLoad.value = RuleLoadCompletion(revision)
             return revision
         }
         clearRequired = true
         _loadStage.value = RuleLoadStage.READING_LISTS
         _status.value = BlockingStatus.LOADING
+        // A manual retry also consumes pending work. Edits made while the
+        // worker runs can still request another load.
+        _rulesPending.value = false
         try {
             worker.execute {
                 val startedAt = SystemClock.elapsedRealtime()
@@ -202,7 +210,11 @@ internal class ContentBlockingService(
                     if (revision != generation.get()) {
                         return@execute
                     }
-                    val sources = store.enabledSources()
+                    // This dedicated serial executor must finish one load before
+                    // dequeuing the next clear or reload.
+                    val sources: List<FilterSource> = runBlocking {
+                        store.enabledSources()
+                    }
                     sourceCount = sources.size
                     if (revision != generation.get()) {
                         return@execute
@@ -432,38 +444,42 @@ internal class ContentBlockingService(
     companion object {
         private const val TAG = "ContentBlocking"
 
-        @Volatile private var instance: ContentBlockingService? = null
+        private var instance: ContentBlockingService? = null
 
-        fun get(context: Context): ContentBlockingService =
-            instance
-                ?: synchronized(this) {
-                    instance
-                        ?: ContentBlockingService(
-                                FilterListStore.get(context),
-                                KotlinFilterEngine(
-                                    cacheFile =
-                                        File(
-                                            context.applicationContext.cacheDir,
-                                            "content-blocking/compiled-rules.bin",
-                                        ),
-                                ),
-                                Executors.newSingleThreadExecutor { task ->
-                                    Thread(task, "content-blocking-loader").apply {
-                                        isDaemon = true
-                                    }
-                                },
-                            )
-                            .also {
-                                // Explicit initialization also covers test/headless
-                                // entry points
-                                // where
-                                // AndroidX Startup has not initialized OkHttp's
-                                // existing suffix
-                                // asset.
-                                okhttp3.OkHttp.initialize(context.applicationContext)
-                                it.bindSettings(context)
-                                instance = it
-                            }
+        @Synchronized
+        fun get(context: Context): ContentBlockingService {
+            val app = context.applicationContext
+            val store = FilterListStore.get(app)
+            val current = instance
+            if (current != null && current.store.sharesIndexWith(store)) {
+                return current
+            }
+            // The loader and Settings must share the live application index.
+            // A previous application's DataStore may already have been closed.
+            current?.settingsBinding?.close()
+            (current?.worker as? ExecutorService)?.shutdown()
+            return ContentBlockingService(
+                    store,
+                    KotlinFilterEngine(
+                        cacheFile =
+                            File(
+                                app.cacheDir,
+                                "content-blocking/compiled-rules.bin",
+                            ),
+                    ),
+                    Executors.newSingleThreadExecutor { task ->
+                        Thread(task, "content-blocking-loader").apply {
+                            isDaemon = true
+                        }
+                    },
+                )
+                .also {
+                    // AndroidX Startup may not have initialized OkHttp's suffix
+                    // asset at headless entry points.
+                    okhttp3.OkHttp.initialize(app)
+                    it.bindSettings(app)
+                    instance = it
                 }
+        }
     }
 }

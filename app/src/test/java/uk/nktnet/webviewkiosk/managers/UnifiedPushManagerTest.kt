@@ -2,12 +2,11 @@ package uk.nktnet.webviewkiosk.managers
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.RestrictionsManager
-import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import androidx.datastore.preferences.preferencesDataStoreFile
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -15,8 +14,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,7 @@ import org.unifiedpush.android.connector.data.PushMessage
 import uk.nktnet.webviewkiosk.config.BlockingRestrictionsShadow
 import uk.nktnet.webviewkiosk.config.HistoryEntry
 import uk.nktnet.webviewkiosk.config.ManagedRestrictions
+import uk.nktnet.webviewkiosk.config.SettingsStores
 import uk.nktnet.webviewkiosk.config.SystemSettings
 import uk.nktnet.webviewkiosk.config.UserSettings
 import uk.nktnet.webviewkiosk.config.UserSettingsKeys
@@ -97,16 +99,6 @@ class UnifiedPushManagerTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         settings = SystemSettings(context)
         userSettings = UserSettings(context)
         userSettings.unifiedPushEnabled = true
@@ -410,15 +402,14 @@ class UnifiedPushManagerTest {
         val store = ManagedRestrictions.get(context)
         val refreshing = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
-        val checkingContext =
-            object : ContextWrapper(context) {
-                override fun getSharedPreferences(
-                    name: String,
-                    mode: Int,
-                ): SharedPreferences {
-                    if (
-                        name == SystemSettings.PREFS_NAME && !refreshing.isCompleted
-                    ) {
+        try {
+            val delivery = launch {
+                UnifiedPushManager.handleMessage(
+                    context,
+                    PushMessage(payload.toByteArray(), decrypted = true),
+                    currentInstance,
+                ) {
+                    if (!refreshing.isCompleted) {
                         BlockingRestrictionsShadow.onRead = {
                             check(release.await(10, TimeUnit.SECONDS))
                             configuration
@@ -426,16 +417,8 @@ class UnifiedPushManagerTest {
                         store.requestRefresh()
                         refreshing.complete(Unit)
                     }
-                    return super.getSharedPreferences(name, mode)
+                    SystemSettings(it)
                 }
-            }
-        try {
-            val delivery = launch {
-                UnifiedPushManager.handleMessage(
-                    checkingContext,
-                    PushMessage(payload.toByteArray(), decrypted = true),
-                    currentInstance,
-                )
             }
             withTimeout(5.seconds) { refreshing.await() }
             assertFalse(store.isCurrent)
@@ -854,6 +837,58 @@ class UnifiedPushManagerTest {
     }
 
     @Test
+    fun queuedPollCannotClearAnIdenticalEndpointAfterReconnection() = runBlocking {
+        SettingsStores.get(context).system.awaitWrites()
+        var acknowledged: String? = null
+        lateinit var cleanup: Deferred<Boolean>
+
+        // Start the poll while a registration holds the writer. The distributor
+        // reconnects with unchanged credentials before cleanup can take its turn.
+        settings.saveEndpoint(initialEndpoint) {
+            cleanup =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    UnifiedPushManager.clearUnacknowledgedEndpoint(
+                        settings,
+                        initialEndpoint,
+                    ) {
+                        acknowledged
+                    }
+                }
+            assertFalse(cleanup.isCompleted)
+            acknowledged = "org.example.distributor"
+            true
+        }
+        assertFalse(cleanup.await())
+        assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
+
+        acknowledged = null
+        assertTrue(
+            UnifiedPushManager.clearUnacknowledgedEndpoint(
+                settings,
+                initialEndpoint,
+            ) {
+                acknowledged
+            },
+        )
+        assertNull(settings.unifiedpushEndpoint)
+    }
+
+    @Test
+    fun disconnectedPollLeavesAReplacedEndpointAlone() = runBlocking {
+        val newer = initialEndpoint.copy(url = "https://push.example.com/replaced")
+        assertTrue(settings.saveEndpoint(newer) { true })
+        assertFalse(
+            UnifiedPushManager.clearUnacknowledgedEndpoint(
+                settings,
+                initialEndpoint,
+            ) {
+                null
+            },
+        )
+        assertEquals(newer, settings.unifiedpushEndpoint)
+    }
+
+    @Test
     fun staleEndpointCannotReplaceCurrentEndpointCredentials() = runBlocking {
         UnifiedPushManager.handleNewEndpoint(context, endpoint(), "old-registration")
 
@@ -913,6 +948,45 @@ class UnifiedPushManagerTest {
             },
         )
     }
+
+    @Test
+    fun failedRegistrationWriteDoesNotPublishOrReportSuccessAndCanRetry() =
+        runBlocking {
+            SettingsStores.get(context).system.awaitWrites()
+            val file = context.preferencesDataStoreFile(SystemSettings.PREFS_NAME)
+            val backup = file.resolveSibling("saved-endpoint")
+            // Make the atomic replacement fail in this test application's private
+            // directory.
+            check(file.renameTo(backup))
+            try {
+                check(file.mkdir())
+                UnifiedPushManager.handleNewEndpoint(
+                    context,
+                    endpoint(),
+                    currentInstance,
+                )
+                assertEquals(initialEndpoint, settings.unifiedpushEndpoint)
+                assertTrue(
+                    UnifiedPushManager.debugLogHistory.any {
+                        it.tag == "registration save failed"
+                    },
+                )
+                assertFalse(
+                    UnifiedPushManager.debugLogHistory.any {
+                        it.tag == "new endpoint"
+                    },
+                )
+            } finally {
+                check(file.delete())
+                check(backup.renameTo(file))
+            }
+            UnifiedPushManager.handleNewEndpoint(
+                context,
+                endpoint(),
+                currentInstance,
+            )
+            assertEquals(endpoint().url, settings.unifiedpushEndpoint?.url)
+        }
 
     @Test
     fun currentEndpointStoresCredentialsAndTemporaryStatusWhenAllowed() =

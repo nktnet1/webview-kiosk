@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -29,11 +30,6 @@ class ResetActionsSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -47,7 +43,7 @@ class ResetActionsSettingsTest {
     }
 
     @Test
-    fun emptySelectionIsStoredAndRoundTripsJson() {
+    fun emptySelectionIsStoredAndRoundTripsJson() = runBlocking {
         settings.resetActions = emptyList()
         assertEquals(
             emptyList<ResetActionOption>(),
@@ -62,7 +58,7 @@ class ResetActionsSettingsTest {
     }
 
     @Test
-    fun multipleSelectionsRoundTripAndUnknownValuesAreIgnored() {
+    fun multipleSelectionsRoundTripAndUnknownValuesAreIgnored() = runBlocking {
         val selected =
             listOf(
                 ResetActionOption.COOKIES,
@@ -93,7 +89,7 @@ class ResetActionsSettingsTest {
     }
 
     @Test
-    fun reorderedActionsPersistAndRoundTripJsonInOrder() {
+    fun reorderedActionsPersistAndRoundTripJsonInOrder() = runBlocking {
         settings.resetActions =
             listOf(ResetActionOption.HISTORY, ResetActionOption.CACHE)
         val reordered = listOf(ResetActionOption.CACHE, ResetActionOption.HISTORY)
@@ -111,17 +107,17 @@ class ResetActionsSettingsTest {
     }
 
     @Test
-    fun missingImportKeyDoesNotChangeExistingSelection() {
+    fun missingImportKeyDoesNotChangeExistingSelection() = runBlocking {
         settings.resetActions = listOf(ResetActionOption.FORM_DATA)
         assertTrue(settings.importJson("{}"))
         assertEquals(listOf(ResetActionOption.FORM_DATA), settings.resetActions)
     }
 
     @Test
-    fun managedSelectionOverridesLocalAndRejectsWrites() {
+    fun managedSelectionOverridesLocalAndRejectsWrites() = runBlocking {
         settings.resetActions = listOf(ResetActionOption.CACHE)
         shadowOf(restrictions)
-            .publishRestrictions(
+            .publishRestrictionsAndAwait(
                 Bundle().apply {
                     putStringArray(key, arrayOf("HISTORY", "COOKIES"))
                 },
@@ -137,7 +133,7 @@ class ResetActionsSettingsTest {
         )
         assertEquals(2, settings.exportJson().getJSONArray(key).length())
 
-        shadowOf(restrictions).publishRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
         assertFalse(settings.isRestricted(key))
         assertEquals(listOf(ResetActionOption.CACHE), settings.resetActions)
     }

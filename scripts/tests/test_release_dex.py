@@ -47,6 +47,20 @@ UNGUARDED_SET_SEED = """0020: 2200 0000                              |0000: new-
 0024: 7010 0000 0000                         |0002: invoke-direct {v0}, Ljava/lang/UnsupportedOperationException;.<init>:()V // method@008e
 0028: 2700                                   |0005: throw v0
 """
+# R8 can move just the exception path into a shared synthetic method.
+OUTLINED_SET_SEED = SAFE_SET_SEED.split("002a:", 1)[0] + """002a: 7100 0000 0000                         |0005: invoke-static {}, Lqq;.r:()V // method@8487
+0030: 0e00                                   |0008: return-void
+"""
+OUTLINE_CLASS = """  Class descriptor  : 'Lqq;'
+  Access flags      : 0x1011 (PUBLIC FINAL SYNTHETIC)
+  Superclass        : 'Ljava/lang/Object;'
+  Direct methods    -
+    #18              : (in Lqq;)
+      name          : 'r'
+      type          : '()V'
+      access        : 0x1009 (PUBLIC STATIC SYNTHETIC)
+      code          -
+""" + UNGUARDED_SET_SEED + "      catches       : (none)\n"
 
 
 class ReleaseDexTest(unittest.TestCase):
@@ -55,6 +69,42 @@ class ReleaseDexTest(unittest.TestCase):
 
     def test_original_retrostreams_guard_is_safe(self):
         dex.check_guard(self.make_class())
+
+    def test_guard_with_outlined_exception_is_safe(self):
+        dex.check_guard(self.make_class(OUTLINED_SET_SEED), resolve={"Lqq;": OUTLINE_CLASS}.get)
+
+    def test_outlined_exception_must_be_proven_in_the_called_method(self):
+        source = self.make_class(OUTLINED_SET_SEED)
+        early_return = OUTLINE_CLASS.replace(
+            "0028: 2700                                   |0005: throw v0",
+            "0028: 0e00                                   |0005: return-void\n"
+            "002a: 2700                                   |0006: throw v0",
+        )
+        for case, helper in {
+            "missing class": None,
+            "wrong class": OUTLINE_CLASS.replace("Lqq;", "Lother;"),
+            "wrong method": OUTLINE_CLASS.replace("'r'", "'s'"),
+            "wrong signature": OUTLINE_CLASS.replace("'()V'", "'(I)V'"),
+            "instance method": OUTLINE_CLASS.replace("0x1009 (PUBLIC STATIC", "0x1001 (PUBLIC"),
+            "not synthetic": OUTLINE_CLASS.replace("0x1009 (PUBLIC STATIC SYNTHETIC)", "0x0009 (PUBLIC STATIC)"),
+            "wrong exception": OUTLINE_CLASS.replace("UnsupportedOperationException", "IllegalStateException"),
+            "wrong constructor register": OUTLINE_CLASS.replace("{v0}", "{v1}"),
+            "wrong throw register": OUTLINE_CLASS.replace("throw v0", "throw v1"),
+            "early return": early_return,
+            "caught exception": OUTLINE_CLASS.replace("(none)", "1"),
+        }.items():
+            with self.subTest(case=case), self.assertRaises(dex.DexCheckError):
+                dex.check_guard(source, resolve={"Lqq;": helper}.get)
+
+    def test_caller_must_not_catch_the_outlined_exception(self):
+        source = self.make_class(OUTLINED_SET_SEED).replace("(none)", "1")
+        with self.assertRaises(dex.DexCheckError):
+            dex.check_guard(source, resolve={"Lqq;": OUTLINE_CLASS}.get)
+
+    def test_outline_cannot_replace_the_constructor_return(self):
+        source = OUTLINED_SET_SEED.replace("if-nez", "if-eqz")
+        with self.assertRaisesRegex(dex.DexCheckError, "during construction"):
+            dex.check_guard(self.make_class(source), resolve={"Lqq;": OUTLINE_CLASS}.get)
 
     def test_eqz_guard_with_return_at_branch_target_is_safe(self):
         source = SAFE_SET_SEED.replace(

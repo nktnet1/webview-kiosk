@@ -5,6 +5,7 @@ import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebSettings
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -30,11 +31,6 @@ class UserAgentSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -53,7 +49,7 @@ class UserAgentSettingsTest {
     }
 
     @Test
-    fun storesAndExportsTemplateRatherThanExpandedUserAgent() {
+    fun storesAndExportsTemplateRatherThanExpandedUserAgent() = runBlocking {
         settings.userAgent = template
         assertEquals(template, UserSettings(context).raw().userAgent)
         val defaultAgent = WebSettings.getDefaultUserAgent(context)
@@ -83,13 +79,15 @@ class UserAgentSettingsTest {
             settings.userAgent,
         )
         assertTrue(
-            settings.importJson(JSONObject().put(key, "Other/1.0").toString()),
+            runBlocking {
+                settings.importJson(JSONObject().put(key, "Other/1.0").toString())
+            },
         )
         assertEquals(template, settings.exportJson().getString(key))
     }
 
     @Test
-    fun onlyOptedInPreferencesExpandAndTransfersRemainRaw() {
+    fun onlyOptedInPreferencesExpandAndTransfersRemainRaw() = runBlocking {
         val instanceId = SystemSettings(context).appInstanceId
         val appName = context.getString(R.string.app_name)
         val template = $$"${APP_NAME}/${APP_VERSION}/${APP_INSTANCE_ID}"

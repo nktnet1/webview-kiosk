@@ -2,8 +2,12 @@ package uk.nktnet.webviewkiosk.managers
 
 import android.content.Context
 import android.util.Log
+import java.io.IOException
 import java.util.Date
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
@@ -62,6 +66,22 @@ object UnifiedPushManager {
     fun getAckDistributor(context: Context): String? {
         return UnifiedPush.getAckDistributor(context)
     }
+
+    internal suspend fun clearUnacknowledgedEndpoint(
+        settings: SystemSettings,
+        expected: UnifiedPushEndpoint,
+        readAcknowledgement: () -> String? = { getAckDistributor(settings.context) },
+    ): Boolean =
+        settings.replaceEndpoint(
+            expected,
+            null,
+            // A distributor can reconnect with identical credentials while we
+            // wait for a previous write. The connector checks its database and
+            // installed packages, so read it off the main thread.
+            preflight = {
+                withContext(Dispatchers.IO) { readAcknowledgement().isNullOrBlank() }
+            },
+        )
 
     fun saveDistributor(context: Context, distributor: String) {
         try {
@@ -164,18 +184,33 @@ object UnifiedPushManager {
         }
     }
 
-    fun unregister(context: Context) {
+    suspend fun unregister(context: Context) {
         val instance = getInstance(context)
+        val systemSettings = SystemSettings(context)
+        val previous = systemSettings.unifiedpushEndpoint
         try {
             UnifiedPush.unregister(context, instance)
-            val systemSettings = SystemSettings(context)
-            systemSettings.unifiedpushEndpoint = null
+            if (previous != null) {
+                // The distributor has already unregistered. Finish local cleanup
+                // even if the screen closes while another write is in progress.
+                withContext(NonCancellable) {
+                    systemSettings.replaceEndpoint(previous, null)
+                }
+            }
             addDebugLog(
                 "unregistered",
                 """
                 instance: $instance
                 """
                     .trimIndent(),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            addDebugLog("endpoint removal failed", "instance: $instance")
+            ToastManager.show(
+                context,
+                context.getString(R.string.ui_settings_commit_failed),
             )
         } catch (e: Exception) {
             addDebugLog(
@@ -229,6 +264,7 @@ object UnifiedPushManager {
         context: Context,
         message: PushMessage,
         instance: String,
+        systemSettingsForTargets: (Context) -> SystemSettings = ::SystemSettings,
     ) {
         val restrictions = ManagedRestrictions.get(context)
         // The distributor may deliver a message before Android notifies us
@@ -334,7 +370,7 @@ object UnifiedPushManager {
                     targetInstances: Set<String>?,
                     targetUsernames: Set<String>?,
                 ): Boolean {
-                    val systemSettings = SystemSettings(context)
+                    val systemSettings = systemSettingsForTargets(context)
                     var matches: Boolean
                     do {
                         // Local changes do not advance the managed revision.
@@ -414,7 +450,17 @@ object UnifiedPushManager {
                             context,
                             settingsMessage,
                             RemoteMessageManager.RemoteMessage.Source.UNIFIEDPUSH,
-                        )
+                        ) {
+                            configurationApproval() &&
+                                userSettings.unifiedPushEnabled &&
+                                acceptsRegistration() &&
+                                (message.decrypted ||
+                                    userSettings
+                                        .unifiedPushProcessUnencryptedMessages) &&
+                                (settingsMessage.targetUsernames.isNullOrEmpty() ||
+                                    userSettings.mqttUsername in
+                                        settingsMessage.targetUsernames)
+                        }
                     }
                     "" -> {
                         ToastManager.show(
@@ -539,6 +585,7 @@ object UnifiedPushManager {
         while (true) {
             restrictions.awaitCurrent()
             val approved = restrictions.captureConfigurationApproval()
+            val template = userSettings.raw().unifiedPushInstance
             val expected = getInstance(userSettings)
             val next =
                 when {
@@ -557,10 +604,34 @@ object UnifiedPushManager {
             if (!acceptsInstance(expected, instance, event)) {
                 return
             }
+            try {
+                val saveCredentials = next?.redacted == false
+                if (
+                    !systemSettings.saveEndpoint(next) {
+                        approved() &&
+                            userSettings.raw().unifiedPushInstance == template &&
+                            (next == null ||
+                                userSettings.unifiedPushStoreEndpointCredentials ==
+                                    saveCredentials)
+                    }
+                ) {
+                    continue
+                }
+            } catch (e: IOException) {
+                Log.e(javaClass.simpleName, "Could not save registration", e)
+                addDebugLog("registration save failed", "instance: $instance")
+                ToastManager.show(
+                    context,
+                    context.getString(R.string.ui_settings_commit_failed),
+                )
+                return
+            }
             stored = next
             break
         }
-        systemSettings.unifiedpushEndpoint = stored
+        if (systemSettings.unifiedpushEndpoint != stored) {
+            return
+        }
         if (stored == null) {
             ToastManager.show(
                 context,

@@ -45,6 +45,7 @@ fun GenericSettingFieldDialog(
     restricted: Boolean,
     saveText: String? = null,
     disabledReason: String? = null,
+    saving: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val context = LocalContext.current
@@ -94,7 +95,11 @@ fun GenericSettingFieldDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!saving) {
+                onDismiss()
+            }
+        },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -140,18 +145,25 @@ fun GenericSettingFieldDialog(
         confirmButton = {
             if (!restricted && disabledReason == null) {
                 TextButton(
+                    enabled = !saving,
                     onClick = {
                         if (AuthenticationManager.canSaveSettings(userSettings)) {
                             onSave()
                         }
                     },
                 ) {
-                    Text(resolvedSaveText)
+                    Text(
+                        if (saving) {
+                            stringResource(R.string.ui_saving)
+                        } else {
+                            resolvedSaveText
+                        },
+                    )
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(enabled = !saving, onClick = onDismiss) {
                 Text(
                     if (restricted || disabledReason != null) {
                         stringResource(R.string.ui_close)

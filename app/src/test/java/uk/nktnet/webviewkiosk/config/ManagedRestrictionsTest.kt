@@ -14,6 +14,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
 import androidx.core.net.toUri
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.lifecycleScope
 import com.hivemq.client.mqtt.MqttClientState
 import java.io.File
@@ -123,12 +126,8 @@ class ManagedRestrictionsTest {
                 assertFalse(UserSettings(app).exportJson().getBoolean(key))
             }
             settings.allowUniversalAccessFromFileURLs = false
-            val local =
-                app.getSharedPreferences(
-                    UserSettingsKeys.PREFS_NAME,
-                    Context.MODE_PRIVATE,
-                )
-            assertTrue(local.getBoolean(key, false))
+            val local = SettingsStores.get(app).user.snapshot
+            assertEquals(true, local.valueOrNull(booleanPreferencesKey(key)))
             assertEquals(1, calls.get())
 
             var processed = false
@@ -589,7 +588,9 @@ class ManagedRestrictionsTest {
             val action =
                 if (importing) {
                     val key = UserSettingsKeys.Device.Owner.LockTaskFeature.HOME
-                    assertTrue(settings.importJson("""{"$key":false}"""))
+                    runBlocking {
+                        assertTrue(settings.importJson("""{"$key":false}"""))
+                    }
                     activity.lifecycleScope.launch { updateDeviceSettings(activity) }
                 } else {
                     activity.lifecycleScope.requestManualLock(
@@ -857,6 +858,35 @@ class ManagedRestrictionsTest {
     }
 
     @Test
+    fun browserThatNeverResumesLeavesTheLegacyLinkOnDisk() {
+        val link = "https://example.com/pending"
+        SystemSettings(app).intentUrl = link
+        runBlocking { SettingsStores.get(app).system.awaitWrites() }
+        val browser =
+            Robolectric.buildActivity(MainActivity::class.java).create().start()
+        try {
+            awaitMainThreadCondition { store.isCurrent }
+        } finally {
+            browser.stop().destroy()
+        }
+        runBlocking {
+            ManagedRestrictions.closeForTest(app)
+            SettingsStores.closeForTest(app)
+            store = ManagedRestrictions.get(app)
+            store.awaitReady()
+        }
+        assertEquals(link, SystemSettings(app).intentUrl)
+        val next = startBrowserTask()
+        try {
+            awaitMainThreadCondition { next.get().launchLockReady }
+            assertEquals(link, next.get().consumeWebViewStartUrl())
+            assertNull(next.get().consumeWebViewStartUrl())
+        } finally {
+            next.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun pendingLinkFromThePreviousReleaseIsConsumedOnceAfterUpgrade() {
         val legacy = "https://example.com/legacy"
         val storage = SystemSettings(app)
@@ -870,9 +900,66 @@ class ManagedRestrictionsTest {
         }
         val browser = startBrowserTask()
         try {
+            awaitMainThreadCondition {
+                storage.intentUrl.isEmpty() && browser.get().launchLockReady
+            }
             assertEquals(legacy, browser.get().consumeWebViewStartUrl())
             assertNull(browser.get().consumeWebViewStartUrl())
             assertEquals("", storage.intentUrl)
+        } finally {
+            browser.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun failedLegacyLinkCleanupLetsTheKioskStartWithoutOpeningTheLink() {
+        val storage = SystemSettings(app)
+        val link = "https://example.com/legacy"
+        storage.intentUrl = link
+        runBlocking { SettingsStores.get(app).system.awaitWrites() }
+        val file = app.preferencesDataStoreFile(SystemSettings.PREFS_NAME)
+        val backup = file.resolveSibling("browser-settings")
+        check(file.renameTo(backup))
+        try {
+            check(file.mkdir())
+            val browser = startBrowserTask()
+            try {
+                awaitMainThreadCondition { browser.get().launchLockReady }
+                assertNull(browser.get().consumeWebViewStartUrl())
+                assertEquals(link, storage.intentUrl)
+            } finally {
+                browser.pause().stop().destroy()
+            }
+        } finally {
+            check(file.delete())
+            check(backup.renameTo(file))
+        }
+        val retry = startBrowserTask()
+        try {
+            awaitMainThreadCondition { retry.get().launchLockReady }
+            assertEquals(link, retry.get().consumeWebViewStartUrl())
+            assertNull(retry.get().consumeWebViewStartUrl())
+        } finally {
+            retry.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recreatingTheBrowserDuringLegacyLinkCleanupKeepsOneLaunch() {
+        val link = "https://example.com/pending"
+        val storage = SystemSettings(app)
+        storage.intentUrl = link
+        runBlocking { SettingsStores.get(app).system.awaitWrites() }
+        val original =
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val first = startBrowserTask()
+        val browser = restoreHost(first, MainActivity::class.java, original)
+        try {
+            awaitMainThreadCondition {
+                storage.intentUrl.isEmpty() && browser.get().launchLockReady
+            }
+            assertEquals(link, browser.get().consumeWebViewStartUrl())
+            assertNull(browser.get().consumeWebViewStartUrl())
         } finally {
             browser.pause().stop().destroy()
         }
@@ -885,6 +972,9 @@ class ManagedRestrictionsTest {
         val latest = "https://example.com/fresh"
         val browser = startBrowserTask(latest)
         try {
+            awaitMainThreadCondition {
+                storage.intentUrl.isEmpty() && browser.get().launchLockReady
+            }
             assertEquals(latest, browser.get().consumeWebViewStartUrl())
             assertNull(browser.get().consumeWebViewStartUrl())
             assertEquals("", storage.intentUrl)
@@ -1737,7 +1827,7 @@ class ManagedRestrictionsTest {
     }
 
     @Test
-    fun existingReleasePreferencesAndRegistrationSurviveColdStartup() {
+    fun existingReleasePreferencesAndRegistrationSurviveColdStartup() = runBlocking {
         // Use the actual 0.26.31 preference names and serialized endpoint rather
         // than the new version's setters, so a storage rename cannot pass unnoticed.
         val local = app.getSharedPreferences("user_settings", Context.MODE_PRIVATE)
@@ -1764,7 +1854,7 @@ class ManagedRestrictionsTest {
             .commit()
         val savedLocal = local.all
         val savedSystem = system.all
-        ManagedRestrictions.closeForTest(app)
+        app.prepareLegacyUpgrade()
         BlockingRestrictionsShadow.onRead = {
             Bundle().apply {
                 putString(
@@ -1774,7 +1864,7 @@ class ManagedRestrictionsTest {
             }
         }
         val cold = ManagedRestrictions.get(app)
-        runBlocking { cold.awaitReady() }
+        cold.awaitReady()
         val user = UserSettings(app)
         val storage = SystemSettings(app)
         assertEquals("https://example.com/managed", user.homeUrl)
@@ -1793,11 +1883,19 @@ class ManagedRestrictionsTest {
         assertEquals("existing-key", storage.unifiedpushEndpoint?.pubKeySet?.pubKey)
         assertEquals("https://example.com/pending", storage.intentUrl)
         BlockingRestrictionsShadow.onRead = { Bundle() }
-        runBlocking { cold.refresh() }
+        cold.refresh()
         assertEquals("https://example.com/existing", user.homeUrl)
-        assertEquals(savedLocal, local.all)
-        assertEquals(savedSystem, system.all)
+        assertTrue(local.all.isEmpty())
+        assertTrue(system.all.isEmpty())
+        assertEquals(savedLocal, valuesByName(app.savedUserSettings()))
+        assertEquals(
+            savedSystem,
+            valuesByName(SettingsStores.get(app).system.snapshot),
+        )
     }
+
+    private fun valuesByName(preferences: Preferences): Map<String, Any> =
+        preferences.asMap().mapKeys { it.key.name }
 
     @Test
     fun queuedMessagesCannotDisplaceTheLatestRegistrationState() {

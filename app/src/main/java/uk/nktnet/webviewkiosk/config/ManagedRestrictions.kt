@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.UserManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.datastore.core.CorruptionException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -108,17 +109,9 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                         registered = true
                     }
                     if (!isReady) {
-                        // Also let SharedPreferences complete its initial load
-                        // off the lifecycle thread.
-                        for (name in
-                            listOf(
-                                UserSettingsKeys.PREFS_NAME,
-                                SystemSettings.PREFS_NAME,
-                            )) {
-                            val _ =
-                                app.getSharedPreferences(name, Context.MODE_PRIVATE)
-                                    .all
-                        }
+                        // Local settings and policy must both be ready before
+                        // callers can make decisions using synchronous getters.
+                        SettingsStores.get(app).load()
                     }
                     val manager =
                         checkNotNull(
@@ -189,17 +182,23 @@ internal class ManagedRestrictions private constructor(private val app: Context)
                     // Keep the last successful snapshot on refresh failure. On
                     // cold start the app stays gated instead of silently dropping
                     // managed restrictions.
-                    Log.w(javaClass.simpleName, "Unable to read managed settings", e)
-                    retryUnavailableRead()
+                    Log.w(javaClass.simpleName, "Unable to load settings", e)
+                    retryUnavailableRead(corrupt = e is CorruptionException)
                 }
             }
         }
     }
 
-    private suspend fun retryUnavailableRead() {
+    private suspend fun retryUnavailableRead(corrupt: Boolean = false) {
         // Even a precautionary check can discover a pending or unavailable policy.
         synchronized(revisionLock) { required = requested }
-        delay(1.seconds)
+        // A damaged file needs intervention. Do not read it every second
+        // or replace it with unrestricted defaults.
+        if (corrupt) {
+            delay(30.seconds)
+        } else {
+            delay(1.seconds)
+        }
         requests.trySend(Unit)
     }
 

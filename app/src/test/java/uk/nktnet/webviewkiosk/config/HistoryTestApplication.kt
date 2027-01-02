@@ -1,9 +1,13 @@
 package uk.nktnet.webviewkiosk.config
 
 import android.app.Application
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import java.util.concurrent.Executor
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import uk.nktnet.webviewkiosk.data.WebviewKioskDatabase
@@ -66,6 +70,9 @@ class HistoryTestApplication : Application() {
             } finally {
                 HistoryRepository.testFactory = null
                 ManagedRestrictions.closeForTest(this)
+                runBlocking {
+                    SettingsStores.closeForTest(this@HistoryTestApplication)
+                }
                 super.onTerminate()
             }
         }
@@ -94,3 +101,17 @@ internal var SystemSettings.historyIndex: Int
     set(value) {
         history.replaceForTest(historyStack, value)
     }
+
+internal suspend fun Context.savedUserSettings(): Preferences {
+    val stores = SettingsStores.get(this)
+    stores.user.awaitWrites()
+    return stores.preferences(UserSettingsKeys.PREFS_NAME).data.first()
+}
+
+// Simulate an upgrade from a build that had no DataStore files. The normal
+// test application has already saved a fresh ID during its first startup.
+internal suspend fun Context.prepareLegacyUpgrade() {
+    ManagedRestrictions.closeForTest(this)
+    SettingsStores.closeForTest(this)
+    check(preferencesDataStoreFile(SystemSettings.PREFS_NAME).delete())
+}

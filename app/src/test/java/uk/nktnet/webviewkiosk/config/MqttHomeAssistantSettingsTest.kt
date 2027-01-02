@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.config
 import android.content.Context
 import android.content.RestrictionsManager
 import android.os.Bundle
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,11 +24,6 @@ class MqttHomeAssistantSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -44,23 +40,20 @@ class MqttHomeAssistantSettingsTest {
 
         settings.mqttHomeAssistantEnabled = true
         settings.mqttHomeAssistantDeviceName = "Kitchen"
-        assertTrue(settings.importJson("{}"))
+        assertTrue(runBlocking { settings.importJson("{}") })
         assertTrue(settings.mqttHomeAssistantEnabled)
         assertEquals("Kitchen", settings.mqttHomeAssistantDeviceName)
     }
 
     @Test
-    fun discoverySettingsRoundTripThroughExportAndRemoteImport() {
+    fun discoverySettingsRoundTripThroughExportAndRemoteImport() = runBlocking {
         settings.mqttHomeAssistantEnabled = true
         settings.mqttHomeAssistantDiscoveryPrefix = "custom/discovery"
         settings.mqttHomeAssistantStatusTopic = "custom/ha-status"
         settings.mqttHomeAssistantDeviceName = "Kitchen \"tablet\""
         val exported = settings.exportJson()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        SettingsStores.get(context).user.edit { it.clear() }
+        assertFalse(settings.mqttHomeAssistantEnabled)
 
         assertTrue(UserSettings(context).importJson(exported.toString()))
 
@@ -95,13 +88,15 @@ class MqttHomeAssistantSettingsTest {
                 },
             )
 
-        settings.importJson(
-            JSONObject()
-                .put(enabledKey, false)
-                .put(prefixKey, "local")
-                .put(nameKey, "Local")
-                .toString(),
-        )
+        runBlocking {
+            settings.importJson(
+                JSONObject()
+                    .put(enabledKey, false)
+                    .put(prefixKey, "local")
+                    .put(nameKey, "Local")
+                    .toString(),
+            )
+        }
 
         assertTrue(settings.mqttHomeAssistantEnabled)
         assertEquals("managed/discovery", settings.mqttHomeAssistantDiscoveryPrefix)

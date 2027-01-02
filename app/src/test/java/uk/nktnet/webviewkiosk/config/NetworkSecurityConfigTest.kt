@@ -1,6 +1,5 @@
 package uk.nktnet.webviewkiosk.config
 
-import android.content.Context
 import android.os.Build
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,11 +45,6 @@ class NetworkSecurityConfigTest {
     @Test
     fun sslErrorsRemainBlockedByDefault() {
         val context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .remove(UserSettingsKeys.WebEngine.SSL_ERROR_MODE)
-            .commit()
 
         assertEquals(SslErrorModeOption.BLOCK, UserSettings(context).sslErrorMode)
     }

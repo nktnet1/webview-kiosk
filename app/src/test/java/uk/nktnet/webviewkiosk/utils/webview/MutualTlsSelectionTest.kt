@@ -58,11 +58,6 @@ class MutualTlsSelectionTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         database =
             Room.inMemoryDatabaseBuilder(context, WebviewKioskDatabase::class.java)
                 .allowMainThreadQueries()

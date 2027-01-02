@@ -6,6 +6,8 @@ import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,11 +32,6 @@ class SettingsAccessAuthSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -65,7 +62,7 @@ class SettingsAccessAuthSettingsTest {
     }
 
     @Test
-    fun defaultsOnAndPersistsBothValues() {
+    fun defaultsOnAndPersistsBothValues() = runBlocking {
         assertEquals("device.settings_auth_requirement", key)
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
@@ -76,12 +73,7 @@ class SettingsAccessAuthSettingsTest {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.OFF
         assertEquals(
             "OFF",
-            context
-                .getSharedPreferences(
-                    UserSettingsKeys.PREFS_NAME,
-                    Context.MODE_PRIVATE,
-                )
-                .getString(key, null),
+            context.savedUserSettings().valueOrNull(stringPreferencesKey(key)),
         )
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -92,12 +84,7 @@ class SettingsAccessAuthSettingsTest {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
         assertEquals(
             "REQUIRE",
-            context
-                .getSharedPreferences(
-                    UserSettingsKeys.PREFS_NAME,
-                    Context.MODE_PRIVATE,
-                )
-                .getString(key, null),
+            context.savedUserSettings().valueOrNull(stringPreferencesKey(key)),
         )
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
@@ -106,7 +93,7 @@ class SettingsAccessAuthSettingsTest {
     }
 
     @Test
-    fun directImportsAllowRemoteUpdatesInBothDirections() {
+    fun directImportsAllowRemoteUpdatesInBothDirections() = runBlocking {
         assertTrue(settings.importJson(JSONObject().put(key, "OFF").toString()))
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -247,9 +234,11 @@ class SettingsAccessAuthSettingsTest {
     }
 
     @Test
-    fun managedSettingsNeverNeedManualImportVerification() {
+    fun managedSettingsNeverNeedManualImportVerification() = runBlocking {
         shadowOf(restrictions)
-            .publishRestrictions(Bundle().apply { putString(key, "REQUIRE") })
+            .publishRestrictionsAndAwait(
+                Bundle().apply { putString(key, "REQUIRE") },
+            )
         assertFalse(
             settings.manualImportNeedsSettingsReauthentication(
                 JSONObject().put(key, "OFF").toString(),
@@ -340,10 +329,10 @@ class SettingsAccessAuthSettingsTest {
     }
 
     @Test
-    fun managedRestrictionsOverrideButDoNotOverwriteLocalPreference() {
+    fun managedRestrictionsOverrideButDoNotOverwriteLocalPreference() = runBlocking {
         settings.settingsAuthRequirement = SettingsAuthRequirementOption.REQUIRE
         shadowOf(restrictions)
-            .publishRestrictions(Bundle().apply { putString(key, "OFF") })
+            .publishRestrictionsAndAwait(Bundle().apply { putString(key, "OFF") })
         assertTrue(settings.isRestricted(key))
         assertEquals(
             SettingsAuthRequirementOption.OFF,
@@ -356,7 +345,7 @@ class SettingsAccessAuthSettingsTest {
             settings.settingsAuthRequirement,
         )
 
-        shadowOf(restrictions).publishRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
         assertEquals(
             SettingsAuthRequirementOption.REQUIRE,
             settings.settingsAuthRequirement,

@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.blocking
 
 import android.net.Uri
 import android.webkit.WebResourceRequest
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,14 +22,9 @@ class WebViewBlockerTest {
     private lateinit var service: ContentBlockingService
 
     @Before
-    fun setup() {
+    fun setup() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         okhttp3.OkHttp.initialize(context)
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
         val store = FilterListStore(context, validator = {})
         store.importFrom("ads.txt", "||ads.example^".byteInputStream())
@@ -112,7 +108,7 @@ class WebViewBlockerTest {
     }
 
     @Test
-    fun webViewReturnsCorrectMimeTypesForNoopResources() {
+    fun webViewReturnsCorrectMimeTypesForNoopResources() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val store = FilterListStore(context)
         store.remove(store.list().map { it.id }.toSet())
@@ -169,7 +165,7 @@ class WebViewBlockerTest {
     }
 
     @Test
-    fun bundledRedirectResourcesRetainMimeTypesBinaryBytesAndJsonBody() {
+    fun bundledRedirectsKeepMimeTypesBinaryBytesAndJson() = runBlocking {
         val resources = BlockingResponse.entries.filter { it.resourcePath != null }
         val context = RuntimeEnvironment.getApplication()
         val store = FilterListStore(context)
@@ -218,7 +214,7 @@ class WebViewBlockerTest {
     }
 
     @Test
-    fun redirectsImagesWithCorrectMimeTypesAndRealImageBytes() {
+    fun redirectsImagesWithCorrectMimeTypesAndRealImageBytes() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val store = FilterListStore(context)
         store.importFrom(
@@ -338,7 +334,7 @@ class WebViewBlockerTest {
     }
 
     @Test
-    fun inactiveRulesSkipRequestMetadataAndReenableRestoresBlocking() {
+    fun inactiveRulesSkipRequestMetadataAndReenableRestoresBlocking() = runBlocking {
         val url = "https://ads.example/pixel"
         val unreadableHeaders =
             object : Map<String, String> by emptyMap() {
@@ -448,8 +444,10 @@ class WebViewBlockerTest {
 
     private fun realService(text: String): ContentBlockingService {
         val store = FilterListStore(RuntimeEnvironment.getApplication())
-        store.remove(store.list().map { it.id }.toSet())
-        store.importFrom("documents.txt", text.byteInputStream())
+        runBlocking {
+            store.remove(store.list().map { it.id }.toSet())
+            store.importFrom("documents.txt", text.byteInputStream())
+        }
         return ContentBlockingService(store, KotlinFilterEngine()) { it.run() }
             .also {
                 it.start()

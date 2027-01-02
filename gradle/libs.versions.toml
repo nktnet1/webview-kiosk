@@ -42,6 +42,9 @@ biometric = "1.1.0"
 composeBom = "2025.11.01"
 #noinspection GradleDependency
 coreKtx = "1.17.0"
+# DataStore 1.2 and newer require at least API 23.
+#noinspection GradleDependency
+datastorePreferences = "1.1.7"
 #noinspection GradleDependency
 lifecycleRuntimeKtx = "2.9.4"
 #noinspection GradleDependency
@@ -59,6 +62,7 @@ androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "a
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastorePreferences" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
 androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigationCompose" }

@@ -34,7 +34,8 @@ fun <T> DropdownSettingFieldItem(
     extraContentForValue: (@Composable (T) -> Unit)? = null,
     validator: (value: T) -> Boolean = { true },
     validationMessage: String? = null,
-    onSave: (T) -> Unit,
+    onSave: (T) -> Unit = {},
+    persist: (suspend (T) -> Boolean)? = null,
     // Optional deferred approval (e.g. a fresh credential prompt). The value
     // is committed only if the callback invokes approve.
     requestSaveApproval: ((T, approve: () -> Unit) -> Unit)? = null,
@@ -43,7 +44,6 @@ fun <T> DropdownSettingFieldItem(
 ) {
     val context = LocalContext.current
     val userSettings = remember(context) { UserSettings(context) }
-    val canEdit = !restricted && disabledReason == null
     var showDialog by remember { mutableStateOf(false) }
     var value by remember { mutableStateOf(initialValue) }
     var draftValue by remember { mutableStateOf(initialValue) }
@@ -72,19 +72,24 @@ fun <T> DropdownSettingFieldItem(
     }
 
     if (showDialog) {
+        val save = rememberSettingSave()
+        val canEdit = !restricted && disabledReason == null && !save.saving
         GenericSettingFieldDialog(
             title = label,
             infoText = infoText,
             onDismiss = {
-                approvalGeneration++
-                onDialogDismiss()
-                showDialog = false
+                if (!save.saving) {
+                    approvalGeneration++
+                    onDialogDismiss()
+                    showDialog = false
+                }
             },
             settingKey = settingKey,
             restricted = restricted,
             disabledReason = disabledReason,
+            saving = save.saving,
             onSave = {
-                if (canEdit && !draftError) {
+                if (canEdit && !save.saving && !draftError) {
                     val requestedValue = draftValue
                     val generation = ++approvalGeneration
                     val approve = {
@@ -94,9 +99,18 @@ fun <T> DropdownSettingFieldItem(
                                 draftValue == requestedValue &&
                                 AuthenticationManager.canSaveSettings(userSettings)
                         ) {
-                            value = requestedValue
-                            onSave(requestedValue)
-                            showDialog = false
+                            fun finish() {
+                                value = requestedValue
+                                showDialog = false
+                            }
+                            if (persist == null) {
+                                save.submit({ onSave(requestedValue) }, ::finish)
+                            } else {
+                                save.submitVerified({ persist(requestedValue) }) {
+                                    onSave(requestedValue)
+                                    finish()
+                                }
+                            }
                         }
                     }
                     if (requestSaveApproval == null) {
@@ -142,10 +156,12 @@ fun <T> DropdownSettingFieldItem(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
-            extraContentForValue?.invoke(draftValue)
-            extraContent?.invoke {
-                if (canEdit) {
-                    draftValue = it
+            if (!save.saving) {
+                extraContentForValue?.invoke(draftValue)
+                extraContent?.invoke {
+                    if (canEdit) {
+                        draftValue = it
+                    }
                 }
             }
         }

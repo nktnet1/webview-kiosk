@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,15 +73,10 @@ class SettingsContentBlockingScreenTest {
     private var frameTime = 0L
 
     @Before
-    fun setUp() {
+    fun setUp() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         UserSettings(context).settingsAuthRequirement =
             SettingsAuthRequirementOption.OFF
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         File(context.filesDir, "content-blocking-lists").deleteRecursively()
         store = FilterListStore(context)
         listOf("First", "Second", "Other").forEach { name ->
@@ -115,6 +111,7 @@ class SettingsContentBlockingScreenTest {
             MaterialTheme { SettingsContentBlockingScreen(navController) }
         }
         frames()
+        awaitCondition { hasText(message(R.string.ui_actions)) }
     }
 
     @After
@@ -210,7 +207,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun cancelOnProgressOverlayRespondsToRealTouchAndPreservesSavedRules() {
+    fun touchingProgressCancelKeepsSavedRules() = runBlocking {
         StalledFilterServer().use { server ->
             store.importFrom(
                 "Remote",
@@ -235,7 +232,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun disposingScreenCancelsHttpAndMarksPreviouslySavedRulesAsChanged() {
+    fun screenDisposalCancelsHttpAndFlagsSavedRuleChanges() = runBlocking {
         StalledFilterServer().use { server ->
             store.importFrom(
                 "Completed",
@@ -368,7 +365,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun presetPickerStartsWithAnAvailablePresetInsteadOfAnInstalledOne() {
+    fun presetPickerStartsWithAnAvailablePreset() = runBlocking {
         val installed = SuggestedFilterLists.all.first()
         val next = SuggestedFilterLists.all[1]
         store.importFrom(
@@ -388,7 +385,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun listInfoExplainsSkippedRulesWithoutChangingTheList() {
+    fun listInfoExplainsSkippedRulesWithoutChangingTheList() = runBlocking {
         val saved = store.list()
         clickDescription(message(R.string.ui_options_for_value, "First"))
         click(message(R.string.ui_info))
@@ -403,7 +400,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun addDefaultActionConfirmsOnlyMissingPresetsAndCancelPreservesLists() {
+    fun addDefaultConfirmsMissingPresetsAndCancelKeepsLists() = runBlocking {
         val preset = SuggestedFilterLists.defaults.first()
         store.importFrom(
             "Already added",
@@ -430,7 +427,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun emptyListsOfferAddDefaultAndBothEntryPointsUseTheSameConfirmation() {
+    fun emptyListsOfferBothAddDefaultConfirmations() = runBlocking {
         enterManage()
         clickDescription(message(R.string.ui_select_all_filter_lists))
         click(message(R.string.ui_actions))
@@ -486,7 +483,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun selectedActionsOnlyChangeTheCheckedListsAndRemovalNeedsConfirmation() {
+    fun actionsOnlyChangeCheckedListsAndConfirmRemoval() = runBlocking {
         enterManage()
         clickDescription(message(R.string.ui_select_value, "First"))
         click(message(R.string.ui_actions))
@@ -529,7 +526,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun togglingOneListDoesNotDisableTheOtherSwitches() {
+    fun togglingOneListDoesNotDisableTheOtherSwitches() = runBlocking {
         assertTrue(hasText(message(R.string.ui_lists_enabled_count, "3", "3")))
         clickDescription(message(R.string.ui_filter_value, "First"))
         assertFalse(
@@ -556,7 +553,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun listInfoShowsSourceFirstAndExplicitAmPmForRefreshTime() {
+    fun listInfoShowsSourceFirstAndExplicitAmPmForRefreshTime() = runBlocking {
         val url = "https://example.org/rules.txt"
         store.importFrom("Remote", "||ads.example^".byteInputStream(), url)
         view.disposeComposition()
@@ -688,7 +685,7 @@ class SettingsContentBlockingScreenTest {
     }
 
     @Test
-    fun selectAllTogglesTheSelectionAndDoneClearsIt() {
+    fun selectAllTogglesTheSelectionAndDoneClearsIt() = runBlocking {
         enterManage()
         clickDescription(message(R.string.ui_select_value, "First"))
         assertEquals(
@@ -841,7 +838,7 @@ class SettingsContentBlockingScreenTest {
         frames()
     }
 
-    private fun awaitCondition(condition: () -> Boolean) {
+    private inline fun awaitCondition(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 5_000_000_000L
         while (!condition() && System.nanoTime() < deadline) {
             frames()

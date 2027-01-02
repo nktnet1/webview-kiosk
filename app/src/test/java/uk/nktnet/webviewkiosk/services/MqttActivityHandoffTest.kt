@@ -111,16 +111,6 @@ class MqttActivityHandoffTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         savedFields =
             listOf(
                     "client",

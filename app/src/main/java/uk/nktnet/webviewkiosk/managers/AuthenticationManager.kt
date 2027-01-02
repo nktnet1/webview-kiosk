@@ -165,21 +165,22 @@ object AuthenticationManager {
         if (!canSaveSettings(userSettings)) {
             return null
         }
-        val configurationApproval =
+        val policy =
             ManagedRestrictions.get(userSettings.context)
                 .captureConfigurationApproval()
-        if (
-            userSettings.settingsAuthRequirement ==
-                SettingsAuthRequirementOption.REQUIRE
-        ) {
+        val requirement = userSettings.settingsAuthRequirement
+        val password = userSettings.customAuthPassword
+        // A queued edit must not reuse approval from an earlier configuration.
+        val configurationApproval = {
+            policy() &&
+                userSettings.settingsAuthRequirement == requirement &&
+                userSettings.customAuthPassword == password
+        }
+        if (requirement == SettingsAuthRequirementOption.REQUIRE) {
             val approval = captureApproval() ?: return null
             return { configurationApproval() && approval() }
         }
-        return {
-            configurationApproval() &&
-                userSettings.settingsAuthRequirement !=
-                    SettingsAuthRequirementOption.REQUIRE
-        }
+        return configurationApproval
     }
 
     internal fun canSaveSettings(userSettings: UserSettings): Boolean {

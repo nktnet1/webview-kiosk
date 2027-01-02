@@ -3,6 +3,7 @@ package uk.nktnet.webviewkiosk.blocking
 import android.content.Context
 import android.webkit.WebView
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,14 +20,9 @@ class WebViewRequestsTest {
     private lateinit var rules: WebViewRequests.Rules
 
     @Before
-    fun setup() {
+    fun setup() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         okhttp3.OkHttp.initialize(context)
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
         File(context.filesDir, "content-blocking-lists").deleteRecursively()
         val store = FilterListStore(context)
         store.importFrom(
@@ -84,7 +80,7 @@ class WebViewRequestsTest {
     }
 
     @Test
-    fun requestHooksRequireJavaScriptAndAnActiveList() {
+    fun requestHooksRequireJavaScriptAndAnActiveList() = runBlocking {
         assertTrue(WebViewRequests.shouldInstall(service, true))
         assertFalse(WebViewRequests.shouldInstall(service, false))
 
@@ -174,7 +170,7 @@ class WebViewRequestsTest {
     }
 
     @Test
-    fun opaqueFramesCannotBorrowUrlScopedRulesButKeepContextFreeFiltering() {
+    fun opaqueFramesUseOnlyContextFreeRules() = runBlocking {
         val store = FilterListStore(RuntimeEnvironment.getApplication())
         store.remove(store.list().map { it.id }.toSet())
         store.importFrom(

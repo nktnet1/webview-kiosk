@@ -139,6 +139,11 @@ fun KioskControlPanel(
     var isSticky by remember {
         mutableStateOf(systemSettings.isKioskControlPanelSticky)
     }
+    LaunchedEffect(systemSettings) {
+        systemSettings.rollbacks.collect {
+            isSticky = systemSettings.isKioskControlPanelSticky
+        }
+    }
 
     val kioskControlPanelRegion =
         if (

@@ -246,7 +246,7 @@ internal class SuggestedFilterListDownloader(
     }
 
     /** Call on Dispatchers.IO. No automatic refreshing or silent list activation. */
-    fun download(
+    suspend fun download(
         suggestion: SuggestedFilterList,
         store: FilterListStore,
         cancellation: FilterListDownloadCancellation? = null,
@@ -272,7 +272,7 @@ internal class SuggestedFilterListDownloader(
     /**
      * Add missing defaults, preserving existing order, edits, and enabled states.
      */
-    fun downloadDefaults(
+    suspend fun downloadDefaults(
         store: FilterListStore,
         requested: List<SuggestedFilterList> = SuggestedFilterLists.defaults,
         cancellation: FilterListDownloadCancellation? = null,
@@ -297,7 +297,7 @@ internal class SuggestedFilterListDownloader(
     }
 
     /** Download a manually entered URL using the same limits as presets. */
-    fun downloadUrl(
+    suspend fun downloadUrl(
         url: String,
         name: String,
         store: FilterListStore,
@@ -316,7 +316,7 @@ internal class SuggestedFilterListDownloader(
     /**
      * Refetches any downloaded list, including presets and older non-preset URLs.
      */
-    fun refresh(
+    suspend fun refresh(
         item: ImportedFilterList,
         store: FilterListStore,
         cancellation: FilterListDownloadCancellation? = null,
@@ -343,7 +343,7 @@ internal class SuggestedFilterListDownloader(
     /**
      * Change the URL and rules together; name-only edits never trigger a download.
      */
-    fun editUrl(
+    suspend fun editUrl(
         item: ImportedFilterList,
         name: String,
         url: String,
@@ -376,7 +376,7 @@ internal class SuggestedFilterListDownloader(
      * Continue past individual failures. Callers queue one engine reload after the
      * batch.
      */
-    fun refreshAll(
+    suspend fun refreshAll(
         store: FilterListStore,
         cancellation: FilterListDownloadCancellation? = null,
         onProgress: ((FilterListBatchProgress) -> Unit)? = null,
@@ -389,7 +389,7 @@ internal class SuggestedFilterListDownloader(
         )
 
     /** Refresh only the selected subscriptions; local lists have no download URL. */
-    fun refreshSelected(
+    suspend fun refreshSelected(
         store: FilterListStore,
         ids: Set<String>,
         cancellation: FilterListDownloadCancellation? = null,
@@ -407,13 +407,13 @@ internal class SuggestedFilterListDownloader(
         }
     }
 
-    private fun <T> processBatch(
+    private suspend fun <T> processBatch(
         candidates: List<T>,
         name: (T) -> String,
         fallbackError: String,
         cancellation: FilterListDownloadCancellation?,
         onProgress: ((FilterListBatchProgress) -> Unit)?,
-        action: (T, ((FilterListDownloadProgress) -> Unit)?) -> Unit,
+        action: suspend (T, ((FilterListDownloadProgress) -> Unit)?) -> Unit,
     ): FilterRefreshResult {
         val failures = mutableListOf<FilterRefreshFailure>()
         var updated = 0
@@ -472,12 +472,12 @@ internal class SuggestedFilterListDownloader(
     /**
      * Resolve only same-origin relative text files, sharing the per-list byte limit.
      */
-    private fun <T> fetch(
+    private suspend fun <T> fetch(
         url: String,
         store: FilterListStore,
         cancellation: FilterListDownloadCancellation?,
         onProgress: ((FilterListDownloadProgress) -> Unit)?,
-        save: (InputStream) -> T,
+        save: suspend (InputStream) -> T,
     ): T {
         val source = requireNotNull(requireListUrl(url).toHttpUrlOrNull())
         val budget = IncludeBudget()
@@ -526,13 +526,13 @@ internal class SuggestedFilterListDownloader(
             }
         }
 
-        fun saveFile(file: File): T {
+        suspend fun saveFile(file: File): T {
             cancellation?.throwIfCancelled()
             onProgress?.invoke(
                 FilterListDownloadProgress(FilterListDownloadStage.SAVING),
             )
             cancellation?.throwIfCancelled()
-            val saved = file.inputStream().use(save)
+            val saved = file.inputStream().use { save(it) }
             // Cancellation during validation can arrive after the atomic save.
             cancellation?.throwIfCancelled()
             return saved

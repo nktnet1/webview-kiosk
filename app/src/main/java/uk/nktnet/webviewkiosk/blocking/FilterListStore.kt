@@ -1,13 +1,20 @@
 package uk.nktnet.webviewkiosk.blocking
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.content.SharedPreferences
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.CharacterCodingException
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uk.nktnet.webviewkiosk.adblock.FilterListValidator
@@ -15,12 +22,18 @@ import uk.nktnet.webviewkiosk.adblock.FilterSkipReason
 import uk.nktnet.webviewkiosk.adblock.FilterSource
 import uk.nktnet.webviewkiosk.adblock.KotlinFilterEngine
 import uk.nktnet.webviewkiosk.adblock.inspectFilterList
+import uk.nktnet.webviewkiosk.config.preferencesStore
+import uk.nktnet.webviewkiosk.config.readPreferences
+import uk.nktnet.webviewkiosk.config.valueOrNull
 
 internal enum class FilterListType {
     FILE,
     URL,
     PRESET,
 }
+
+internal class FilterIndexReadException(cause: IOException) :
+    IOException("Cannot read the filter list index", cause)
 
 internal data class ImportedFilterList(
     val id: String,
@@ -70,17 +83,17 @@ internal class FilterListStore(
     context: Context,
     private val validator: FilterListValidator = KotlinFilterEngine(),
     private val now: () -> Long = System::currentTimeMillis,
+    private val preferences: DataStore<Preferences> = indexStore(context),
 ) {
-    private val preferences: SharedPreferences =
-        context.applicationContext.getSharedPreferences(
-            PREFS_NAME,
-            Context.MODE_PRIVATE,
-        )
     private val directory =
         File(context.applicationContext.filesDir, "content-blocking-lists")
     private val cacheDirectory = context.applicationContext.cacheDir
+    private val fileLock = Mutex()
 
-    fun <T> withDownloadFile(useFile: (File) -> T): T {
+    fun sharesIndexWith(other: FilterListStore): Boolean =
+        preferences === other.preferences
+
+    inline fun <T> withDownloadFile(useFile: (File) -> T): T {
         val file = File.createTempFile("filter-download-", ".tmp", cacheDirectory)
         try {
             return useFile(file)
@@ -89,11 +102,18 @@ internal class FilterListStore(
         }
     }
 
-    // The metadata is one SharedPreferences value. Reading it must stay responsive
-    // while another caller validates a large list under the store monitor.
-    fun list(): List<ImportedFilterList> {
-        val json = preferences.getString(INDEX_KEY, null) ?: return emptyList()
-        // A damaged index must never crash Settings or activate unknown rules.
+    // A malformed legacy value is safe to ignore. A failed read must reach
+    // the loader so it can keep the current rules and retry.
+    private suspend fun readIndex(): String? =
+        try {
+            readPreferences(preferences).valueOrNull<String>(INDEX_KEY)
+        } catch (e: IOException) {
+            throw FilterIndexReadException(e)
+        }
+
+    // Keep index reads independent of the lock held during rule validation.
+    suspend fun list(): List<ImportedFilterList> {
+        val json = readIndex() ?: return emptyList()
         val records = runCatching {
             JSONArray(json)
         }
@@ -145,24 +165,23 @@ internal class FilterListStore(
      * Called on Dispatchers.IO, never from Compose or the request-interception
      * thread.
      */
-    @Synchronized
-    fun containsSource(sourceUrl: String): Boolean =
+    suspend fun containsSource(sourceUrl: String): Boolean = fileLock.withLock {
         list().any { it.sourceUrl == sourceUrl }
+    }
 
-    @Synchronized
-    fun containsPreset(sourceUrl: String): Boolean =
+    suspend fun containsPreset(sourceUrl: String): Boolean = fileLock.withLock {
         list().any {
             it.type == FilterListType.PRESET && it.sourceUrl == sourceUrl
         }
+    }
 
-    @Synchronized
-    fun containsUrl(sourceUrl: String): Boolean =
+    suspend fun containsUrl(sourceUrl: String): Boolean = fileLock.withLock {
         list().any {
             it.type == FilterListType.URL && it.sourceUrl == sourceUrl
         }
+    }
 
-    @Synchronized
-    fun importFrom(
+    suspend fun importFrom(
         name: String,
         input: InputStream,
         sourceUrl: String? = null,
@@ -173,10 +192,11 @@ internal class FilterListStore(
                 FilterListType.URL
             },
         trusted: Boolean = false,
-    ): ImportedFilterList =
+    ): ImportedFilterList = fileLock.withLock {
         importNew(name, input, sourceUrl, type, enabled = true, trusted = trusted)
+    }
 
-    private fun importNew(
+    private suspend fun importNew(
         name: String,
         input: InputStream,
         sourceUrl: String?,
@@ -267,8 +287,7 @@ internal class FilterListStore(
         }
 
     /** Preset definitions are immutable. */
-    @Synchronized
-    fun rename(id: String, name: String) {
+    suspend fun rename(id: String, name: String) = fileLock.withLock {
         val existing = list()
         val item =
             existing.firstOrNull { it.id == id }
@@ -289,42 +308,43 @@ internal class FilterListStore(
     /**
      * A clone copies the cached rules without network access and starts disabled.
      */
-    @Synchronized
-    fun cloneList(id: String, name: String? = null): ImportedFilterList {
-        val existing = list()
-        val item =
-            existing.firstOrNull { it.id == id }
-                ?: throw IllegalArgumentException("Unknown filter list")
-        require(item.type == FilterListType.FILE) {
-            "${if (item.type == FilterListType.URL) {
+    suspend fun cloneList(id: String, name: String? = null): ImportedFilterList =
+        fileLock.withLock {
+            val existing = list()
+            val item =
+                existing.firstOrNull { it.id == id }
+                    ?: throw IllegalArgumentException("Unknown filter list")
+            require(item.type == FilterListType.FILE) {
+                "${if (item.type == FilterListType.URL) {
 "URL"
 } else {
 "Preset"
 }} lists cannot be cloned"
+            }
+            val file = fileFor(id)
+            if (!file.isFile) {
+                throw IOException("Original filter list is missing")
+            }
+            val proposedName =
+                name
+                    ?: "${item.name.removeSuffix(".txt")} (copy)"
+                        .take(MAX_NAME_LENGTH)
+            file.inputStream().use { input ->
+                importNew(
+                    proposedName,
+                    input,
+                    null,
+                    FilterListType.FILE,
+                    enabled = false,
+                )
+            }
         }
-        val file = fileFor(id)
-        if (!file.isFile) {
-            throw IOException("Original filter list is missing")
-        }
-        val proposedName =
-            name ?: "${item.name.removeSuffix(".txt")} (copy)".take(MAX_NAME_LENGTH)
-        return file.inputStream().use { input ->
-            importNew(
-                proposedName,
-                input,
-                null,
-                FilterListType.FILE,
-                enabled = false,
-            )
-        }
-    }
 
     /**
      * Read small local lists for inline editing; large lists can be replaced from a
      * file.
      */
-    @Synchronized
-    fun editableFileText(id: String): String? {
+    suspend fun editableFileText(id: String): String? = fileLock.withLock {
         val item =
             list().firstOrNull { it.id == id }
                 ?: throw IllegalArgumentException("Unknown filter list")
@@ -335,7 +355,7 @@ internal class FilterListStore(
         if (!file.isFile) {
             throw IOException("Original filter list is missing")
         }
-        return if (file.length() > MAX_INLINE_EDIT_BYTES) {
+        if (file.length() > MAX_INLINE_EDIT_BYTES) {
             null
         } else {
             file.readText(Charsets.UTF_8)
@@ -343,12 +363,11 @@ internal class FilterListStore(
     }
 
     /** File edits keep their ID and activation state, including name-only edits. */
-    @Synchronized
-    fun updateFile(
+    suspend fun updateFile(
         id: String,
         name: String,
         input: InputStream? = null,
-    ): ImportedFilterList {
+    ): ImportedFilterList = fileLock.withLock {
         val existing = list()
         val item =
             existing.firstOrNull { it.id == id }
@@ -367,22 +386,21 @@ internal class FilterListStore(
                     }
                 },
             )
-            return updated
+            return@withLock updated
         }
-        return replaceContent(existing, item, updated, input)
+        replaceContent(existing, item, updated, input)
     }
 
     /**
      * Replace a downloaded list in-place; failed downloads cannot damage existing
      * rules.
      */
-    @Synchronized
-    fun replaceFromSource(
+    suspend fun replaceFromSource(
         id: String,
         sourceUrl: String,
         input: InputStream,
         trusted: Boolean = false,
-    ): ImportedFilterList {
+    ): ImportedFilterList = fileLock.withLock {
         val existing = list()
         val item =
             existing.firstOrNull { it.id == id }
@@ -397,21 +415,20 @@ internal class FilterListStore(
         ) {
             "Only approved uBlock presets may be trusted"
         }
-        return replaceContent(existing, item, item.copy(trusted = trusted), input)
+        replaceContent(existing, item, item.copy(trusted = trusted), input)
     }
 
     /**
      * Apply a changed URL and its downloaded rules as one edit, not two independent
      * saves.
      */
-    @Synchronized
-    fun updateUrl(
+    suspend fun updateUrl(
         id: String,
         originalUrl: String,
         url: String,
         name: String,
         input: InputStream,
-    ): ImportedFilterList {
+    ): ImportedFilterList = fileLock.withLock {
         val existing = list()
         val item =
             existing.firstOrNull { it.id == id }
@@ -429,7 +446,7 @@ internal class FilterListStore(
         ) {
             "A URL list with this address already exists"
         }
-        return replaceContent(
+        replaceContent(
             existing,
             item,
             item.copy(name = validateName(name), sourceUrl = url),
@@ -437,65 +454,69 @@ internal class FilterListStore(
         )
     }
 
-    private fun replaceContent(
+    private suspend fun replaceContent(
         existing: List<ImportedFilterList>,
         item: ImportedFilterList,
         updated: ImportedFilterList,
         input: InputStream,
-    ): ImportedFilterList {
-        val destination = fileFor(item.id)
-        if (!destination.isFile) {
-            throw IOException("Original filter list is missing")
-        }
-        // Exclude the old copy from the quota so full stores can still update a
-        // list.
-        val otherBytes =
-            existing.filterNot { it.id == item.id }.sumOf { fileFor(it.id).length() }
-        val temporary = writeValidatedTempFile(input, otherBytes, updated.trusted)
-        val refreshed =
-            if (updated.sourceUrl != null) {
-                updated.copy(lastRefreshedAt = now())
-            } else {
-                updated
+    ): ImportedFilterList =
+        withContext(Dispatchers.IO) {
+            val destination = fileFor(item.id)
+            if (!destination.isFile) {
+                throw IOException("Original filter list is missing")
             }
-        val backup = File.createTempFile("backup-", ".tmp", directory)
-        backup.delete()
-        try {
-            if (!destination.renameTo(backup)) {
-                throw IOException("Failed to back up filter list")
-            }
+            // Exclude the old copy from the quota so full stores can still update a
+            // list.
+            val otherBytes =
+                existing
+                    .filterNot { it.id == item.id }
+                    .sumOf { fileFor(it.id).length() }
+            val temporary =
+                writeValidatedTempFile(input, otherBytes, updated.trusted)
             try {
-                if (!temporary.renameTo(destination)) {
-                    throw IOException("Failed to update filter list")
+                val refreshed =
+                    if (updated.sourceUrl != null) {
+                        updated.copy(lastRefreshedAt = now())
+                    } else {
+                        updated
+                    }
+                val backup = File.createTempFile("backup-", ".tmp", directory)
+                backup.delete()
+                if (!destination.renameTo(backup)) {
+                    throw IOException("Failed to back up filter list")
                 }
-                if (item != refreshed) {
-                    save(
-                        existing.map {
-                            if (it.id == item.id) {
-                                refreshed
-                            } else {
-                                it
-                            }
-                        },
-                    )
+                try {
+                    if (!temporary.renameTo(destination)) {
+                        throw IOException("Failed to update filter list")
+                    }
+                    if (item != refreshed) {
+                        save(
+                            existing.map {
+                                if (it.id == item.id) {
+                                    refreshed
+                                } else {
+                                    it
+                                }
+                            },
+                        )
+                    }
+                } catch (e: Exception) {
+                    destination.delete()
+                    if (!backup.renameTo(destination)) {
+                        e.addSuppressed(
+                            IOException(
+                                "Unable to restore original list; backup retained at ${backup.name}",
+                            ),
+                        )
+                    }
+                    throw e
                 }
-            } catch (e: Exception) {
-                destination.delete()
-                if (!backup.renameTo(destination)) {
-                    e.addSuppressed(
-                        IOException(
-                            "Unable to restore original list; backup retained at ${backup.name}",
-                        ),
-                    )
-                }
-                throw e
+                backup.delete()
+                refreshed
+            } finally {
+                temporary.delete()
             }
-            backup.delete()
-            return refreshed
-        } finally {
-            temporary.delete()
         }
-    }
 
     /**
      * Shared import/refresh validation, writing new bytes before changing the active
@@ -554,15 +575,20 @@ internal class FilterListStore(
         }
     }
 
-    @Synchronized
-    fun setEnabled(id: String, enabled: Boolean) {
+    suspend fun setEnabled(id: String, enabled: Boolean) {
         setEnabled(setOf(id), enabled)
     }
 
     /** Validate the selection before committing one index change. */
-    @Synchronized
-    fun setEnabled(ids: Set<String>, enabled: Boolean) {
-        val existing = list()
+    suspend fun setEnabled(ids: Set<String>, enabled: Boolean) = fileLock.withLock {
+        setEnabled(list(), ids, enabled)
+    }
+
+    private suspend fun setEnabled(
+        existing: List<ImportedFilterList>,
+        ids: Set<String>,
+        enabled: Boolean,
+    ) {
         require(existing.map { it.id }.toSet().containsAll(ids)) {
             "Unknown filter list"
         }
@@ -579,14 +605,13 @@ internal class FilterListStore(
     }
 
     /** Persist one bulk change; callers queue one engine reload after it commits. */
-    @Synchronized
-    fun setAllEnabled(enabled: Boolean) {
-        setEnabled(list().map { it.id }.toSet(), enabled)
+    suspend fun setAllEnabled(enabled: Boolean) = fileLock.withLock {
+        val existing = list()
+        setEnabled(existing, existing.map { it.id }.toSet(), enabled)
     }
 
     /** Persist display order and engine input order without touching rule files. */
-    @Synchronized
-    fun reorder(ids: List<String>) {
+    suspend fun reorder(ids: List<String>) = fileLock.withLock {
         val existing = list()
         require(
             ids.size == existing.size &&
@@ -601,16 +626,14 @@ internal class FilterListStore(
         }
     }
 
-    @Synchronized
-    fun remove(id: String) {
+    suspend fun remove(id: String) {
         remove(setOf(id))
     }
 
     /** Commit the remaining index before deleting any selected rule files. */
-    @Synchronized
-    fun remove(ids: Set<String>) {
+    suspend fun remove(ids: Set<String>) = fileLock.withLock {
         if (ids.isEmpty()) {
-            return
+            return@withLock
         }
         val existing = list()
         require(existing.map { it.id }.toSet().containsAll(ids)) {
@@ -620,10 +643,9 @@ internal class FilterListStore(
         ids.forEach { fileFor(it).delete() }
     }
 
-    @Synchronized fun enabledTexts(): List<String> = enabledSources().map { it.text }
+    suspend fun enabledTexts(): List<String> = enabledSources().map { it.text }
 
-    @Synchronized
-    fun enabledSources(): List<FilterSource> =
+    suspend fun enabledSources(): List<FilterSource> = fileLock.withLock {
         list()
             .filter { it.enabled }
             .map { item ->
@@ -635,16 +657,16 @@ internal class FilterListStore(
                 }
                 FilterSource(file.readText(Charsets.UTF_8), item.trusted)
             }
+    }
 
     /**
      * Inspect one saved list on IO without compiling or replacing the active engine.
      */
-    @Synchronized
-    fun info(id: String): FilterListInfo {
+    suspend fun info(id: String): FilterListInfo = fileLock.withLock {
         val [item, file] = infoFile(id)
         val size = file.length()
         val counts = inspectFilterList(file.readText(Charsets.UTF_8), item.trusted)
-        return FilterListInfo(
+        FilterListInfo(
             item,
             size,
             counts.networkRules,
@@ -658,9 +680,11 @@ internal class FilterListStore(
     }
 
     /** Available before the rule scan; does not read or parse the file contents. */
-    @Synchronized fun fileSizeBytes(id: String): Long = infoFile(id).second.length()
+    suspend fun fileSizeBytes(id: String): Long = fileLock.withLock {
+        infoFile(id).second.length()
+    }
 
-    private fun infoFile(id: String): Pair<ImportedFilterList, File> {
+    private suspend fun infoFile(id: String): Pair<ImportedFilterList, File> {
         val item =
             list().firstOrNull { it.id == id }
                 ?: throw IllegalArgumentException("Unknown filter list")
@@ -676,10 +700,7 @@ internal class FilterListStore(
         return File(directory, "$id.txt")
     }
 
-    @SuppressLint(
-        "UseKtx",
-    ) // KTX edit discards commit()'s result; failed saves must be reported.
-    private fun save(lists: List<ImportedFilterList>) {
+    private suspend fun save(lists: List<ImportedFilterList>) {
         val array = JSONArray()
         lists.forEach { list ->
             val entry =
@@ -693,23 +714,22 @@ internal class FilterListStore(
             list.lastRefreshedAt?.let { entry.put("lastRefreshedAt", it) }
             array.put(entry)
         }
-        val previous = preferences.getString(INDEX_KEY, null)
-        if (!preferences.edit().putString(INDEX_KEY, array.toString()).commit()) {
-            // SharedPreferences updates its in-memory value even if the disk write
-            // fails. Restore the index before the caller rolls back the rule file.
-            val failure = IOException("Cannot persist filter-list settings")
-            if (!preferences.edit().putString(INDEX_KEY, previous).commit()) {
-                failure.addSuppressed(
-                    IOException("Cannot restore filter-list settings"),
-                )
-            }
-            throw failure
+        // Wait for the durable result before deleting or restoring files.
+        // Caller cancellation after a commit must not trigger a file rollback.
+        withContext(NonCancellable) {
+            preferences.edit { it[INDEX_KEY] = array.toString() }
         }
     }
 
     companion object {
-        private const val PREFS_NAME = "content_blocking_lists"
-        private const val INDEX_KEY = "imports"
+        private val INDEX_KEY = stringPreferencesKey("imports")
+
+        internal fun indexStore(context: Context): DataStore<Preferences> =
+            context.applicationContext.preferencesStore(
+                "content_blocking_lists",
+                setOf(INDEX_KEY.name),
+            )
+
         private const val MAX_NAME_LENGTH = 100
         internal const val MAX_INLINE_EDIT_BYTES = 128L * 1024
         private const val MAX_LISTS = 16
@@ -721,18 +741,19 @@ internal class FilterListStore(
 
         private var instance: FilterListStore? = null
 
-        // Settings and the loader must use the same monitor for rule files and
+        // Settings and the loader must use the same lock for rule files and
         // index writes within this application.
         @Synchronized
         fun get(context: Context): FilterListStore {
             val app = context.applicationContext
-            val preferences =
-                app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val preferences = indexStore(app)
             val store = instance
             if (store != null && store.preferences === preferences) {
                 return store
             }
-            return FilterListStore(app).also { instance = it }
+            return FilterListStore(app, preferences = preferences).also {
+                instance = it
+            }
         }
     }
 }

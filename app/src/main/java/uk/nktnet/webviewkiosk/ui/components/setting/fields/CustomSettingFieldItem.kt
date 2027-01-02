@@ -2,6 +2,7 @@ package uk.nktnet.webviewkiosk.ui.components.setting.fields
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +55,9 @@ fun CustomSettingFieldItem(
     }
 
     if (showDialog) {
+        val save = rememberSettingSave()
         GenericSettingFieldDialog(
+            saving = save.saving,
             title = label,
             infoText = infoText,
             restricted = restricted,
@@ -63,13 +66,14 @@ fun CustomSettingFieldItem(
                 onDismissCallback()
             },
             settingKey = settingKey,
-            onSave = {
-                onSave()
-                showDialog = false
-            },
+            onSave = { save.submit(onSave) { showDialog = false } },
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                bodyContent()
+                if (save.saving) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    bodyContent()
+                }
             }
         }
     }

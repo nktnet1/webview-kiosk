@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,11 +27,6 @@ class ScreenWakeSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, 0)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -39,7 +35,7 @@ class ScreenWakeSettingsTest {
     }
 
     @Test
-    fun defaultsOffAndBothValuesPersistAndRoundTripJson() {
+    fun defaultsOffAndBothValuesPersistAndRoundTripJson() = runBlocking {
         assertFalse(settings.refreshOnScreenWake)
         assertFalse(settings.exportJson().getBoolean(key))
         settings.refreshOnScreenWake = true
@@ -53,7 +49,7 @@ class ScreenWakeSettingsTest {
     }
 
     @Test
-    fun olderImportsPreserveTheCurrentWakePreference() {
+    fun olderImportsPreserveTheCurrentWakePreference() = runBlocking {
         assertTrue(settings.importJson("{}"))
         assertFalse(settings.refreshOnScreenWake)
         settings.refreshOnScreenWake = true
@@ -62,16 +58,16 @@ class ScreenWakeSettingsTest {
     }
 
     @Test
-    fun managedValuesOverrideLocalSettingsAndRejectImportsAndWrites() {
+    fun managedValuesOverrideLocalSettingsAndRejectImportsAndWrites() = runBlocking {
         settings.refreshOnScreenWake = true
         shadowOf(restrictions)
-            .publishRestrictions(Bundle().apply { putBoolean(key, false) })
+            .publishRestrictionsAndAwait(Bundle().apply { putBoolean(key, false) })
         assertTrue(settings.isRestricted(key))
         assertFalse(settings.refreshOnScreenWake)
         settings.refreshOnScreenWake = true
         assertTrue(settings.importJson(JSONObject().put(key, true).toString()))
         assertFalse(settings.exportJson().getBoolean(key))
-        shadowOf(restrictions).publishRestrictions(Bundle())
+        shadowOf(restrictions).publishRestrictionsAndAwait(Bundle())
         assertFalse(settings.isRestricted(key))
         assertTrue(settings.refreshOnScreenWake)
     }

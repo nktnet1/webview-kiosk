@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,11 +28,6 @@ class KioskControlPanelTapsSettingsTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         restrictions =
             context.getSystemService(Context.RESTRICTIONS_SERVICE)
                 as RestrictionsManager
@@ -45,7 +41,7 @@ class KioskControlPanelTapsSettingsTest {
     }
 
     @Test
-    fun defaultsToTenAndRoundTripsAsAnInteger() {
+    fun defaultsToTenAndRoundTripsAsAnInteger() = runBlocking {
         assertEquals(10, settings.kioskControlPanelRequiredTaps)
         assertTrue(settings.importJson("{}"))
         assertEquals(10, settings.kioskControlPanelRequiredTaps)
@@ -61,7 +57,7 @@ class KioskControlPanelTapsSettingsTest {
     }
 
     @Test
-    fun clampsLocalWritesAndImportedIntegers() {
+    fun clampsLocalWritesAndImportedIntegers() = runBlocking {
         settings.kioskControlPanelRequiredTaps = 0
         assertEquals(10, settings.kioskControlPanelRequiredTaps)
         settings.kioskControlPanelRequiredTaps = 31
@@ -78,7 +74,7 @@ class KioskControlPanelTapsSettingsTest {
     }
 
     @Test
-    fun importsWholeNumbersAndIgnoresInvalidTapCounts() {
+    fun importsWholeNumbersAndIgnoresInvalidTapCounts() = runBlocking {
         settings.kioskControlPanelRequiredTaps = 27
         for (value in listOf(19.9, "19", true, JSONObject.NULL)) {
             assertTrue(settings.importJson(JSONObject().put(key, value).toString()))
@@ -97,7 +93,9 @@ class KioskControlPanelTapsSettingsTest {
         assertEquals(30, settings.kioskControlPanelRequiredTaps)
 
         settings.kioskControlPanelRequiredTaps = 22
-        assertTrue(settings.importJson(JSONObject().put(key, 25).toString()))
+        runBlocking {
+            assertTrue(settings.importJson(JSONObject().put(key, 25).toString()))
+        }
         assertEquals(30, settings.exportJson().getInt(key))
 
         setManagedRestrictions(

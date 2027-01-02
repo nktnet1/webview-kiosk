@@ -1,10 +1,18 @@
 package uk.nktnet.webviewkiosk.blocking
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import java.io.File
+import java.io.IOException
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -29,16 +37,125 @@ class ContentBlockingServiceTest {
     @Before
     fun setup() {
         val context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences("content_blocking_lists", 0)
-            .edit()
-            .clear()
-            .commit()
-        java.io.File(context.filesDir, "content-blocking-lists").deleteRecursively()
+        File(context.filesDir, "content-blocking-lists").deleteRecursively()
         store = FilterListStore(context, validator = {})
         engine = FakeEngine()
         executor = QueuedExecutor()
         service = ContentBlockingService(store, engine, executor)
+    }
+
+    private fun simulateIndexFailure(unavailable: suspend () -> Boolean) {
+        val context = RuntimeEnvironment.getApplication()
+        val index = FilterListStore.indexStore(context)
+        val intermittent =
+            object : DataStore<Preferences> by index {
+                override val data = flow {
+                    if (unavailable()) {
+                        throw IOException("Index unavailable")
+                    }
+                    emitAll(index.data)
+                }
+            }
+        store = FilterListStore(context, validator = {}, preferences = intermittent)
+        service = ContentBlockingService(store, engine, executor)
+    }
+
+    @Test
+    fun recoveredIndexRetriesOnceWhenReturningToTheWebView() = runBlocking {
+        val item = store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+        var offline = true
+        simulateIndexFailure { offline }
+        service.start()
+        executor.runAll()
+        assertTrue(service.initialLoadComplete.value)
+        assertEquals(BlockingStatus.ERROR, service.status.value)
+        assertFalse(service.hasActiveRules)
+        assertFilterFailure<FilterIndexReadException> {
+            service.listsForSettings()
+        }
+        assertFalse(service.rulesPending.value)
+
+        offline = false
+        assertEquals(listOf(item), service.listsForSettings())
+        assertTrue(service.rulesPending.value)
+        assertTrue(executor.queue.isEmpty())
+        service.prepareForWebView()
+        assertEquals(BlockingStatus.LOADING, service.status.value)
+        executor.runAll()
+        assertTrue(service.hasActiveRules)
+        assertEquals(1, engine.replacements)
+        service.listsForSettings()
+        service.prepareForWebView()
+        assertTrue(executor.queue.isEmpty())
+    }
+
+    @Test
+    fun settingsReadRecoversAnIndexFailureReportedWhileTheReadWasPending() =
+        runBlocking {
+            val item =
+                store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+            val reading = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            simulateIndexFailure {
+                if (reading.complete(Unit)) {
+                    // Hold the Settings read until the queued loader has failed.
+                    withTimeout(5.seconds) { resume.await() }
+                    false
+                } else {
+                    !resume.isCompleted
+                }
+            }
+            service.start()
+            val lists = async(Dispatchers.IO) { service.listsForSettings() }
+            withTimeout(5.seconds) { reading.await() }
+            executor.runNext()
+            assertEquals(BlockingStatus.ERROR, service.status.value)
+            resume.complete(Unit)
+            assertEquals(listOf(item), lists.await())
+            assertTrue(service.rulesPending.value)
+            assertTrue(executor.queue.isEmpty())
+
+            service.prepareForWebView()
+            executor.runAll()
+            assertTrue(service.hasActiveRules)
+            assertEquals(1, engine.replacements)
+        }
+
+    @Test
+    fun manualRetryConsumesIndexRecoveryEvenIfStorageFailsAgain() = runBlocking {
+        store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+        var offline = false
+        simulateIndexFailure { offline }
+        service.start()
+        executor.runAll()
+        offline = true
+        service.reload()
+        executor.runAll()
+        assertTrue(service.hasActiveRules)
+        offline = false
+        service.listsForSettings()
+        assertTrue(service.rulesPending.value)
+        offline = true
+        service.reload()
+        executor.runAll()
+        assertEquals(BlockingStatus.ERROR, service.status.value)
+        assertTrue(service.hasActiveRules)
+        assertFalse(service.rulesPending.value)
+        service.prepareForWebView()
+        assertTrue(executor.queue.isEmpty())
+    }
+
+    @Test
+    fun readingTheIndexDoesNotRetryAMissingRuleFile() = runBlocking {
+        val item = store.importFrom("ads.txt", "||ads.example^".byteInputStream())
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(context.filesDir, "content-blocking-lists")
+        assertTrue(File(directory, "${item.id}.txt").delete())
+        service.start()
+        executor.runAll()
+        assertEquals(BlockingStatus.ERROR, service.status.value)
+        assertEquals(listOf(item), service.listsForSettings())
+        assertFalse(service.rulesPending.value)
     }
 
     @Test
@@ -60,7 +177,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun settingsEditsWaitForTheNextWebViewBeforeCompilingOnce() {
+    fun settingsEditsWaitForTheNextWebViewBeforeCompilingOnce() = runBlocking {
         service.start()
         executor.runAll()
 
@@ -90,7 +207,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun pendingEditsAreConsumedOnlyWhenReenteringTheWebView() {
+    fun pendingEditsAreConsumedOnlyWhenReenteringTheWebView() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()
@@ -113,7 +230,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun editsBeforeFirstStartAreIncludedInAOneTimeInitialLoad() {
+    fun editsBeforeFirstStartAreIncludedInAOneTimeInitialLoad() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.markRulesChanged()
         assertTrue(service.rulesPending.value)
@@ -125,7 +242,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun reportsTheActualLoadPhaseAndClearsItOnCompletionOrFailure() {
+    fun reportsTheActualLoadPhaseAndClearsItOnCompletionOrFailure() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         assertEquals(RuleLoadStage.READING_LISTS, service.loadStage.value)
@@ -149,7 +266,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun compilationOccursOutsideRequestAndIsReplacedAfterUpdate() {
+    fun compilationOccursOutsideRequestAndIsReplacedAfterUpdate() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         assertFalse(
@@ -196,7 +313,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun supersededReloadDoesNotRestoreStaleRules() {
+    fun supersededReloadDoesNotRestoreStaleRules() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         store.setEnabled(item.id, false)
@@ -207,7 +324,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun engineLoadFailureLeavesRequestsAllowed() {
+    fun engineLoadFailureLeavesRequestsAllowed() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         engine.failReplace = true
         service.start()
@@ -239,7 +356,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun failedReloadKeepsWorkingRulesAndReportsTheError() {
+    fun failedReloadKeepsWorkingRulesAndReportsTheError() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()
@@ -260,7 +377,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun skippedRuleCountTracksOnlyTheCommittedSnapshotAndClearsWhenDisabled() {
+    fun skippedCountUsesCommittedRulesAndClearsWhenDisabled() = runBlocking {
         val item = store.importFrom("test.txt", "||ads.example^".byteInputStream())
         engine.skipped = 2
         service.start()
@@ -464,7 +581,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun disablingDuringCompilationPreventsItsResultFromReactivatingBlocking() {
+    fun disablingMidCompilePreventsReactivation() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         engine.duringReplace = { service.setEnabled(false) }
         service.start()
@@ -479,7 +596,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun reenableBeforeCleanupReleasesOldRulesBeforeCompilingTheNewSnapshot() {
+    fun reenablingBeforeCleanupReleasesOldRulesFirst() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()
@@ -501,7 +618,7 @@ class ContentBlockingServiceTest {
     }
 
     @Test
-    fun failedCleanupDoesNotEnableBlockingAndCanBeRetried() {
+    fun failedCleanupDoesNotEnableBlockingAndCanBeRetried() = runBlocking {
         store.importFrom("test.txt", "||ads.example^".byteInputStream())
         service.start()
         executor.runAll()

@@ -36,11 +36,6 @@ class WebViewSessionResetTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        context
-            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         systemSettings = SystemSettings(context)
         systemSettings.historyStack =
             listOf(HistoryEntry(url = "https://example.com/private"))

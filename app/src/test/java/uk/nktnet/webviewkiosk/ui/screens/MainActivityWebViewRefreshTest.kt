@@ -160,16 +160,6 @@ class MainActivityWebViewRefreshTest {
             .grantPermissions(
                 "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
             )
-        context
-            .getSharedPreferences(UserSettingsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences("system_settings", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
         // Test navigation and WebView behaviour, not Robolectric's native Chromium
         // startup.
         // The real asynchronous completion/failure contract is tested separately.
@@ -191,7 +181,7 @@ class MainActivityWebViewRefreshTest {
         previousBlocker = blockerField.get(null) as? ContentBlockingService
         okhttp3.OkHttp.initialize(context)
         val store = FilterListStore(context)
-        store.remove(store.list().map { it.id }.toSet())
+        runBlocking { store.remove(store.list().map { it.id }.toSet()) }
         val blocker =
             ContentBlockingService(store, KotlinFilterEngine()) { it.run() }
         blockingSettings = blocker.bindSettings(context)
@@ -228,7 +218,7 @@ class MainActivityWebViewRefreshTest {
         WebViewStartup.setGateForTests(null)
         if (documentRulesInstalled) {
             val store = FilterListStore(activity)
-            store.remove(store.list().map { it.id }.toSet())
+            runBlocking { store.remove(store.list().map { it.id }.toSet()) }
             reloadDocumentRules()
         }
         blockingSettings.close()
@@ -2011,8 +2001,10 @@ class MainActivityWebViewRefreshTest {
 
     private fun documentRules(text: String) {
         val store = FilterListStore(activity)
-        store.remove(store.list().map { it.id }.toSet())
-        store.importFrom("documents.txt", text.byteInputStream())
+        runBlocking {
+            store.remove(store.list().map { it.id }.toSet())
+            store.importFrom("documents.txt", text.byteInputStream())
+        }
         documentRulesInstalled = true
         ContentBlockingService.get(activity).setEnabled(true)
         reloadDocumentRules()
