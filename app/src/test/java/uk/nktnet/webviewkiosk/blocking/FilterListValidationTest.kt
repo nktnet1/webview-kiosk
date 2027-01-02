@@ -5,12 +5,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -222,25 +222,26 @@ class FilterListValidationTest {
     fun replacementIsValidatedBeforeSavingNameAndContents() = runBlocking {
         val item = store.importFrom("Original", "||old.example^".byteInputStream())
         val replacement = "0.0.0.0 new.example\n@@||allowed.example^\n"
+        val caller = Thread.currentThread()
         val validating = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
         val updatingStore =
             FilterListStore(
                 RuntimeEnvironment.getApplication(),
                 validator = { text ->
+                    assertNotSame(caller, Thread.currentThread())
                     validating.complete(Unit)
                     check(release.await(10, TimeUnit.SECONDS))
                     validated += text
                 },
             )
-        val update =
-            async(Dispatchers.IO) {
-                updatingStore.updateFile(
-                    item.id,
-                    "Updated",
-                    replacement.byteInputStream(),
-                )
-            }
+        val update = async {
+            updatingStore.updateFile(
+                item.id,
+                "Updated",
+                replacement.byteInputStream(),
+            )
+        }
         try {
             // Inspect the original metadata and rules while validation is paused.
             withTimeout(5.seconds) { validating.await() }
@@ -254,6 +255,31 @@ class FilterListValidationTest {
         assertEquals(item.copy(name = "Updated"), updated)
         assertEquals(listOf(replacement), store.enabledTexts())
         assertEquals(1, directory.listFiles().orEmpty().size)
+    }
+
+    @Test
+    fun failedRefreshPreparationDiscardsTheStagedFile() = runBlocking {
+        val source = "https://example.org/rules.txt"
+        val original = "||old.example^"
+        val item = store.importFrom("Remote", original.byteInputStream(), source)
+        val updating =
+            FilterListStore(
+                RuntimeEnvironment.getApplication(),
+                validator = {},
+                now = { error("Clock unavailable") },
+            )
+
+        assertFilterFailure<IllegalStateException> {
+            updating.replaceFromSource(
+                item.id,
+                source,
+                "||new.example^".byteInputStream(),
+            )
+        }
+
+        assertEquals(listOf(item), store.list())
+        assertEquals(listOf(original), store.enabledTexts())
+        assertEquals(listOf("${item.id}.txt"), directory.list()?.toList())
     }
 
     @Test

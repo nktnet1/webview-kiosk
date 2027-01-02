@@ -1887,12 +1887,15 @@ class ManagedRestrictionsTest {
         assertEquals("https://example.com/existing", user.homeUrl)
         assertTrue(local.all.isEmpty())
         assertTrue(system.all.isEmpty())
-        assertEquals(savedLocal, app.savedUserSettings().byName())
-        assertEquals(savedSystem, SettingsStores.get(app).system.snapshot.byName())
+        assertEquals(savedLocal, valuesByName(app.savedUserSettings()))
+        assertEquals(
+            savedSystem,
+            valuesByName(SettingsStores.get(app).system.snapshot),
+        )
     }
 
-    private fun Preferences.byName(): Map<String, Any> =
-        asMap().mapKeys { it.key.name }
+    private fun valuesByName(preferences: Preferences): Map<String, Any> =
+        preferences.asMap().mapKeys { it.key.name }
 
     @Test
     fun queuedMessagesCannotDisplaceTheLatestRegistrationState() {

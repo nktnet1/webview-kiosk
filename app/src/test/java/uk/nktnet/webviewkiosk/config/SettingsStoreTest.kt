@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -272,6 +273,7 @@ class SettingsStoreTest {
     }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.LOLLIPOP, Build.VERSION_CODES.P])
     fun malformedLegacyValuesUseDefaultsWithoutLosingOtherSettings() = runBlocking {
         app.getSharedPreferences("user_settings", 0)
             .edit()
@@ -373,7 +375,7 @@ class SettingsStoreTest {
         assertFalse(confirmed.isCompleted)
         editor.submit({ settings.homeUrl = "duplicate" }) { error("duplicate") }
         file.release.complete(Unit)
-        withTimeout(5_000) { confirmed.await() }
+        withTimeout(5.seconds) { confirmed.await() }
         assertFalse(editor.saving)
         val key = stringPreferencesKey(UserSettingsKeys.WebContent.HOME_URL)
         assertEquals("first", file.data.value.valueOrNull(key))

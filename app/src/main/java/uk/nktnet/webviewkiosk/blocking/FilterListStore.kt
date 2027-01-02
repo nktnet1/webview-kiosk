@@ -10,6 +10,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.CharacterCodingException
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -101,16 +102,18 @@ internal class FilterListStore(
         }
     }
 
+    // A malformed legacy value is safe to ignore. A failed read must reach
+    // the loader so it can keep the current rules and retry.
+    private suspend fun readIndex(): String? =
+        try {
+            preferences.data.first<Preferences>().valueOrNull<String>(INDEX_KEY)
+        } catch (e: IOException) {
+            throw FilterIndexReadException(e)
+        }
+
     // Keep index reads independent of the lock held during rule validation.
     suspend fun list(): List<ImportedFilterList> {
-        // A damaged legacy key must never crash Settings or activate unknown rules.
-        val snapshot: Preferences =
-            try {
-                preferences.data.first()
-            } catch (e: IOException) {
-                throw FilterIndexReadException(e)
-            }
-        val json = snapshot.valueOrNull(INDEX_KEY) ?: return emptyList()
+        val json = readIndex() ?: return emptyList()
         val records = runCatching {
             JSONArray(json)
         }
@@ -456,60 +459,64 @@ internal class FilterListStore(
         item: ImportedFilterList,
         updated: ImportedFilterList,
         input: InputStream,
-    ): ImportedFilterList {
-        val destination = fileFor(item.id)
-        if (!destination.isFile) {
-            throw IOException("Original filter list is missing")
-        }
-        // Exclude the old copy from the quota so full stores can still update a
-        // list.
-        val otherBytes =
-            existing.filterNot { it.id == item.id }.sumOf { fileFor(it.id).length() }
-        val temporary = writeValidatedTempFile(input, otherBytes, updated.trusted)
-        val refreshed =
-            if (updated.sourceUrl != null) {
-                updated.copy(lastRefreshedAt = now())
-            } else {
-                updated
+    ): ImportedFilterList =
+        withContext(Dispatchers.IO) {
+            val destination = fileFor(item.id)
+            if (!destination.isFile) {
+                throw IOException("Original filter list is missing")
             }
-        val backup = File.createTempFile("backup-", ".tmp", directory)
-        backup.delete()
-        try {
-            if (!destination.renameTo(backup)) {
-                throw IOException("Failed to back up filter list")
-            }
+            // Exclude the old copy from the quota so full stores can still update a
+            // list.
+            val otherBytes =
+                existing
+                    .filterNot { it.id == item.id }
+                    .sumOf { fileFor(it.id).length() }
+            val temporary =
+                writeValidatedTempFile(input, otherBytes, updated.trusted)
             try {
-                if (!temporary.renameTo(destination)) {
-                    throw IOException("Failed to update filter list")
+                val refreshed =
+                    if (updated.sourceUrl != null) {
+                        updated.copy(lastRefreshedAt = now())
+                    } else {
+                        updated
+                    }
+                val backup = File.createTempFile("backup-", ".tmp", directory)
+                backup.delete()
+                if (!destination.renameTo(backup)) {
+                    throw IOException("Failed to back up filter list")
                 }
-                if (item != refreshed) {
-                    save(
-                        existing.map {
-                            if (it.id == item.id) {
-                                refreshed
-                            } else {
-                                it
-                            }
-                        },
-                    )
+                try {
+                    if (!temporary.renameTo(destination)) {
+                        throw IOException("Failed to update filter list")
+                    }
+                    if (item != refreshed) {
+                        save(
+                            existing.map {
+                                if (it.id == item.id) {
+                                    refreshed
+                                } else {
+                                    it
+                                }
+                            },
+                        )
+                    }
+                } catch (e: Exception) {
+                    destination.delete()
+                    if (!backup.renameTo(destination)) {
+                        e.addSuppressed(
+                            IOException(
+                                "Unable to restore original list; backup retained at ${backup.name}",
+                            ),
+                        )
+                    }
+                    throw e
                 }
-            } catch (e: Exception) {
-                destination.delete()
-                if (!backup.renameTo(destination)) {
-                    e.addSuppressed(
-                        IOException(
-                            "Unable to restore original list; backup retained at ${backup.name}",
-                        ),
-                    )
-                }
-                throw e
+                backup.delete()
+                refreshed
+            } finally {
+                temporary.delete()
             }
-            backup.delete()
-            return refreshed
-        } finally {
-            temporary.delete()
         }
-    }
 
     /**
      * Shared import/refresh validation, writing new bytes before changing the active

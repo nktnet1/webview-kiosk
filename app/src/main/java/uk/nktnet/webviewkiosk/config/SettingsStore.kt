@@ -176,7 +176,8 @@ internal class SettingsStores private constructor(private val app: Context) {
 internal fun Context.preferencesStore(name: String, keys: Set<String>) =
     SettingsStores.get(this).preferences(name, keys)
 
-internal fun Preferences.rawValue(key: Preferences.Key<*>): Any? = get(key)
+internal fun <T> Preferences.rawValue(key: Preferences.Key<T>): Any? =
+    this.get<T>(key)
 
 // A malformed legacy entry can have the right name but the wrong storage type.
 internal inline fun <reified T> Preferences.valueOrNull(

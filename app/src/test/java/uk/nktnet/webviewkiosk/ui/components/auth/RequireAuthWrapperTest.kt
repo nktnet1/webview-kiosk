@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -70,6 +71,8 @@ import uk.nktnet.webviewkiosk.config.awaitMainThreadCondition
 import uk.nktnet.webviewkiosk.config.awaitMainThreadResult
 import uk.nktnet.webviewkiosk.config.option.SettingsAuthRequirementOption
 import uk.nktnet.webviewkiosk.config.publishRestrictions
+import uk.nktnet.webviewkiosk.config.savedUserSettings
+import uk.nktnet.webviewkiosk.config.valueOrNull
 import uk.nktnet.webviewkiosk.managers.AuthenticationManager
 import uk.nktnet.webviewkiosk.managers.AuthenticationSession
 import uk.nktnet.webviewkiosk.services.MqttForegroundService
@@ -398,6 +401,7 @@ class RequireAuthWrapperTest {
         composeSettingsAuthRequirement()
         val off = message(SettingsAuthRequirementOption.OFF.displayLabelRes)
         val save = message(R.string.ui_save)
+        val cancel = message(R.string.ui_cancel)
         click(message(R.string.device_settings_auth_requirement_title))
         expandSettingsAuthDropdown()
         click(off)
@@ -407,14 +411,16 @@ class RequireAuthWrapperTest {
             prompts.single().succeed()
             awaitMainThreadCondition {
                 pumpFrames()
-                ShadowToast.showedToast(message(R.string.ui_settings_commit_failed))
+                ShadowToast.showedToast(
+                    message(R.string.ui_settings_commit_failed),
+                ) && save in texts()
             }
             assertEquals(
                 SettingsAuthRequirementOption.REQUIRE,
                 settings.settingsAuthRequirement,
             )
             assertTrue(off in texts())
-            assertTrue(save in texts())
+            assertTrue(cancel in texts())
         }
 
         click(save)
@@ -424,13 +430,23 @@ class RequireAuthWrapperTest {
             settings.settingsAuthRequirement,
         )
         prompts.last().succeed()
+        // Save changes to Saving while the write is in flight. Cancel stays
+        // visible until the dialog actually closes.
         awaitMainThreadCondition {
             pumpFrames()
-            save !in texts()
+            cancel !in texts()
         }
+        assertFalse(save in texts())
         assertEquals(
             SettingsAuthRequirementOption.OFF,
             settings.settingsAuthRequirement,
+        )
+        val key =
+            stringPreferencesKey(UserSettingsKeys.Device.SETTINGS_AUTH_REQUIREMENT)
+        val persisted = awaitMainThreadResult { activity.savedUserSettings() }
+        assertEquals(
+            SettingsAuthRequirementOption.OFF.name,
+            persisted.valueOrNull(key),
         )
     }
 
